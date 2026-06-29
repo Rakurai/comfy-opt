@@ -6,7 +6,7 @@ This ADR specifies the debug-capture facility: per-role opt-in capture of full p
 
 ## The mechanism
 
-**Per-role opt-in via policy.** `policy.debug.capture_role_calls: list[str]` enables capture per role. Empty list (the default) is no capture; `["*"]` enables capture for every role; named roles (`["success_evaluator", "patch_proposer"]`) enable capture for those only. Cost at the call site is one if-statement; benefit is investigating one role at a time without drowning in volume from the others.
+**Per-role opt-in via policy.** `policy.platform_policy.debug.capture_role_calls: list[str]` enables capture per role. Empty list (the default) is no capture; `["*"]` enables capture for every role; named roles (`["success_evaluator", "patch_proposer"]`) enable capture for those only. Cost at the call site is one if-statement; benefit is investigating one role at a time without drowning in volume from the others.
 
 **Applies to every LLM call site comfy-opt owns.** The four primary Roles are wrapped by comfy-opt's **RoleRunner** (ADR-0013); capture lives there. Adapter-internal `typed_call` sites (the **VisualAnalyst** VLM call, the **Proposer critic**) are wrapped by the same helper that handles trust check and audit logging; capture lives there too. The role-name strings used in `capture_role_calls` cover both surfaces (e.g. `"success_evaluator"`, `"visual_analyst"`, `"proposer_critic"`).
 
@@ -33,5 +33,5 @@ The Output transform may rewrite prose fields per the user's mandate. For model-
 - **The capture facility is the model-fit investigation surface.** There is no separate tuning telemetry. Token counts, latency, and cost are not captured (cost is not tracked at all per the comfy-opt scope; latency and token counts are observable from the captured files if needed but are not the primary signal).
 - **Capture volume is bounded by per-role enabling.** A run with no roles enabled (the default) writes nothing. A run with `["success_evaluator"]` writes one file per success-evaluator call (typically 1–3 per iteration, more if schema-retrying). A run with `["*"]` produces order-of-magnitude more output.
 - **The audit log (ADR-0013) and debug capture are complementary.** Audit log: always-on, structured metadata, no content. Debug capture: opt-in, full content, per-role. The two together cover both "did trust enforcement work?" and "is this model fit for purpose?"
-- **No runtime decision logic about capture.** The comfy-opt-side wrapper checks `policy.debug.capture_role_calls` once at chain start and computes a per-role boolean; per-call dispatch is a single dict lookup. No mid-chain reconfiguration.
+- **No runtime decision logic about capture.** The comfy-opt-side wrapper checks `policy.platform_policy.debug.capture_role_calls` once at chain start and computes a per-role boolean; per-call dispatch is a single dict lookup. No mid-chain reconfiguration.
 - **Captures are local-only.** They are not shipped anywhere by default. If a user wants to share a capture with someone (a model vendor's debugging team, for example), they do so explicitly by copying the file. The facility itself does not exfiltrate.

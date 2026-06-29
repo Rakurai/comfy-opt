@@ -39,11 +39,13 @@ Mapping that rule onto every role gives this topology (trust posture = endpoint 
 |---|---|---|
 | experiment_planner | post-transform commit envelopes, `prior_terminal`, **hosted partition** of goal (axis labels + structural fields, no descriptions) | non-trusted |
 | patch_proposer | template/surfaces (with `{{trusted_variable}}` references whose values it never sees), post-transform planner context, MCP read tools | non-trusted |
-| proposer_critic | diff (references preserved as opaque names), commit message, MCP inspector + graph-shape check | non-trusted |
+| proposer_critic | diff, commit message, MCP inspector + graph-shape check on the **assembled workflow** (with `{{name}}` references substituted to trusted values) | **trusted** |
 | visual_analyst | sampled frames + **trusted partition** of goal (full descriptions, element lists, resolved variable values) | **trusted** |
 | success_evaluator | raw `EvaluationResult` (incl. analyst prose) + history + trusted goal partition | **trusted** |
 | failure_evaluator | raw `RunnerOutput` (incl. stderr, partial artifacts) + diff | **trusted** |
 | Output transform | the agent-evaluator output it's transforming | **trusted** (by definition — it *is* the boundary) |
+
+The proposer critic is **local/trusted** because its ComfyUI graph-shape check must parse the *assembled* workflow — surfaces merged over template with `{{name}}` handles substituted to their trusted values. A handle-laden workflow is not parseable (ComfyUI mis-rejects a `{{hero_product}}` where an int or enum is expected), so the only meaningful graph-shape probe runs over substituted content. Putting the critic on the local tier lets it read that content directly, with no dummy-substitution path and no second scrubber on the validation result. Its adversarial value is preserved within the local tier through a distinct prompt persona (and a different local model family where the user has one).
 
 The asymmetry between "user input" (template, surfaces, prompts the user typed) and "system observation" (frames the model generated, what the analyst saw, what stderr captured) is one load-bearing distinction. The other is that user-input *itself* may be sensitive (confidential prompts, unreleased product names, proprietary brand language); we resolve that with structural partition rather than by demoting the non-trusted roles to trusted-only — see § Trusted-content references.
 
@@ -68,15 +70,15 @@ endpoints:
 role_endpoints:        # frontier tier
   experiment_planner:    hosted_openai
   patch_proposer:        hosted_openai
-  proposer_critic:       hosted_openai
                        # local tier
+  proposer_critic:       local_ollama
   visual_analyst:        local_ollama
   success_evaluator:     local_ollama
   failure_evaluator:     local_ollama
   output_transform:      local_ollama
 ```
 
-There is no `accepts_trusted` flag on endpoints. Tier is implied by which role an endpoint is assigned to: the planner/proposer endpoints are frontier (they only ever receive references + structural content), the rest are local (trusted-safe). comfy-opt's **RoleRunner** reads `role_endpoints` and selects the deployment per role; optimus's `DefaultRoleRunner` uses one deployment for all, so this selection is comfy-opt's. The exact YAML shape lands when the manifest schema is drafted in PRD; the structural-trust principle is locked in ADR-0013.
+There is no `accepts_trusted` flag on endpoints. Tier is implied by which role an endpoint is assigned to: the planner/proposer endpoints are frontier (they only ever receive references + structural content), the rest — including the proposer critic — are local (trusted-safe). comfy-opt's **RoleRunner** reads `role_endpoints` and selects the deployment per role; optimus's `DefaultRoleRunner` uses one deployment for all, so this selection is comfy-opt's. The exact YAML shape lands when the manifest schema is drafted in PRD; the structural-trust principle is locked in ADR-0013.
 
 ### There is no trust-violation halt
 
@@ -108,8 +110,8 @@ Sidecar:
 
 ```
 goal.yaml             # non-trusted: task_type, axes (name + weight + label),
-                      # priority_weights, structural pinned inputs (with trusted flags
-                      # marking which values live in the sidecar)
+                      # structural pinned inputs (with trusted flags marking
+                      # which values live in the sidecar)
 goal.trusted.yaml     # trusted-only: per-axis description + element lists,
                       # trusted-variable values, pinned_input_values for trusted pins
 ```
@@ -129,7 +131,6 @@ The sidecar is `.gitignore`d by default in the scaffolded `clo/` setup; users ma
 | `style_targets` | | ✓ |
 | `video_targets` | structural fields (segment count, duration) | descriptive prose |
 | `axes` | name + weight + label | description + element refs |
-| `priority_weights` | ✓ | |
 | `pinned_inputs` | node refs + input names + structural values | values for pins flagged `trusted: true` |
 | `notes` | | ✓ |
 | `trusted_variables` | declared names | name → value map |
@@ -213,7 +214,7 @@ Proposed defaults. We name **tiers** rather than concrete models so the contract
 |---|---|---|---|---|---|
 | experiment_planner | non-trusted | frontier_reasoner | (n/a — never trusted-only) | `single_call` | high |
 | patch_proposer | non-trusted | frontier_reasoner | (n/a) | `single_call_with_tools` | high |
-| proposer_critic | non-trusted | mid_reasoner *(open)* | (n/a) | `single_call` | medium |
+| proposer_critic | trusted | trusted_reasoner | trusted_reasoner | `single_call` | medium |
 | visual_analyst | trusted | trusted_multimodal | trusted_multimodal | `media_pipeline` | medium |
 | success_evaluator | trusted | trusted_reasoner | trusted_reasoner | `single_call` | medium |
 | failure_evaluator | trusted | trusted_reasoner | trusted_reasoner | `single_call` | high |
@@ -233,15 +234,15 @@ Proposed defaults. We name **tiers** rather than concrete models so the contract
 
 ### Bundled vs. per-role models
 
-Bundling is constrained by trust posture. Non-trusted roles (planner, proposer, proposer_critic) can share one `frontier_reasoner`; trusted roles (success_evaluator, failure_evaluator, VisualAnalyst, Output transform) can share one `trusted_reasoner` and/or one `trusted_multimodal`. Bundling across the trust boundary is forbidden — that's what the trust boundary *is*.
+Bundling is constrained by trust posture. The non-trusted roles (planner, proposer) can share one `frontier_reasoner`; the trusted roles (proposer_critic, success_evaluator, failure_evaluator, VisualAnalyst, Output transform) can share one `trusted_reasoner` and/or one `trusted_multimodal`. Bundling across the trust boundary is forbidden — that's what the trust boundary *is*.
 
 ```yaml
 role_bundle:
   non_trusted:
-    roles: [experiment_planner, patch_proposer, proposer_critic]
+    roles: [experiment_planner, patch_proposer]
     model_ref: default_frontier_reasoner   # may be cost-tuned per role within this bundle
   trusted:
-    reasoner_roles: [success_evaluator, failure_evaluator, output_transform]
+    reasoner_roles: [proposer_critic, success_evaluator, failure_evaluator, output_transform]
     multimodal_roles: [visual_analyst]
     reasoner_ref: default_trusted_reasoner
     multimodal_ref: default_trusted_multimodal
@@ -249,9 +250,9 @@ role_bundle:
 
 **Benefits of bundling within a trust group:** consistent domain understanding, less prompt tuning, fewer cross-model disagreement modes.
 
-**Risks within the non-trusted bundle:** correlated blind spots, self-confirming explanations across planner ↔ proposer. The deliberate counter-pressure is the **proposer_critic**: even when bundled, the critic should be a *different prompt persona*, ideally a different model family if available, because it's the system's only adversarial seam.
+**Risks within the non-trusted bundle:** correlated blind spots, self-confirming explanations across planner ↔ proposer. The counter-pressure is the **proposer critic**, which checks the proposer's diff — but the critic now lives in the *trusted* bundle (it needs the assembled workflow to run its graph-shape check, § Trust topology), so it is already a different model family from the proposer. Within the trusted bundle the critic should still run a *distinct prompt persona* to preserve adversarial value, and a different local model where the user has one.
 
-**Risks within the trusted bundle:** the success_evaluator and failure_evaluator share the same trusted reasoner, which is fine — they handle different inputs and produce different outputs, no adversarial pressure needed between them. The Output transform sharing the trusted reasoner means a single trusted model both *generates* the evaluator's prose and *transforms* it; we accept this because the transform's load-bearing invariants (the schema-enforced merge) don't depend on a separate model.
+**Risks within the trusted bundle:** the success_evaluator and failure_evaluator share the same trusted reasoner, which is fine — they handle different inputs and produce different outputs, no adversarial pressure needed between them. The Output transform sharing the trusted reasoner means a single trusted model both *generates* the evaluator's prose and *transforms* it; we accept this because the transform's load-bearing invariants (the adapter-owned prose-allowlist merge) don't depend on a separate model.
 
 ## Escalation triggers
 
@@ -260,7 +261,7 @@ A role starts at its default mode. It promotes to a more structured mode only on
 ### patch_proposer → `staged_graph`
 
 Default `single_call_with_tools` is sufficient unless:
-- the planner authorized structural mutation (`max_mutation_level >= 5`, see [`agent-design.md`](agent-design.md) § Mutation ladder), **and**
+- the planner's `change_strategy` prose calls for a high-level structural mutation (the mutation ladder is shared prompt vocabulary, not a typed field — see [`agent-design.md`](agent-design.md) § Mutation ladder), **and**
 - the workflow has many custom nodes / unusually complex template, **or**
 - proposer-check rejected the prior attempt with structural objections, **or**
 - previous iteration produced a `proposer_check_burnout` abandon
@@ -319,11 +320,11 @@ These are not guardrails — they're system infrastructure. Strong models do not
 
 ## What we relax with strong models
 
-- **No alignment agent before the runner.** The proposer self-attests (an `alignment_self_check` field on its output), the success_evaluator independently judges post-hoc via `hypothesis_tested`. The pre-runner blocking-or-advising alignment role stays Future per current `agent-design.md`.
+- **No alignment agent before the runner.** The proposer self-attests in its `rationale` prose; the success_evaluator independently judges post-hoc (as `lesson` / `success_summary` prose). The pre-runner blocking-or-advising alignment role stays Future per current `agent-design.md`.
 - **No subagents in front of the planner.** Frontier model + extended thinking + chain commits in context outperforms a graph that fragments synthesis. Retrieval / sub-roles enter only when context pressure or repeated stagnation is observed.
-- **Mutation taxonomies are labels, not cages.** The planner picks `strategy` (and optionally `secondary_strategy`); the mutation ladder defines `max_mutation_level`. The planner is not constrained to a state machine over these; they're a shared vocabulary.
+- **Mutation taxonomies are labels, not cages.** The strategy taxonomy and the mutation ladder are shared prompt vocabulary the planner folds into `change_strategy` / `hypothesis` prose — not typed `ExperimentPlan` fields (optimus's plan schema has neither, per ADR-0016). The planner is not constrained to a state machine over them.
 - **Schema captures durable facts; prose carries causal explanation, uncertainty, and nuance.** Don't try to enum-code "why this hypothesis matters." Do enum-code "what kind of result this was."
-- **Proposer alignment self-check is a field, not a separate reasoning step.** The proposer fills it as part of its commit message; we do not invoke a separate "self-check" call.
+- **Proposer alignment self-check is prose, not a separate reasoning step.** The proposer folds it into its `rationale` / commit message; we do not invoke a separate "self-check" call.
 
 ## Empirical-first stance
 
@@ -331,11 +332,11 @@ Model and threshold choices in this doc — specific tier mappings, escalation t
 
 ## Open questions
 
-1. **Tool use shape for the proposer.** Provisional: single-call interleaved tool use, with the structured `inspected` / `changed` / `not_changed_by_design` trace as a required output field. Escalate to `staged_graph` only on the documented triggers. *Lean confident; lock once we have evidence from a working loop.*
+1. **Tool use shape for the proposer.** Provisional: single-call interleaved tool use. Optimus's `ProposerResult` is `{rationale}` only (ADR-0016), so the inspection trace and alignment self-check are prose discipline inside `rationale`, not typed output fields — the diff on disk is the source of truth for what changed. Escalate to `staged_graph` only on the documented triggers. *Lean confident; lock once we have evidence from a working loop.*
 
-2. **Bundled frontier model vs. per-role specialization within the non-trusted bundle.** Provisional: bundle the three non-trusted roles (planner, proposer, proposer_critic-when-escalated) on one `frontier_reasoner`; pick per-role only when evidence shows one provider is meaningfully better at a specific role's work. *Lean confident; revisit on evidence.*
+2. **Bundled frontier model vs. per-role specialization within the non-trusted bundle.** Provisional: bundle the two non-trusted roles (planner, proposer) on one `frontier_reasoner`; pick per-role only when evidence shows one provider is meaningfully better at a specific role's work. *Lean confident; revisit on evidence.*
 
-3. **Proposer critic escalation policy.** Provisional rule: `mid_reasoner` default, escalate to `frontier_reasoner` when `template.json` changed, `max_mutation_level >= 5`, mechanical_objections is non-empty, or prior proposer-check rejection on the same iteration. The exact `mid_reasoner` choice is empirical — needs comparison runs. *Open on the specific model.*
+3. **Proposer critic escalation policy.** The critic is local/trusted (§ Trust topology), so escalation is within the trusted tier. Provisional rule: `trusted_reasoner` default, with a heavier prompt persona engaged when `template.json` changed, the planner's `change_strategy` prose calls for a high-level structural mutation, mechanical objections are non-empty, or there was a prior proposer-check rejection on the same iteration. The exact trusted-reasoner choice is empirical — needs comparison runs. *Open on the specific model.*
 
 4. **VisualAnalyst per-segment parallelism threshold.** Default `media_pipeline` is sequential per-segment. Parallelism is an escalation. The trigger thresholds (video duration, segment count, token cost) are guesses. *Open on the numbers; needs measurement.*
 
@@ -356,7 +357,7 @@ The mechanism touches several PRD modules:
 - **`goal_schema`** — partition into `Goal` (non-trusted) + `TrustedGoal` (trusted-only). Sidecar loader. Cross-validation that referenced trusted-variable names resolve. Per-pin `trusted: true` flag on `pinned_inputs`.
 - **Surface yaml grammar** — `{{trusted_variable_name}}` token primitive in string fields; per-field `trusted: true` marker.
 - **`runner_script` (assembler)** — substitution pass between merge and submission, inside the trusted boundary.
-- **`comfy-opt import`** — scaffolds `goal.yaml` + `goal.trusted.yaml` (template); writes `.gitignore` entry for the trusted sidecar; generates the trusted-content skill mounted on every trusted-only role.
+- **`comfy-opt import`** — scaffolds `goal.yaml` + `goal.trusted.yaml` (template); writes `.gitignore` entries for the trusted sidecar **and** `output/` (raw media, trust audit log, and debug captures hold resolved trusted content and must never enter chain history); generates the trusted-content skill mounted on every trusted-only role.
 - **`core/scaffold_check`** — verifies referenced trusted-variable names resolve.
 - **`output_transform`** — composes its prompt through `skills.yaml` like other entries (per-layer include/exclude, no bracket); receives trusted-content awareness via the generated skill mounted as a system-default addendum.
 - **Manifest** — endpoint declarations and per-role endpoint assignments (`role_endpoints`); no `accepts_trusted` flag (tier is implied by role assignment).

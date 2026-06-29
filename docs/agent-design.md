@@ -122,7 +122,7 @@ For each composition entry:
 
    <entry system-postamble.md>
    ```
-   The three non-primary entries (visual_analyst, output_transform, proposer_critic) skip the bracket — addenda + skills section only. Their "system mechanics" (the Annotated-Prose merge invariant for the transform; the legality remit for the critic; the contract with `evaluator.py` for the analyst) are PRD-locked and code-enforced, not prompt-shaped, so the bracket would either restate code invariants or invent prompt content.
+   The three non-primary entries (visual_analyst, output_transform, proposer_critic) skip the bracket — addenda + skills section only. Their "system mechanics" (the adapter-owned prose-allowlist merge invariant for the transform; the legality remit for the critic; the contract with `evaluator.py` for the analyst) are PRD-locked and code-enforced, not prompt-shaped, so the bracket would either restate code invariants or invent prompt content.
 
 **Dedupe rule:** skills dedupe by `name` (so a later-layer entry with the same `name:` replaces the earlier file's content). Addenda dedupe by resolved path.
 
@@ -169,7 +169,7 @@ Excluded:
 
 #### Two-mode rendering for trusted content
 
-Entries that mount the auto-generated trusted-content skill (visual_analyst, success_evaluator, failure_evaluator, output_transform) carry trusted values inside their composed prompt. The inspection contract is two-mode by output destination, not by command flag:
+Entries that mount the auto-generated trusted-content skill (visual_analyst, proposer_critic, success_evaluator, failure_evaluator, output_transform) carry trusted values inside their composed prompt. The inspection contract is two-mode by output destination, not by command flag:
 
 - **Terminal invocation** (`comfy-opt skills show output_transform` to a TTY) renders trusted values verbatim. The user invoking the command at their own terminal is in the trusted environment by definition; showing them the values they put in the sidecar is verification, not leakage.
 - **Persistent log** (chain-start log written to `output/<run-id>/`, file-redirected output) renders placeholders: `[trusted: hero_product]`. Stable name, redacted value. The placeholder marker carries the variable's name so the reader knows it's a redaction, not a missing value.
@@ -193,7 +193,7 @@ The brief commits with the rest of the scaffolded `clo/`. Setup is agent-assiste
 
 #### Trusted-content skill generation
 
-When `goal.trusted.yaml` is present, `comfy-opt import` (and chain-start, on every run) generates `comfy_opt/skills/system/trusted-content.md` from the sidecar. The generated skill carries `trusted: true` frontmatter and the trusted-variables map plus per-axis trusted descriptions. The system-defaults `include` list mounts it on every local-tier entry: `visual_analyst`, `success_evaluator`, `failure_evaluator`, `output_transform`. Frontier-tier entries (`experiment_planner`, `patch_proposer`, `proposer_critic`) never include it — the composer excludes it by role identity, so a frontier prompt is structurally incapable of carrying trusted content.
+When `goal.trusted.yaml` is present, `comfy-opt import` (and chain-start, on every run) generates `comfy_opt/skills/system/trusted-content.md` from the sidecar. The generated skill carries `trusted: true` frontmatter and the trusted-variables map plus per-axis trusted descriptions. The system-defaults `include` list mounts it on every local-tier entry: `visual_analyst`, `proposer_critic`, `success_evaluator`, `failure_evaluator`, `output_transform`. Frontier-tier entries (`experiment_planner`, `patch_proposer`) never include it — the composer excludes it by role identity, so a frontier prompt is structurally incapable of carrying trusted content.
 
 The skill is regenerated only at chain-start. Mid-chain edits to the sidecar do nothing until the next chain.
 
@@ -210,30 +210,9 @@ The skill is regenerated only at chain-start. Mid-chain edits to the sidecar do 
 
 **Reads:** the planner's `ExperimentPlan` (typed); current `template.json` + `surfaces/*.yaml` (with `{{trusted_variable}}` references preserved as opaque names); MCP read tools (`/object_info`, `list_local_models`, `comfy_workflow_inspector`, ComfyUI graph-shape check); proposer-check **Feedback** on retry (precheck objections + critic prose appended); the `RepairContextProvider` injection on repair-loop attempts; post-Output-transform planner context. Trust posture: non-trusted; never sees trusted values.
 
-**Produces:** optimus's frozen wire schema `ProposerResult = {rationale: str}` (ADR-0016) — the diff on disk is the source of truth for *what* changed, the `rationale` for *why*. The proposer edits the worktree directly (no patch artifact). The inspection trace and alignment self-check the prompt asks for are **not typed wire fields** (optimus has nowhere to put them); they are folded into the `rationale` prose and/or written to `output_dir` for audit. The commit message body is rendered framework-side from `rationale` + metrics. The `inspection-trace` and `alignment-self-check` addenda shape that prose; they no longer back typed output.
+**Produces:** optimus's frozen wire schema `ProposerResult = {rationale: str}` (ADR-0016) — the diff on disk is the source of truth for *what* changed, the `rationale` for *why*. The proposer edits the worktree directly (no patch artifact). The inspection trace and alignment self-check the prompt asks for are **not typed wire fields** (optimus has nowhere to put them); they are prose discipline folded into the `rationale`, with debug capture (ADR-0014) the surface for investigating a specific iteration rather than a per-iteration audit artifact. The commit message body is rendered framework-side from `rationale` + metrics. The `inspection-trace` and `alignment-self-check` addenda shape that prose; they do not back typed output.
 
-```python
-class ProposerOutput(BaseModel):
-    inspected: InspectionTrace
-    changed: list[Change]                       # always at least one entry on a non-no-op iteration
-    not_changed_by_design: list[Preservation]   # may be empty when mutation_scope_minimal is True
-    alignment_self_check: AlignmentSelfCheck
-    commit_message_body: str                    # rendered from the typed fields above
-
-class InspectionTrace(BaseModel):
-    surface_files_read: list[str]
-    template_nodes_read: list[str]
-    mcp_queries: list[str]
-    mutation_scope_minimal: bool                # True when scope was so small no inspection was warranted
-
-class AlignmentSelfCheck(BaseModel):
-    planner_strategy_followed: bool
-    changed_only_allowed_scope: bool
-    scope_creep: bool
-    notes: str                                  # observable-language explanation, not narrative
-```
-
-**Required addenda** (system-defaults): `freeze-list-contract`, `structural-mutation-discipline` (prefer surface edits first; escalate to structural when relevant-axis surface tweaks have stalled across iterations), `mutation-ladder` (the 0–7 vocabulary for `max_mutation_level`, shared with the planner), `inspection-trace` (when each field is filled, the meaning of `mutation_scope_minimal`), `alignment-self-check` (the field shape and the discipline of honest "scope_creep: true" responses), `custom-node-guardrail` (level 7 only when explicitly authorized + existing nodes searched + load validation present).
+**Required addenda** (system-defaults): `freeze-list-contract`, `structural-mutation-discipline` (prefer surface edits first; escalate to structural when relevant-axis surface tweaks have stalled across iterations), `mutation-ladder` (the 0–7 vocabulary shared with the planner, folded into `change_strategy` prose — not a typed field), `inspection-trace` (what to recount in the rationale and when a scope was so small no inspection was warranted), `alignment-self-check` (the discipline of honest "scope crept" admissions in prose), `custom-node-guardrail` (level 7 only when explicitly authorized + existing nodes searched + load validation present).
 
 **Quality of the proposed change is the proposer's responsibility** — its model + prompt + tools must produce sensible changes; the proposer-check does not check quality, only legality.
 
@@ -241,32 +220,32 @@ class AlignmentSelfCheck(BaseModel):
 
 **Reads:** `prior_terminal: IterationTerminal | None` from `IterationInput` (the most recent iteration's terminal); chain history of post-transform commit envelopes via the framework's history accessor; current goal hosted partition (axis labels + weights + structural fields, no descriptions); current surface configuration; runner signals (`seed_clamp_warning`, `replica_instability.bimodality_warning`, `seed_strategy`); the prior success evaluation's `hypothesis_tested` judgment (read from chain history / `details`, not a typed wire field). Memory is planner-internal state — the planner renders `prior_terminal` and chain history into prompt-ready form inline; there are no separate memory files to read. Trust posture: non-trusted; never sees trusted axis descriptions or trusted variable values.
 
-**Produces:** typed `ExperimentPlan` with `primary_strategy`, optional `secondary_strategy`, `target_axes`, `preserve_axes`, `expected_signal`, `stop_or_escalate_condition`, `max_mutation_level`, plus hypothesis prose.
+**Produces:** optimus's frozen wire schema `ExperimentPlan = {hypothesis, target_surfaces, change_strategy, expected_impact, stop_recommendation, stop_reason}` (ADR-0016). comfy-opt does **not** own this shape. The strategy taxonomy, target/preserve axes, expected signal, and requested mutation level are **not typed fields**: the planner folds them into `change_strategy` / `hypothesis` prose (and `target_surfaces` for the surfaces it intends to touch), and anything the next planner must re-read is written to `EvaluationResult.details` / `output_dir`. `stop_recommendation` / `stop_reason` are the planner's halt signal.
 
-**Required addenda** (system-defaults): `planner-strategy` (the eight-value enum and when to use each), `mutation-ladder` (the 0–7 vocabulary, shared with the proposer), `no-quality-gates` (the lens-locked discipline), `signal-reading` (how to read `seed_clamp_warning`, `bimodality_warning`, `hypothesis_tested == "no"`).
+**Required addenda** (system-defaults): `planner-strategy` (the eight-value vocabulary and when to use each, folded into `change_strategy`), `mutation-ladder` (the 0–7 vocabulary, shared with the proposer), `no-quality-gates` (the lens-locked discipline), `signal-reading` (how to read `seed_clamp_warning`, `bimodality_warning`, `hypothesis_tested == "no"`).
 
 #### Planner strategy taxonomy
 
-Closed enum on `ExperimentPlan.primary_strategy`:
+Shared prompt vocabulary the planner names in its `change_strategy` prose — **not** a typed enum on `ExperimentPlan` (optimus's plan schema has no `primary_strategy` field, per ADR-0016). Nothing branches on it; it is reasoning scaffolding (load-bearing for weaker trusted-tier-adjacent reasoning) and a shared vocabulary with the mutation ladder.
 
 ```
-recover     — fix the prior committed bad direction (renamed from "repair" to avoid collision
+recover     — fix the prior committed bad direction (named "recover" to avoid collision
               with FailureAnalysis.repair_target which means "loop within iteration")
 isolate     — test one suspected lever while holding others stable
 exploit     — strengthen a promising trait from the last successful iteration
 explore     — try a meaningfully different direction after local stagnation
-revert      — proposer undoes a specific recent change within current HEAD (renamed from
-              "rollback"; optimus does not currently support branching from older parents)
+revert      — proposer undoes a specific recent change within current HEAD (optimus does
+              not currently support branching from older parents)
 escalate    — move to a higher mutation level
 ablate      — remove or weaken a suspected harmful conditioning component
 stabilize   — reduce variance across seed replicas
 ```
 
-`preserve` is *not* a primary strategy — preservation is a constraint on whatever experiment is running, not an experiment itself. It rides as `preserve_axes: list[str]` separately. `branch_from` is reserved for when optimus supports parent selection; for now, `revert` is proposer-level undo within HEAD.
+`preserve` is *not* a strategy — preservation is a constraint on whatever experiment is running, not an experiment itself; the planner names the axes to hold steady in its `change_strategy` prose. Parent selection (`branch_from`) is reserved for when optimus supports it; for now, `revert` is proposer-level undo within HEAD.
 
 #### Mutation ladder
 
-The shared vocabulary for `max_mutation_level: int`. One concept, one field. The ladder ships as a system addendum loaded by both planner and proposer (they share the meaning).
+Shared prompt vocabulary the planner and proposer both fold into their `change_strategy` / `rationale` prose — not a typed field. The ladder ships as a system addendum loaded by both (they share the meaning).
 
 ```
 0  no-op / inspect / explain
@@ -279,7 +258,7 @@ The shared vocabulary for `max_mutation_level: int`. One concept, one field. The
 7  custom node creation
 ```
 
-Level-4 carries a risk note: same-family swaps (one SDXL checkpoint to another) and cross-family swaps (SDXL → Flux) are both numerically level 4, but cross-family swaps invalidate far more surrounding configuration (sampler choice, CFG range, prompt phrasing). The addendum carries this as prose; we don't split the enum.
+Level-4 carries a risk note: same-family swaps (one SDXL checkpoint to another) and cross-family swaps (SDXL → Flux) are both numerically level 4, but cross-family swaps invalidate far more surrounding configuration (sampler choice, CFG range, prompt phrasing). The addendum carries this as prose; we don't split the level.
 
 ### success_evaluator
 
@@ -362,7 +341,7 @@ Plus video-axis-specific anchors (e.g. `temporal_consistency`).
 
 ### Proposer critic (non-primary entry)
 
-**Reads:** diff (with `{{trusted_variable}}` references preserved as opaque names) + mechanical precheck objections + freeze list + commit message + `comfy_workflow_inspector` + ComfyUI graph-shape check output. Does **not** read goal axis weights or analyst output (legality, not strategic value or quality). Trust posture: non-trusted.
+**Reads:** diff + mechanical precheck objections + freeze list + commit message + `comfy_workflow_inspector` + ComfyUI graph-shape check output over the *assembled* workflow (surfaces merged, `{{name}}` handles substituted to trusted values — the only parseable form). Does **not** read goal axis weights or analyst output (legality, not strategic value or quality). Trust posture: local/trusted — the graph-shape check needs the substituted workflow, so the critic runs on the local tier and reads it directly (ADR-0013); its adversarial value is preserved through a distinct prompt persona.
 
 **Produces:** free prose appended to the mechanical findings — bullet-listed objections in the proposer's idiom. No structured output, no schema retry, no own burnout. The proposer reads the combined block as **Feedback** on retry.
 
@@ -374,11 +353,11 @@ The check's remit is **legality only**. Quality is the proposer's responsibility
 
 **Reads:** the agent-evaluator output it's transforming (optimus's `SuccessAnalysis` or `FailureAnalysis`). Trust posture: local tier — the boundary itself.
 
-**Produces:** the same framework schema with the prose strings (`lesson` / `success_summary` / `diagnosis`) rewritten to redact trusted content; control-flow fields (`repair_target`, `repair_direction`, `revise_direction`) sourced from the original by a generic merge walking `model_fields`.
+**Produces:** the same framework schema with the prose strings on an adapter-owned allowlist (`SuccessAnalysis → {lesson, success_summary}`, `FailureAnalysis → {diagnosis}`) rewritten to redact trusted content; every other field — including the control-flow `repair_target` / `repair_direction` / `revise_direction` — sourced from the original. The optimus schemas are plain strings, so the allowlist is adapter-owned (comfy-opt cannot tag prose fields on frozen schemas) and fails safe.
 
-**Existence is derived, not configured** (ADR-0007/0013): the scrubber prompt is a comfy-opt-shipped Jinja template rendered from `goal.trusted.yaml` — the trusted `name: value` redaction pairs plus optional sidecar prose (e.g. `scrub_mandate`). No sidecar / no trusted content → identity (skipped). There is no user-authored mandate file and no `enabled` flag.
+**Existence is derived, not configured** (ADR-0007/0013): the Output transform is a skill-composed prompt entry whose activation and redaction data come from `goal.trusted.yaml` through the generated `trusted-content` skill. Trusted content present → the skill mounts and the scrubber runs. No sidecar / no trusted content → identity (skipped). There is no user-authored mandate file and no `enabled` flag.
 
-**Required addenda** (system-defaults): `output-transform-contract` (the schema-enforced merge invariant), plus the auto-generated `trusted-content` skill (the rendered redaction pairs). The schema-enforced merge protects the routing fields; the rendered template tells the LLM what to redact.
+**Required addenda** (system-defaults): `output-transform-contract` (the schema-enforced merge invariant), plus the auto-generated `trusted-content` skill (the redaction pairs and optional sidecar scrubber notes). The schema-enforced merge protects the routing fields; the generated skill tells the LLM what to redact.
 
 ### Proposer check (not a Role; the proposer's check stage)
 
@@ -389,9 +368,9 @@ Two layers:
 
 ### Cross-cutting
 
-- **Output-space discipline.** Plugin evaluator describes observable media only — never workflow language. Primary enforcement is the analyst's own prompt (the `observation-space-discipline` addendum); the optional user-defined **Output transform** at the agent-evaluator output boundary may also redact workflow-language leakage if the user chooses that mandate. There is no schema-load regex check on `MediaAnalysisResult`.
+- **Output-space discipline.** Plugin evaluator describes observable media only — never workflow language. Primary enforcement is the analyst's own prompt (the `observation-space-discipline` addendum); the sidecar-derived **Output transform** at the agent-evaluator output boundary may also redact workflow-language leakage if the sidecar's scrubber notes call for it. There is no schema-load regex check on `MediaAnalysisResult`.
 - **`MediaAnalysisResult` content.** Axis sets per task type; segment-score interpretation; structured `issues` / `positive_traits` / `detected_elements` shapes.
-- **Goal-spec semantics.** What `required_elements` / `forbidden_elements` / `style_targets` mean to a VLM in practice; how `priority_weights` should shape the primary metric. Goal is partitioned hosted vs. trusted; see [`agent-architecture.md`](agent-architecture.md) § Goal partition.
+- **Goal-spec semantics.** What `required_elements` / `forbidden_elements` / `style_targets` mean to a VLM in practice; how normalized `Goal.axes[].weight` should shape the primary metric. Goal is partitioned hosted vs. trusted; see [`agent-architecture.md`](agent-architecture.md) § Goal partition.
 - **Skills tree organization.** Vendored domain knowledge re-curated per role; role-specific vs. cross-cutting; attribution and re-curation cadence (open).
 
 ## Future directions (noted, not in MVP)

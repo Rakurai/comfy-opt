@@ -25,7 +25,7 @@ Consequences for the deleted types:
 
 - `SuccessEnvelope`, the `Diagnosis` enum, `win_worth_keeping`, `confidence`, the responsibility enum — **not wire types**. Prompt taxonomy + logged detail. Nothing branches on them (`derive_best_experiment` selects on `aggregate_metrics` + `outcome`).
 - The rich `ProposerCheckObjection` (`rule`/`target`/`evidence_refs`) becomes a comfy-opt-internal `ComfyObjection` that **down-projects** to optimus's wire `ProposerCheckObjection = {severity, message}` at the `proposer_precheck` return. Severity does not gate (optimus flattens any non-empty list to feedback and re-runs); it is presentation-only.
-- The `Prose()` Output-transform merge invariant shrinks to protecting `repair_target`/`repair_direction`/`revise_direction` from the scrubber — small but real.
+- The Output-transform merge protects `repair_target`/`repair_direction`/`revise_direction` from the scrubber via an adapter-owned prose allowlist (the merge rewrites only allowlisted prose fields and sources everything else from the original), not by annotating the framework schemas — comfy-opt cannot add `Annotated[str, Prose()]` to schemas it accepts as frozen. Small but real.
 
 ## Considered alternatives
 
