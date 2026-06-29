@@ -9,9 +9,9 @@ LLM agents only see a **read-only allowlisted subset** of the MCP server's tools
 | Role | MCP tools |
 |---|---|
 | `patch_proposer` | `list_nodes`, `get_node_info`, `list_local_models`, `analyze_workflow` |
-| `validator` | proposer's set + `validate_workflow` |
+| `proposer_critic` | proposer's set + `validate_workflow` |
 | `experiment_planner` | proposer's set |
-| `success_evaluator` / `failure_evaluator` / `memory_summarizer` | none |
+| `success_evaluator` / `failure_evaluator` | none |
 
 The adapter itself (runner code, not an LLM agent) connects as a regular MCP client and calls execution tools — `enqueue_workflow`, queue/job status, `validate_workflow` — directly. Workflow-mutation tools artokun ships (e.g. `run_workflow` from saved workflows, asset publishing, `set_defaults` persistence) are **not** exposed to agents and **not** used by the adapter; the proposer edits files in the worktree under the no-patch model and the runner submits assembled API dicts via `enqueue_workflow`.
 

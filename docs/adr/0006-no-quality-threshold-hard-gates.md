@@ -6,7 +6,7 @@ We reject the quality-threshold gates. The router-side question is **"do we have
 
 Subject presence and forbidden-element presence are continuous signals that already feed `semantic_alignment` and `forbidden_elements` axis scores inside the plugin evaluator. Forcing them through a binary threshold would discard gradient information.
 
-This ADR predates the optimus revision that removed `EvaluationResult.passed` and `policy.constraints` outright. The revision aligns with this position: there is no longer a built-in concept of constraint thresholds anywhere in optimus. The comparable/non-comparable signal lives only in `has_comparable_output`.
+There is no built-in concept of constraint thresholds anywhere in optimus. The comparable/non-comparable signal lives only in `has_comparable_output`.
 
 ## Why
 
@@ -16,6 +16,6 @@ This ADR predates the optimus revision that removed `EvaluationResult.passed` an
 
 ## Consequences
 
-- The set of categorical failure modes (used by memory summarizer pattern-matching and surfaced in `RunnerOutput`/diagnostics) is small and mechanical: `comfyui_unreachable`, `comfyui_rejected`, `comfyui_runtime_error`, `comfyui_timeout`, `output_missing`, `output_undecodable`, `evaluator_pipeline_error`, `vlm_error`, `scrubber_error`. Categorical, finite, useful for the failure evaluator's repair-vs-revise judgment.
+- The set of categorical failure modes (surfaced in `RunnerOutput`/diagnostics, read by the failure evaluator and the planner) is small and mechanical: `comfyui_unreachable`, `comfyui_rejected`, `comfyui_runtime_error`, `comfyui_timeout`, `output_missing`, `output_undecodable`, `evaluator_pipeline_error`, `vlm_error`, `output_transform_error`. Categorical, finite, useful for the failure evaluator's repair-vs-revise judgment.
 - All output-space critique (issues, positive traits, improvement pressures) lives in the **plugin evaluator**'s `EvaluationResult.details` regardless of fitness — which the **success evaluator** then summarizes into the commit envelope.
 - A future reader looking for hard quality gates should be redirected here — there are none, by design.
