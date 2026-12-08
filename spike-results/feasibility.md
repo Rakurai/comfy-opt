@@ -1,6 +1,6 @@
 # Feasibility spike findings
 
-Evidence for roadmap feature 1. Status: questions 1 to 4 answered; questions 5 and 6 wait for the LiteLLM key variable and model aliases. Dated 2026-12-08. Environment: ComfyUI 0.47.0 launched by the engineer with `make run`, Apple M4 Max (MPS), `comfyui-mcp@0.8.0` driven through the real MCP Python client, checkpoint Illustrious-XL, 512x512 six-step generations.
+Evidence for roadmap feature 1. Status: all six questions answered. Dated 2026-12-08. Environment: ComfyUI 0.47.0 launched by the engineer with `make run`, Apple M4 Max (MPS), `comfyui-mcp@0.8.0` driven through the real MCP Python client, checkpoint Illustrious-XL, 512x512 six-step generations.
 
 ## Question 1: local requests and the proxy
 
@@ -47,6 +47,24 @@ Consequences: the check cannot be the sole legality probe for the proposer criti
 - **Attach-mode logs.** `get_logs` returned the recent runtime log lines of the engineer-launched ComfyUI, with timestamps. The attach-mode log-capture open item is answerable through it, within its 2000-line limit, by filtering to the iteration's time window.
 - **Side effects.** The MCP server hashed the checkpoint (6.6 GB) on first use and keeps a generation-tracking database inside the ComfyUI directory (`comfyui-mcp/generations.db`). Spike runs left three small images in ComfyUI's output directory (`spike_*.png`).
 
-## Still to answer
+## Question 5: vision analyst fitness
 
-Question 5 (vision analyst fitness with `llama3.2-vision`) and question 6 (local text models as the four roles) need the LiteLLM key variable name and model aliases.
+Ten images (four on-prompt apple renders from Illustrious-XL, three off-prompt subjects, three degraded copies of one good render) were scored for prompt adherence and image quality with structured output, one image per call.
+
+| Endpoint | Valid outputs | Median latency | Good adherence | Off-prompt adherence | Degraded quality |
+| --- | --- | --- | --- | --- | --- |
+| LM Studio `qwen3.8-27b-uncensored` | 10/10 | 15 s | 0.74 | 0.10 | 0.32 (good: 0.82) |
+| Ollama `llama3.2-vision` | 10/10 | 7.8 s | 0.55 | 0.37 | 0.53 (good: 0.73) |
+
+The LM Studio model separates the groups cleanly: off-prompt images score far below on-prompt ones, blur and noise lower the quality axis, and its issue lists describe what is visible. `llama3.2-vision` separates them poorly (off-prompt adherence 0.37 against 0.55 for good images), and one response degenerated into repeated characters. Quality scores alone do not catch off-prompt subjects, so adherence needs a goal-aware axis. The default analyst endpoint is the LM Studio model; `llama3.2-vision` is not fit for the role.
+
+## Question 6: local models filling the role schemas
+
+Each of the four optimus role schemas (ExperimentPlan, ProposerResult, SuccessAnalysis, FailureAnalysis) was requested three times with strict JSON-schema structured output, using the optimus models verbatim.
+
+| Endpoint | Valid / trials | Median latency per role |
+| --- | --- | --- |
+| LM Studio `qwen3.8-27b-uncensored` | 12/12 | 7.5 to 13 s |
+| Gateway `sonnet` | 12/12 | 6 to 9 s |
+
+Both tiers fill all four schemas reliably on this small sample; the sample says nothing about content quality. The gateway's `local-coder`, `gemma` and `nemotron` aliases were not retested and stay unusable. Optimus's own client path (the per-call `Endpoint`) was not exercised here; the probe used the OpenAI client directly.
