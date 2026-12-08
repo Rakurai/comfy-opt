@@ -1,43 +1,65 @@
 # Roadmap
 
-This document owns the project roadmap: candidate and active features, and open items that span features. Nothing here is sequenced or approved for implementation; project planning orders the features and selects the first. Each feature's approved requirements move into `plans/<feature>/spec.md` when it is planned.
+This document owns the project roadmap: the route of features toward the project outcome, the decisions that shape it, and open items that span features. As of 2026-12-08 the route below is agreed; no feature is active and no code exists. Each feature's approved requirements move into `plans/<feature>/spec.md` when it is planned. A feature starting does not assign work.
 
-The repository has no source yet. The original product requirements document, including per-module contracts, schemas, storage layout and testing decisions, was dissolved into the owning documents; its full text remains available in Git at commit `018f2c8` (`git show 018f2c8:docs/PRD.md`, and `docs/agent-architecture.md` at the same commit). Feature planning should pull the detail it needs from there into the feature spec, not recreate it from memory. Story numbers below refer to that document and are the traceability handle.
+The original product requirements document, including per-module contracts, schemas, storage layout and testing decisions, was dissolved into the owning documents; its full text remains in Git at commit `018f2c8` (`git show 018f2c8:docs/PRD.md`, and `docs/agent-architecture.md` at the same commit). Feature planning pulls the detail it needs from there into the feature spec. Story numbers below refer to that document and are the traceability handle.
 
-## Candidate features
+## Route
 
-Status: all `proposed`.
+The route puts the biggest unknowns first and proves optimus conformance against a real ComfyUI before the rest of the system is built, because assumptions in the detailed design are most likely to break on the first live run. Trust structure is built into the first features, not retrofitted.
 
-| Feature | Outcome | Stories |
-| --- | --- | --- |
-| Workflow import and decomposition | A UI workflow imports into a committed experiment target with preserved source, mutable API template, grouped surface files, re-decomposition, and an agent-assisted setup brief. | 1, 2, 3, 4, 5, 6, 7, 7a |
-| Goal spec and tuning policy | A goal spec loads with normalized weights and task-type dispatch, keeps unknown keys as non-trusted context, supports pins, and freezes at key granularity with the agreed precedence. | 9, 10, 11, 12, 13, 14, 15 |
-| Runner and seed replicas | The runner assembles, submits replicas against ComfyUI, resolves seeds by precedence, dedupes identical outputs, reports its seed strategy and clamp warnings, and fails clearly when ComfyUI is unreachable. | 16, 17a, 17b, 17c, 20, 21 |
-| Evaluator pipeline | Replica scores aggregate by median with instability visible, video is segmented and scored per segment, objective metrics sit beside a replaceable vision analyst, and everything is configurable. | 17, 19b, 23, 24, 26, 27, 28 |
-| Adapter, routing and failure handling | The adapter conforms to the optimus contract: comparable-output routing including partial replicas, failure-evaluator repair or revise, low-quality results committing normally, abandon and halt semantics, marker commits, and chain inspection. | 18, 19, 19a, 22, 22a, 34 |
-| Proposer check | Mechanical precheck and advisory critic enforce legality, with burnout recorded in a marker commit. | 30, 30a, 30b, 30c |
-| Role prompts and skill composition | Each primary role receives comfy-opt prompt addenda and per-role context through the layered skill mechanism, inspectable per role. | 29 |
-| Trust topology and output transform | Trusted content stays out of frontier roles by construction, evaluator prose is redacted before crossing the boundary, and a per-call audit log and opt-in debug capture exist. | 22b, 25, 31, 31a, 31b, 31c |
-| Export | The winning iteration exports to a fresh UI workflow, handling structural changes and auto-placement of new nodes. | 32, 33 |
+| # | Feature | Outcome | Stories | Needs from earlier work |
+| --- | --- | --- | --- | --- |
+| 1 | Feasibility spike | Findings from a real ComfyUI settle the go/no-go questions listed under Spike questions, and the vision endpoint default is chosen. A planning outcome, not a delivered capability. | none | Engineer's environment facts (see Open decisions) |
+| 2 | Import, decomposition, goal and trust partition | A UI workflow imports non-interactively into a committed experiment target with preserved source, mutable template, grouped surfaces and setup brief; the goal spec loads with the non-trusted and trusted partition and sidecar; pins and key-level freezes work. Image workflows only. | 1, 2, 3, 4, 5, 6, 7, 7a, 9, 10, 11, 12, 13, 14, 15, 31a (structural half) | Spike findings that change the layout or goal design |
+| 3 | Walking skeleton | The adapter registers under optimus's platform entry-point group, passes scaffold check, and completes one real `clo optimize` iteration on a live ComfyUI with a single-replica runner, the assembler with trusted-reference substitution, per-role endpoint selection by role identity, comparable-output routing and a stub plugin evaluator. One authorized live smoke test passes. | 20, 21 | Feature 2's experiment target and goal loader |
+| 4 | Export round trip | The unchanged workflow translates to API format and back and opens in ComfyUI; a chosen iteration can override the winner; new nodes get simple grid placement. | 32, 33 | Feature 2's translation; can run in parallel with 5 |
+| 5 | Evaluator pipeline and seed replicas | Multiple seed replicas per iteration with seed resolution, dedupe and strategy reporting; objective metrics and a replaceable vision analyst; median aggregation with instability flagged; partial-replica batches still score. Image only. | 16, 17, 17a, 17b, 17c, 19a, 19b, 24, 26, 27, 28 | Feature 3's runner and routing; the spike's vision endpoint default |
+| 6 | Proposer check | The deterministic precheck and advisory critic enforce legality, with burnout recorded in a marker commit. | 30, 30a, 30b, 30c | Feature 3's adapter hooks |
+| 7 | Role prompts and skill composition | Each primary role receives comfy-opt prompt addenda and per-role context through the layered skill mechanism, inspectable per role. Prompts may start as stubs from feature 3. | 29 | Feature 6 for the critic's entries |
+| 8 | Failure handling and chain semantics | Iteration-level faults reach the failure evaluator and route to repair or revise; low-quality results commit normally; abandon, halt and marker-commit semantics hold; the chain can be inspected. | 18, 19, 22, 22a, 34 | Features 3 and 5 |
+| 9 | Output transform, audit log and debug capture | Evaluator prose is redacted before it crosses to frontier roles or durable history, every model call is audited by tier, and role-call capture is available opt-in. | 22b, 25, 31, 31a (remainder), 31b, 31c | Features 3, 7 and 8 |
+| 10 | Video evaluation | Segmented video scoring with a video goal type, frame sampling and contact-sheet analysis, and video output retrieval. | 23 | Feature 5 and the image path working end to end |
+
+Features 4 and 5 can start together after feature 3 because they share no result beyond the experiment target. Feature 3 is recommended to start first among the post-spike features because it exercises every optimus seam. Features 6 and 7 can overlap once feature 3 exists.
+
+## Constraints on the route
+
+- No run uses genuinely confidential content until feature 9 is complete. Features 2 and 3 build the structural half of trust (partition, sidecar, substitution, endpoint selection by role identity); feature 9 adds redaction and the audit trail.
+- Routine tests run offline against fakes. Fakes can drift from the real MCP server, so an authorized live smoke test runs as soon as the skeleton exists and again whenever the facade changes.
+- Live tests are run by the engineer, on a local ComfyUI with a small image workflow and a capped iteration count; agents run only the offline suite.
+
+## Spike questions (feature 1)
+
+The spike runs against the engineer's real ComfyUI and records findings here before feature 2 is specced.
+
+- Does the artokun graph-shape check behave correctly on ComfyUI 0.47.0 (the tool was last audited against 0.3.x to 0.4.x), or must the runner fall back to rejecting at submission?
+- Is `llama3.2-vision` via Ollama good enough as the default analyst endpoint (the one vision model installed here), or is another worth installing, and what does it cost in latency per contact sheet?
+- Do the MCP tools the facade depends on exist with stable signatures at the pinned artokun version?
+
+Video output layout is not a spike question; it is deferred with feature 10.
+
+## Open decisions
+
+- **Repository host and optimus reach.** Optimus lives on the enterprise host while this repository lives on github.com. For now the optimus pin is a commit SHA, installation requires enterprise access, development uses an editable sibling checkout, and no hosted CI runs. This reopens when hosted CI is wanted, when another project must install comfy-opt, or if the repository moves to the enterprise host.
+- **Live environment facts.** Found on 2026-12-08: ComfyUI 0.47.0 (git `v0.47.0-48-g5732bd4cd`) in the sibling `../ComfyUI`, launched by the engineer with `make run` (`make run-usb` redirects input, output and user directories to an external drive); Apple M4 Max with 128 GB; Ollama installed with `llama3.2-vision` among its models and no `qwen2-vl`; the only image-generation checkpoint is Illustrious-XL (SDXL-class), the rest are video or large editing models. Smoke runs use local models only (no hosted endpoints) and have no cost ceiling. Local text models installed include `gpt-oss:20b`, `phi4:14b`, `deepseek-r1:14b` and `qwen2.5-coder:7b`. ComfyUI was not running when checked.
+- **Local models through optimus.** Optimus built every model client for its roles and its typed-call primitive through an Azure-only factory. On 2026-12-08 the factory was changed (branch `openai-compatible-endpoint` in the optimus checkout, tests and `make check` passing, not yet merged or pushed) to use an OpenAI-compatible endpoint when `AZURE_AI_PROJECT_ENDPOINT` is unset and `OPENAI_BASE_URL` plus `OPENAI_API_KEY` are set; Azure still wins when both are set. A LiteLLM proxy on `localhost:4001` is the engineer's local endpoint, and the deployment name is the model alias it serves. Roles and typed-call therefore reach local models with no comfy-opt workaround. Pending: merge the optimus change before the skeleton's live smoke test, and learn the LiteLLM model aliases and key variable. The environment variable selects one endpoint per process, so comfy-opt's per-role endpoint selection is still what separates tiers by URL; for smoke runs the tiers differ by model alias only.
+- **Localhost and the corporate proxy.** The shell routes HTTP through a local proxy and the no-proxy list uses `127.0.0.*`, a wildcard pattern that tools such as `curl` do not honor, so a request to `127.0.0.1:8188` reached the proxy and returned 502. The runner and facade must reach ComfyUI and the local vision endpoint without the proxy (use `localhost` or bypass explicitly), and the spike should confirm this on the real client libraries.
+- **Image-first scope.** Video support waits for feature 10 and reopens when the engineer has a real video workflow to optimize.
 
 ## Open items
 
 Tracked for resolution during the feature that touches them; none gates the architecture.
 
-- **Optimus pin.** Choose and record the concrete optimus ref in `pyproject.toml` when the package is created.
-- **Package and tooling setup.** Create `pyproject.toml` with ruff, mypy and pytest configuration, then fill the primer's validation row.
+- **Package and tooling setup.** Create `pyproject.toml` with ruff, mypy and pytest configuration, record the optimus pin, and fill the primer's validation row. Part of feature 2 or 3, whichever creates the package first.
 - **Attach-mode log capture.** Logs are absent when ComfyUI is user-launched. A small shim or process-attach strategy would provide them.
-- **Seed detection robustness.** The name-based heuristic misses custom-node seed inputs; consult ComfyUI's input metadata and decide a fallback order during runner work.
+- **Seed detection robustness.** The name-based heuristic misses custom-node seed inputs; consult ComfyUI's input metadata and decide a fallback order during feature 5.
 - **ComfyUI cache determinism.** Check that the assembler emits byte-identical node JSON for unchanged surfaces so ComfyUI's execution cache is reused.
-- **Graph-shape check version drift.** The artokun tool was last audited against older ComfyUI versions; confirm against the user's version or fall back to rejecting at submission.
 - **Cancel and clear-queue semantics.** Decide when the runner needs them (timeout, abandon).
-- **Video output retrieval.** Confirm the on-disk layout for video outputs maps onto the per-iteration output directory.
-- **Vendored skill license.** Confirm the artokun skills license before vendoring any markdown.
+- **Vendored skill license.** The artokun repository and package are MIT; re-check for a nested license file when the skills are vendored and keep attribution.
 - **Setup brief authoring.** Write the concrete brief that import drops into the experiment target.
-- **Vision endpoint default (blocks a turnkey install).** Recommend a concrete local vision model and install steps, and document the trust trade-off of choosing a hosted endpoint.
-- **Export layout algorithm.** Choose between grid placement in unoccupied regions and a full re-layout library.
-- **Export winner selection override.** Default is the best successful iteration; decide the flag for choosing another.
+- **Export layout algorithm.** Choose between grid placement in unoccupied regions and a full re-layout library, after feature 4's simple placement proves insufficient.
 - **History re-injection for the owner.** A trusted-side command that re-inserts trusted descriptions and values into chain history so the owner can read it.
 - **Evaluator calibration check.** Optional setup-time scoring of reference media to warn when the analyst endpoint separates good from bad poorly.
 - **Empirical choices.** The critic's escalation policy and trusted model choice, analyst parallelism thresholds, and escalation triggers need measurement from real chains before they are fixed.
-- **Upstream optimus fix.** The `ProposerCheckObjection` docstring describes severity-tier gating that the implementation does not have: any non-empty list re-feeds the proposer and severity does not affect control flow. The docstring (in the abandon-envelope model, around lines 17-24) should say the gate is binary and severity is presentation only. Publish as an optimus issue when the engineer approves.
+- **Upstream optimus fixes.** The `ProposerCheckObjection` docstring describes severity-tier gating that the implementation does not have: any non-empty list re-feeds the proposer and severity does not affect control flow. The docstring (in the abandon-envelope model, around lines 17-24) should say the gate is binary and severity is presentation only. Optimus also has no `--version` option on `clo`. Publish as optimus issues when the engineer approves.

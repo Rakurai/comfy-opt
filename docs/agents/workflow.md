@@ -17,7 +17,8 @@ This primer owns repository-specific choices. Setup resolves values from reposit
 | Groundwork | Not used. The repository is not generator-managed. |
 | Pause label | `poc:paused` (not yet created) |
 | Validation command sources | Not yet defined: the repository has no code or `pyproject.toml`. Once it exists, ruff, mypy and pytest are configured there and this row names them. |
-| Validation environment/cost boundaries | Routine tests run offline against fakes (fake ComfyUI client, mocked LLM endpoints). Tests that need a live ComfyUI, a real VLM or hosted models carry the `smoke` marker and run only on explicit authorization. |
+| Validation environment/cost boundaries | Routine tests run offline against fakes (fake ComfyUI client, mocked LLM endpoints). Tests that need a live ComfyUI, a real VLM or hosted models carry the `smoke` marker and run only on explicit authorization. The engineer runs live tests, against a local ComfyUI with a small image workflow and a capped iteration count; agents run only the offline suite. The engineer launches ComfyUI from the sibling checkout with `make run`; agents do not start it. Environment facts and unresolved items (frontier deployments, smoke-run cost ceiling) are in the roadmap's open decisions. |
+| Optimus dependency access | Optimus is on the enterprise host and this repository is on github.com. Installation requires enterprise access; development uses an editable sibling checkout; no hosted CI is configured. |
 
 These branch defaults apply to new features; active work retains its actual branch names. Slice issues identify their actual feature and slice branches and planning directory. Native issue relationships are preferred; body links use the plugin's issue contract. A generic ready label is not proof of an approved breakdown or available dependency.
 

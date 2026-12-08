@@ -8,13 +8,17 @@ comfy-opt is an optimus `PlatformAdapter` for ComfyUI workflows. It subclasses o
 
 Optimus owns the loop: role lifecycle, wire schemas, routing, scoring, commit envelopes, halt and abandon behavior, and agent construction. comfy-opt owns behavior behind the adapter seams: workflow import and decomposition, assembly, ComfyUI execution, comparable-output routing, visual evaluation, prompt addenda and context content, trust partitioning, output redaction, and ComfyUI-specific proposer checks. comfy-opt does not add lifecycle concepts that compete with optimus roles, outcomes, memory or retry semantics.
 
-Optimus's role schemas are frozen wire contracts that comfy-opt imports and never redefines. A field is a wire field only if optimus routes, scores or commits on it. Richer structure rides off-wire: prompt vocabulary, evaluator result details, or files under the chain-stable output directory. Optimus is a pinned git dependency (a concrete ref recorded in `pyproject.toml`), with an editable sibling checkout permitted for local work. "Current optimus contract" means that pin.
+Optimus's role schemas are frozen wire contracts that comfy-opt imports and never redefines. A field is a wire field only if optimus routes, scores or commits on it. Richer structure rides off-wire: prompt vocabulary, evaluator result details, or files under the chain-stable output directory. Optimus is a pinned git dependency (a commit SHA recorded in `pyproject.toml`), with an editable sibling checkout permitted for local work. Optimus is hosted on the enterprise host, so installing comfy-opt requires access to it. "Current optimus contract" means that pin.
 
 Optimus has no severity-tiered gating for proposer-check objections, no carrier for a trust flag, and no adapter-controlled commit-envelope block that comfy-opt uses. Design must not assume any of these.
 
 ## Two entry surfaces
 
 Two CLIs by design. `comfy-opt` holds only workflow-shape commands: import, decompose, export and rendering of a composed role prompt. Chain operations (optimize, status, history, evaluate, scaffold check) belong to optimus's `clo`. optimus's own scaffold command generates a different adapter's layout and is not comfy-opt's scaffolder.
+
+The `comfy-opt` CLI is also a machine interface, because external drivers run it. Every command follows optimus's CLI contract: on success a bare typed result as JSON on stdout, on failure a structured error (machine-readable code, message, optional details) as JSON on stderr with a non-zero exit. The CLI offers `--version`. `import` never prompts, so a driver can run it unattended. `export` selects the best successful iteration by default and accepts an explicit iteration to override the winner.
+
+The per-iteration output directory layout (media, the runner's output snapshot, the audit log) is a documented interface for tools that read it, not an internal detail. After the first release, changes to it are additive only, and the directory carries a layout version marker so a consumer can detect a change.
 
 ## Experiment target layout
 
