@@ -1,22 +1,52 @@
 # Feasibility spike findings
 
-Evidence for roadmap feature 1. Status: partial. Question 2 (tool inventory) is answered without a running ComfyUI; questions 1, 3, 4, 5 and 6 are waiting for ComfyUI to be started. Dated 2026-12-08, environment as recorded in the roadmap.
+Evidence for roadmap feature 1. Status: questions 1 to 4 answered; questions 5 and 6 wait for the LiteLLM key variable and model aliases. Dated 2026-12-08. Environment: ComfyUI 0.47.0 launched by the engineer with `make run`, Apple M4 Max (MPS), `comfyui-mcp@0.8.0` driven through the real MCP Python client, checkpoint Illustrious-XL, 512x512 six-step generations.
 
-## Question 2: MCP server tools (answered statically)
+## Question 1: local requests and the proxy
 
-Probed by launching `npx comfyui-mcp@0.8.0` over stdio from an empty scratch directory with `COMFYUI_URL` set, sending the standard initialize and tool-listing requests. ComfyUI was not running; the server started and listed tools regardless. The server's own `serverInfo` reports version `0.1.0`, so the package version is the pin, not the reported version.
+Both `httpx` and `requests`, with the shell's proxy environment unchanged, reached ComfyUI (8188), Ollama (11434) and LiteLLM (4001) through both `localhost` and `127.0.0.1`. Only `curl` failed on `127.0.0.1`, because it ignores the `127.0.0.*` wildcard in the no-proxy list. No special proxy handling is needed for the Python clients; shell-level checks with `curl` should use `localhost` or `--noproxy '*'`.
 
-The server exposes 79 tools. Tools the architecture depends on, confirmed present: submit (`enqueue_workflow`), graph-shape check (`validate_workflow`), node catalog (`get_node_info`), model listing (`list_local_models`), job status, history, queue, cancel and clear-queue, and `get_logs`.
+## Question 2: MCP server tools (static probe)
+
+`npx comfyui-mcp@0.8.0` over stdio lists 79 tools. The package version is the pin; the server's own `serverInfo` reports `0.1.0`. Tools the architecture depends on exist: submit (`enqueue_workflow`), graph-shape check (`validate_workflow`), node catalog (`get_node_info`), model listing (`list_local_models`), job status, history, queue, cancel, clear-queue and `get_logs`.
 
 Differences from the design's assumptions:
 
-- **No node-listing tool.** The per-role read allowlist assumed a `list_nodes` tool. It does not exist. `get_node_info` takes an optional node-type filter and summarizes when more than 20 types match. The allowlist drops `list_nodes` and relies on `get_node_info`.
-- **`analyze_workflow` reads a saved workflow by filename.** It does not accept a graph, so it cannot inspect `template.json` or an assembled workflow. The design treated it as live structural analysis of the graph. It likely leaves the allowlist; the native workflow inspector covers the need.
-- **`list_local_models` is a filesystem scan.** It requires `COMFYUI_PATH` (local installs only) and does not contact ComfyUI. Against an attached remote ComfyUI it would not work.
-- **`enqueue_workflow` has a `disable_random_seed` option.** The server may randomize seeds on submission unless told not to. Seed discipline depends on controlling this; verify the default and behavior live before the runner is designed.
-- **`get_logs` exists.** It returns ComfyUI runtime logs, filterable by keyword and line count. The attach-mode log-capture open item may be answerable through it; verify live that it covers a user-launched ComfyUI.
-- **Dangerous tools are present.** The server can start, stop and restart ComfyUI, install and remove custom nodes and models, and download models. The per-role allowlist design is necessary, not optional, and the facade must never expose these.
+- No node-listing tool exists. The per-role read allowlist assumed `list_nodes`; `get_node_info` with an optional node-type filter covers it.
+- `analyze_workflow` loads a saved workflow by filename and cannot inspect a graph passed to it. It likely leaves the allowlist; the native workflow inspector covers the need.
+- `list_local_models` is a filesystem scan that needs `COMFYUI_PATH` and does not contact ComfyUI, so it does not work against a remote ComfyUI.
+- The server includes tools that start, stop and restart ComfyUI and install or remove nodes and models. The per-role allowlists are necessary, not optional.
+
+## Question 3: graph-shape check against real ComfyUI behavior
+
+Each case was run through `validate_workflow` and submitted directly to ComfyUI's submission endpoint, which validates before queueing.
+
+| Case | `validate_workflow` | ComfyUI submission |
+| --- | --- | --- |
+| Valid SDXL text-to-image graph | valid | accepted and ran |
+| Missing checkpoint file | valid with one warning | rejected (value not in list) |
+| Dangling link | error | rejected |
+| Unknown node type | error | rejected |
+| Output index out of range | error | rejected |
+| `steps` below minimum | valid, no issues | rejected (smaller than min) |
+| `cfg` above maximum | valid, no issues | rejected (bigger than max) |
+| Wrong value type (`steps="abc"`) | valid, no issues | rejected (invalid input type) |
+| Enum value not allowed (`sampler_name`) | valid, no issues | rejected (not in list) |
+
+The check is structural: it catches unknown node types, dangling links and bad output indices, and reports a missing model only as a warning. It does not check value ranges, value types or enum membership. ComfyUI's own submission validation catches all of them, returns HTTP 400 with per-node structured errors (an error type such as value-not-in-list, smaller-than-min, bigger-than-max, invalid-input-type, or missing-node-type, plus the offending input and received value), and does so before anything is queued or executed.
+
+Consequences: the check cannot be the sole legality probe for the proposer critic. The submit-phase failure signal is rich and cheap, so value-level illegality can be left to submission and the failure path. Alternatively a deterministic precheck can use the node catalog's declared ranges and enums to catch it earlier; that is a decision for the proposer-check feature.
+
+## Question 4: run artifacts and status path
+
+- **Seed randomization.** `enqueue_workflow` rewrote a submitted seed of 1234 to 2272855760 by default and preserved it only with `disable_random_seed` set. Every submission through the facade must set it, or seed control is lost.
+- **Completion.** A finished job's history entry carries a status (`status_str`, `completed`, an ordered message list ending in an execution success or error message), the submitted prompt, and per-output-node results. Image outputs are listed by filename, subfolder and type (`output`) with image metadata.
+- **Output files.** Files land in ComfyUI's own output directory with an auto-incrementing name from the requested prefix (`spike_00001_.png`); the runner must fetch or copy them and use a unique prefix per replica.
+- **Status tools.** `get_job_status` reports running, pending, done, status string and execution timing; `get_history` returns the history entry; `get_queue` reports running and pending counts.
+- **Timing.** The first run took about 12 seconds including model load; later runs of the same graph took about 2 seconds.
+- **Attach-mode logs.** `get_logs` returned the recent runtime log lines of the engineer-launched ComfyUI, with timestamps. The attach-mode log-capture open item is answerable through it, within its 2000-line limit, by filtering to the iteration's time window.
+- **Side effects.** The MCP server hashed the checkpoint (6.6 GB) on first use and keeps a generation-tracking database inside the ComfyUI directory (`comfyui-mcp/generations.db`). Spike runs left three small images in ComfyUI's output directory (`spike_*.png`).
 
 ## Still to answer
 
-Questions 1 (proxy and local URL forms), 3 (graph-shape check agreement against real submissions), 4 (run artifacts and status path), 5 (vision analyst fitness) and 6 (local models as roles) need ComfyUI running and, for 5 and 6, the LiteLLM aliases. See the spike brief for each question's method and the decision it affects.
+Question 5 (vision analyst fitness with `llama3.2-vision`) and question 6 (local text models as the four roles) need the LiteLLM key variable name and model aliases.

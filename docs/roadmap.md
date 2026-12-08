@@ -33,18 +33,24 @@ Features 4 and 5 can start together after feature 3 because they share no result
 
 The spike runs against the engineer's real ComfyUI and records findings here before feature 2 is specced.
 
-- Does the artokun graph-shape check behave correctly on ComfyUI 0.47.0 (the tool was last audited against 0.3.x to 0.4.x), or must the runner fall back to rejecting at submission?
-- Is `llama3.2-vision` via Ollama good enough as the default analyst endpoint (the one vision model installed here), or is another worth installing, and what does it cost in latency per contact sheet?
-- Do the MCP tools the facade depends on exist with stable signatures at the pinned artokun version?
+Answered (evidence in `spike-results/feasibility.md`, as of 2026-12-08):
+
+- The MCP tools the facade depends on exist at the pinned version, except that `list_nodes` does not exist and `analyze_workflow` cannot inspect a passed graph; the read allowlists change accordingly.
+- The artokun graph-shape check is structural only: it misses out-of-range values, wrong value types and invalid enum values, and reports a missing model as a warning, all of which ComfyUI's own submission validation rejects cleanly and cheaply before queueing. The check cannot be the sole legality probe.
+- Submissions through the MCP server randomize seeds unless told not to; the facade must always disable that.
+- Local HTTP to ComfyUI, Ollama and LiteLLM works from Python clients through both `localhost` and `127.0.0.1`.
+- `get_logs` returns an engineer-launched ComfyUI's runtime logs, which closes the attach-mode log-capture question in principle.
+
+Still open: whether `llama3.2-vision` via Ollama is good enough as the default analyst endpoint and what it costs in latency per contact sheet; and whether the installed local text models can fill the four role schemas reliably enough for the skeleton's smoke test. Both wait for the LiteLLM key variable and model aliases.
 
 Video output layout is not a spike question; it is deferred with feature 10.
 
 ## Open decisions
 
 - **Repository host and optimus reach.** Optimus lives on the enterprise host while this repository lives on github.com. For now the optimus pin is a commit SHA, installation requires enterprise access, development uses an editable sibling checkout, and no hosted CI runs. This reopens when hosted CI is wanted, when another project must install comfy-opt, or if the repository moves to the enterprise host.
-- **Live environment facts.** Found on 2026-12-08: ComfyUI 0.47.0 (git `v0.47.0-48-g5732bd4cd`) in the sibling `../ComfyUI`, launched by the engineer with `make run` (`make run-usb` redirects input, output and user directories to an external drive); Apple M4 Max with 128 GB; Ollama installed with `llama3.2-vision` among its models and no `qwen2-vl`; the only image-generation checkpoint is Illustrious-XL (SDXL-class), the rest are video or large editing models. Smoke runs use local models only (no hosted endpoints) and have no cost ceiling. Local text models installed include `gpt-oss:20b`, `phi4:14b`, `deepseek-r1:14b` and `qwen2.5-coder:7b`. ComfyUI was not running when checked.
+- **Live environment facts.** Found on 2026-12-08: ComfyUI 0.47.0 (git `v0.47.0-48-g5732bd4cd`) in the sibling `../ComfyUI`, launched by the engineer with `make run` (`make run-usb` redirects input, output and user directories to an external drive); Apple M4 Max with 128 GB; Ollama installed with `llama3.2-vision` among its models and no `qwen2-vl`; the only image-generation checkpoint is Illustrious-XL (SDXL-class), the rest are video or large editing models. Smoke runs use local models only (no hosted endpoints) and have no cost ceiling. Local text models installed include `gpt-oss:20b`, `phi4:14b`, `deepseek-r1:14b` and `qwen2.5-coder:7b`.
 - **Local models through optimus.** Optimus built every model client for its roles and its typed-call primitive through an Azure-only factory. On 2026-12-08 the factory was changed (branch `openai-compatible-endpoint` in the optimus checkout, tests and `make check` passing, not yet merged or pushed) to use an OpenAI-compatible endpoint when `AZURE_AI_PROJECT_ENDPOINT` is unset and `OPENAI_BASE_URL` plus `OPENAI_API_KEY` are set; Azure still wins when both are set. A LiteLLM proxy on `localhost:4001` is the engineer's local endpoint, and the deployment name is the model alias it serves. Roles and typed-call therefore reach local models with no comfy-opt workaround. Pending: merge the optimus change before the skeleton's live smoke test, and learn the LiteLLM model aliases and key variable. The environment variable selects one endpoint per process, so comfy-opt's per-role endpoint selection is still what separates tiers by URL; for smoke runs the tiers differ by model alias only.
-- **Localhost and the corporate proxy.** The shell routes HTTP through a local proxy and the no-proxy list uses `127.0.0.*`, a wildcard pattern that tools such as `curl` do not honor, so a request to `127.0.0.1:8188` reached the proxy and returned 502. The runner and facade must reach ComfyUI and the local vision endpoint without the proxy (use `localhost` or bypass explicitly), and the spike should confirm this on the real client libraries.
+- **Value-level legality probe.** Because the graph-shape check misses value ranges, types and enum membership, the proposer-check feature must choose how value-level illegality is caught: leave it to submission and the failure path, or add a deterministic precheck rule that reads each input's declared range and options from the node catalog. This reopens when the proposer check is planned.
 - **Image-first scope.** Video support waits for feature 10 and reopens when the engineer has a real video workflow to optimize.
 
 ## Open items
@@ -52,7 +58,7 @@ Video output layout is not a spike question; it is deferred with feature 10.
 Tracked for resolution during the feature that touches them; none gates the architecture.
 
 - **Package and tooling setup.** Create `pyproject.toml` with ruff, mypy and pytest configuration, record the optimus pin, and fill the primer's validation row. Part of feature 2 or 3, whichever creates the package first.
-- **Attach-mode log capture.** Logs are absent when ComfyUI is user-launched. A small shim or process-attach strategy would provide them.
+- **Attach-mode log capture.** The MCP server's log tool returns a user-launched ComfyUI's recent lines (up to 2000, timestamped). Decide in the runner feature how to bound them to an iteration's window and what absence means if the tool is unavailable.
 - **Seed detection robustness.** The name-based heuristic misses custom-node seed inputs; consult ComfyUI's input metadata and decide a fallback order during feature 5.
 - **ComfyUI cache determinism.** Check that the assembler emits byte-identical node JSON for unchanged surfaces so ComfyUI's execution cache is reused.
 - **Cancel and clear-queue semantics.** Decide when the runner needs them (timeout, abandon).
