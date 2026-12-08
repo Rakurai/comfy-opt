@@ -23,4 +23,4 @@ The **Proposer precheck** verifies the rule against `git diff <parent>..HEAD`: a
 - The proposer's prompt addendum (designed in `agent-design.md`) must include the rule: "preserve node IDs of surviving nodes; new nodes use fresh non-colliding IDs."
 - The **Proposer precheck** (story 30, exposed via `adapter.proposer_precheck`) includes the renumbering check.
 - The assembler does no ID rewriting. `surfaces/*.yaml` keys must literally match node IDs in `template.json@HEAD`.
-- Re-running `comfy-opt decompose` mid-chain is "out of scope" (PRD § Out of Scope) partly for this reason — re-decomposition could renumber.
+- Re-running `comfy-opt decompose` mid-chain is out of scope (see the project intent's boundaries) partly for this reason — re-decomposition could renumber.

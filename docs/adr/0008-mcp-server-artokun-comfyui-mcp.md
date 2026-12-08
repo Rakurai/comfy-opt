@@ -34,5 +34,5 @@ Two known gaps we own outside the MCP server:
 - Per-role allowlists are part of comfy-opt's MCP client configuration. The list above is the contract; expanding any role's allowlist requires re-evaluating the no-patch / files-as-truth invariants.
 - We track artokun upstream loosely. We pin to `comfyui-mcp@0.8.x` initially; bumps require sanity-checking that the tools we depend on still exist and have stable signatures.
 - We track artokun's skills tree manually for re-curation cycles — there's no automatic sync. License compliance (verified at vendor time) governs each lift.
-- The two known gaps — stdout/stderr capture, validator-schema drift — are tracked as PRD open items and have non-MCP fallbacks. Neither blocks adoption.
+- The two known gaps — stdout/stderr capture, validator-schema drift — are tracked as roadmap open items and have non-MCP fallbacks. Neither blocks adoption.
 - If artokun goes dormant or breaks compat in a way we can't pin around, the migration path is either fork-then-pin or write a minimal in-house server (~half day for the tools we use). Per-role allowlist config and our adapter's `comfy_client` wrapper are the only points that touch the server's tool names; the cost of switching is bounded.

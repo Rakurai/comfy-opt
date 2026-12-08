@@ -1,6 +1,6 @@
 # comfy-opt
 
-A ComfyUI workflow toolkit: UI↔API translation, mechanical decomposition into surfaces, runner/evaluator primitives, and an optimus [[PlatformAdapter]] built on top. The optimus adapter is the first consumer; nothing in the toolkit's primitives requires it.
+An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the optimization loop; comfy-opt owns the ComfyUI-specific behavior behind the adapter seams: UI↔API translation, mechanical decomposition into surfaces, the runner and evaluator scripts, prompt content, trust partitioning, and ComfyUI-specific proposer checks. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
 
 ## Language
 
@@ -261,7 +261,7 @@ The npm-distributed `comfyui-mcp@0.8.0` package (MIT, by artokun), launched via 
 ## Disambiguation rules
 
 - "candidate" — do not use. A **Surface configuration** is what the proposer produces; a **Seed replica** is what ComfyUI executes.
-- "generation" / "population" / "evolutionary" — do not use. Optimus is a single linear chain, not a population-based search. Cross-chain exploration is the orchestrating-agent layer above optimus and is out of scope for comfy-opt MVP.
+- "generation" / "population" / "evolutionary" — do not use. Optimus is a single linear chain, not a population-based search. Cross-chain exploration, if any, is done by an external system running multiple optimus chains and is outside comfy-opt.
 - "evaluator" — always disambiguate. The plugin's `evaluator.py` script is the **Plugin evaluator**; the agent roles are **Success evaluator** / **Failure evaluator**.
 - "passed" — do not use. The comparable/non-comparable signal lives in `has_comparable_output`.
 - "analyst" — do not use as a role name. The agent roles are **Success evaluator** / **Failure evaluator**. The **VisualAnalyst** is the deterministic stage inside the plugin evaluator.

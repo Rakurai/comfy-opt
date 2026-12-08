@@ -1,26 +1,23 @@
-# Agent Design (companion to PRD.md and agent-architecture.md)
+# Agent Design
 
 Per-role *content* for the LLM-driven **Roles** comfy-opt contributes to optimus, plus the **Proposer critic** layer of the proposer check, the **VisualAnalyst** stage inside `evaluator.py`, and the **Output transform**. Covers what each role reads, what it produces, the prose-level rules that make the closed loop actually optimize a ComfyUI workflow, the per-role taxonomies (planner strategy, mutation ladder, success classification, failure responsibility), and the skill-composition mechanism that assembles each role's prompt. **Note on schemas** (ADR-0016): the wire output of every framework Role is optimus's frozen schema (`ExperimentPlan`, `ProposerResult`, `SuccessAnalysis`, `FailureAnalysis`). The taxonomies below are **prompt content** that shapes each role's prose and is logged to `EvaluationResult.details` / `output_dir`; they are not typed wire fields. The one rich control-flow field that survives on the wire is `FailureAnalysis.repair_target`.
 
-Adjacent docs:
-
-- **[`agent-architecture.md`](agent-architecture.md)** — system-cross-role infrastructure: trust topology, role execution modes, model tier assignment, escalation triggers. Read this first for the trust constraints that shape every role's input.
-- **[`PRD.md`](PRD.md)** — protocol/contract with optimus: schemas, the result router, file layout, MCP wiring, retry/burnout classification.
+This document owns role content only. The trust topology that constrains each role's inputs, execution shapes, the optimus contract and failure classification are owned by the architecture document.
 
 The role taxonomy follows ADR-0011: four **primary Roles** (`patch_proposer`, `success_evaluator`, `failure_evaluator`, `experiment_planner`); one **Check** that is not a peer role (the **Proposer check**, comprising a mechanical **Proposer precheck** + an advisory **Proposer critic** layer); one **Downstream transform** that is also not a peer role (the **Output transform** on the two evaluators' outputs); plus the **VisualAnalyst** stage inside `evaluator.py`. Seven composition entries total. Memory is planner-internal state — the planner reads `prior_terminal` and chain history at iteration start; it is not a separate role.
 
 ## Status
 
-Draft. Promote sections to ADRs as decisions stabilize. Not gating PRD adoption; the adapter spec stands without these answers, with role prompts as stubs.
+Draft. Promote sections to ADRs as decisions stabilize. The adapter stands without these answers, with role prompts as stubs.
 
 ## Why a separate doc
 
-Two concerns were mixed in the early PRD:
+Two concerns are kept apart:
 
-- **Adapter concern (in PRD.md):** technical conformance with optimus. Mechanical, testable in isolation, would still need to exist if the agents were stubs.
+- **Adapter concern (architecture):** technical conformance with optimus. Mechanical, testable in isolation, would still need to exist if the agents were stubs.
 - **Agent-design concern (this doc):** what makes the loop *work* on a ComfyUI workflow — mutation strategies, failure-pattern recognition, judgment of whether a hypothesis paid off. Deeply ComfyUI-aware, mostly prose-shaped, evaluated through smoke tests and real runs.
 
-The split reflects who edits what. The agent layer (`comfy_opt/skills/`, role prompt addenda, domain markdown) is the user-facing surface for tuning the optimizer's *behavior*. The adapter is system code most users should never touch. PRD § "User-editable layer vs. system core" sketches the package-layout consequence; the composition mechanism is locked below in § "Skill composition."
+The split reflects who edits what. The agent layer (`comfy_opt/skills/`, role prompt addenda, domain markdown) is the user-facing surface for tuning the optimizer's *behavior*. The adapter is system code most users should never touch. The architecture keeps role content in a package area separate from system code for that reason; the composition mechanism is locked below in § "Skill composition."
 
 ## Skill composition
 
@@ -122,7 +119,7 @@ For each composition entry:
 
    <entry system-postamble.md>
    ```
-   The three non-primary entries (visual_analyst, output_transform, proposer_critic) skip the bracket — addenda + skills section only. Their "system mechanics" (the adapter-owned prose-allowlist merge invariant for the transform; the legality remit for the critic; the contract with `evaluator.py` for the analyst) are PRD-locked and code-enforced, not prompt-shaped, so the bracket would either restate code invariants or invent prompt content.
+   The three non-primary entries (visual_analyst, output_transform, proposer_critic) skip the bracket — addenda + skills section only. Their "system mechanics" (the adapter-owned prose-allowlist merge invariant for the transform; the legality remit for the critic; the contract with `evaluator.py` for the analyst) are architecture-locked and code-enforced, not prompt-shaped, so the bracket would either restate code invariants or invent prompt content.
 
 **Dedupe rule:** skills dedupe by `name` (so a later-layer entry with the same `name:` replaces the earlier file's content). Addenda dedupe by resolved path.
 
@@ -370,7 +367,7 @@ Two layers:
 
 - **Output-space discipline.** Plugin evaluator describes observable media only — never workflow language. Primary enforcement is the analyst's own prompt (the `observation-space-discipline` addendum); the sidecar-derived **Output transform** at the agent-evaluator output boundary may also redact workflow-language leakage if the sidecar's scrubber notes call for it. There is no schema-load regex check on `MediaAnalysisResult`.
 - **`MediaAnalysisResult` content.** Axis sets per task type; segment-score interpretation; structured `issues` / `positive_traits` / `detected_elements` shapes.
-- **Goal-spec semantics.** What `required_elements` / `forbidden_elements` / `style_targets` mean to a VLM in practice; how normalized `Goal.axes[].weight` should shape the primary metric. Goal is partitioned hosted vs. trusted; see [`agent-architecture.md`](agent-architecture.md) § Goal partition.
+- **Goal-spec semantics.** What `required_elements` / `forbidden_elements` / `style_targets` mean to a VLM in practice; how normalized `Goal.axes[].weight` should shape the primary metric. Goal is partitioned into a non-trusted half (structural fields) and a trusted half (descriptions, elements, prompt, notes), per the architecture's trust topology.
 - **Skills tree organization.** Vendored domain knowledge re-curated per role; role-specific vs. cross-cutting; attribution and re-curation cadence (open).
 
 ## Future directions (noted, not in MVP)
@@ -388,4 +385,4 @@ Two layers:
 - Authored content of the **Setup brief** template that `comfy-opt import` writes — concrete language for guiding an LLM agent through inspection / family identification / `clo/skills.yaml` editing / `goal.yaml` and `goal.trusted.yaml` drafting / confidentiality-posture review.
 - Authored content of the per-family domain skills (`wan-t2v-video`, `flux-txt2img`, `qwen-*`, etc.) under `comfy_opt/skills/domain/families/` — vendored from artokun under attribution per [ADR-0008](adr/0008-mcp-server-artokun-comfyui-mcp.md).
 - Skills tree organization: vendoring policy and re-curation cadence; do family skills carry a structured lever-to-axis mapping the planner reads as data, or is it prose for the planner to interpret?
-- Element-name-vs-description requirement: does an element name need a description in the trusted partition, or is the name alone enough for the VLM? Goal-spec / `goal_schema` question; lives in PRD.
+- Element-name-vs-description requirement: does an element name need a description in the trusted partition, or is the name alone enough for the VLM? Goal-spec / `goal_schema` question; settle it in the goal-spec feature.
