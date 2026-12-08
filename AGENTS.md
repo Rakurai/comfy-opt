@@ -1,0 +1,44 @@
+# Project guidance
+
+comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows, plus the workflow-shape `comfy-opt` CLI. Read `CONTEXT.md` for the domain vocabulary before editing docs or code; its disambiguation rules are binding.
+
+Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
+
+## Document owners
+
+- `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
+- `docs/architecture.md` owns approved engineering structure and architectural constraints, including the optimus contract comfy-opt targets.
+- `docs/model.md`, when present, owns distinctive computational semantics (metric aggregation, seed handling, proposer-check schema, output-transform invariants).
+- `docs/agent-design.md` owns the content of the LLM-driven roles: prompt-level rules, taxonomies, and skill composition. Wire schemas belong to optimus.
+- `CONTEXT.md` owns the glossary. Use its canonical terms.
+- `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
+- `docs/roadmap.md` owns the project roadmap: candidate and active features, and open items that span features.
+- `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
+- `plans/<feature>/plan.md` owns the feature's route through slices and spikes. Tentative later work is planning context.
+- `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
+
+The slice issue selects an increment and its acceptance criteria against the feature specification and applicable repository docs. Read those owners before design or implementation. Setup placeholders identify missing decisions, not approved requirements.
+
+## Documentation and execution
+
+Put temporary documents in the checkout's gitignored `.scratch/<scope>/<purpose>/`. Use the feature, issue, PR or sprint as the scope and name files for their contents. Reserve a meaningfully named purpose directory exclusively (`mkdir` without `-p`); add a random suffix when it already exists or concurrent writers are expected.
+
+The session that settles a durable decision updates its owner. Approved intent may lead code on development branches; actual implementation and verification establish progress. Completed work merged into the default branch supports its documentation claims.
+
+Feature completion preserves only still-relevant durable meaning and removes that feature's spent `plans/<feature>/` directory. Slice completion retains it. Keep one home per fact and use Git history for obsolete material.
+
+Outcomes and tests provide evidence, not authority to redefine requirements. The repository primer records branch, tracker and validation choices. The implementor supplies workers with their assignment and applicable workflow guidance.
+
+## Planning surfaces and authorization
+
+This project does not use Jira, Confluence or Groundwork. The roadmap and feature plans are local Markdown files; slices and issues live on GitHub. Where a poc skill names Jira, Confluence, HTML plans or Groundwork, follow the choices in `docs/agents/workflow.md` instead.
+
+When a capability change alters which coding or testing conventions apply, use `poc:standards-compilation` to reassess the affected guidance. If the skill is unavailable, return the evidence and affected standards to the engineer. Editing the standards requires engineer authorization for that correction.
+
+Ordinary bounded maintenance may proceed under project standards and existing authorization. For active slice work, publish only what your assignment authorizes:
+
+- A designer publishes the in-scope task breakdown.
+- An implementor pushes the slice branch and opens the slice PR into the feature branch.
+- A worker pushes its task branch only when the assignment says so.
+
+Merge requires the lead's authorization.

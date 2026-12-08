@@ -55,3 +55,7 @@ workflows/
 *.tmp
 *.swp
 *.swo
+
+# PoC workflow local files
+/.workflow/
+/.scratch/
