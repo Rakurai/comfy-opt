@@ -55,8 +55,18 @@ class SourceResolver:
         link_id = entry.get("link")
         if link_id is None:
             return None
-        origin, slot = self._links[link_id]
+        origin, slot = self._origin(link_id)
         return self._resolve(origin, slot, ())
+
+    def _origin(self, link_id: Any) -> tuple[str, int]:
+        try:
+            return self._links[link_id]
+        except (KeyError, TypeError):
+            raise ComfyOptError(
+                "invalid_workflow",
+                f"An input names link {link_id!r}, which the workflow's links table does not hold",
+                {"link_id": link_id},
+            ) from None
 
     def _resolve(self, node_id: str, slot: int, path: tuple[str, ...]) -> Source:
         node = self._nodes.get(node_id)
@@ -110,6 +120,6 @@ class SourceResolver:
             link_id = entry.get("link")
             if link_id is None or (input_type is not None and entry.get("type") != input_type):
                 continue
-            origin, origin_slot = self._links[link_id]
+            origin, origin_slot = self._origin(link_id)
             return self._resolve(origin, origin_slot, path)
         return None

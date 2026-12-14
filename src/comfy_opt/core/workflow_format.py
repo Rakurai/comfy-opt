@@ -107,9 +107,18 @@ def _subgraph_ids(ui: Mapping[str, Any]) -> frozenset[str]:
 def _link_table(ui: Mapping[str, Any]) -> dict[int, tuple[str, int]]:
     """Link id to (origin node id, origin slot)."""
     table: dict[int, tuple[str, int]] = {}
-    for entry in ui.get("links") or []:
-        link_id, origin, origin_slot = entry[0], entry[1], entry[2]
-        table[link_id] = (str(origin), int(origin_slot))
+    for position, entry in enumerate(ui.get("links") or []):
+        try:
+            if not isinstance(entry, list) or len(entry) < 3:
+                raise ValueError("expected a list of at least link id, origin node and slot")
+            link_id, origin, origin_slot = entry[0], entry[1], entry[2]
+            table[link_id] = (str(origin), int(origin_slot))
+        except (ValueError, TypeError) as error:
+            raise ComfyOptError(
+                "invalid_workflow",
+                f"links entry {position} is malformed: {error}",
+                {"links_index": position},
+            ) from None
     return table
 
 
