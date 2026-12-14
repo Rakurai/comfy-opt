@@ -4,9 +4,11 @@ import asyncio
 import contextlib
 import json
 import threading
-from collections.abc import AsyncIterator, Callable, Collection
+import time
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -16,8 +18,14 @@ from mcp.types import CallToolResult, TextContent
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
 
-_NODE_INFO_TOOL = "get_node_info"
-_MCP_SERVER_PACKAGE = "comfyui-mcp@0.8.0"
+PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
+"""The server release the facade drives (ADR-0008)."""
+
+_NODE_INFO_TOOL = "create_workflow"
+_ENQUEUE_TOOL = "enqueue_workflow"
+_QUEUE_TOOL = "queue"
+_WORKFLOW_TOOL = "get_workflow"
+_ABSENT_PREFIX = "No nodes found matching"
 _WIDGET_TYPES = frozenset({"COMBO", "INT", "FLOAT", "STRING", "BOOLEAN"})
 _SECTIONS = ("required", "optional")
 
@@ -27,6 +35,22 @@ class ComfyUnreachableError(ComfyOptError):
 
     def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__("comfy_unreachable", message, details)
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """How a submitted run ended; `status` is the server's `status_str`, `"unknown"` if absent."""
+
+    prompt_id: str
+    status: str
+
+
+@dataclass(frozen=True)
+class StrippedWorkflow:
+    """The server's `strip` conversion: the API graph and its summary block."""
+
+    graph: dict[str, Any]
+    notes: str
 
 
 class McpSession(Protocol):
@@ -39,7 +63,7 @@ type SessionFactory = Callable[[], AbstractAsyncContextManager[McpSession]]
 def _stdio_session_factory(comfyui_url: str) -> SessionFactory:
     params = StdioServerParameters(
         command="npx",
-        args=["-y", _MCP_SERVER_PACKAGE],
+        args=["-y", PINNED_MCP_PACKAGE],
         env={"COMFYUI_URL": comfyui_url},
     )
 
@@ -77,11 +101,70 @@ class ComfyClient:
             loop, session = self._ensure_open()
             nodes: dict[str, NodeSpec] = {}
             for class_type in class_types:
-                text = self._call(loop, session, class_type)
+                text = self._raw_node_info(loop, session, class_type)
                 spec = _parse_exact_entry(text, class_type)
                 if spec is not None:
                     nodes[class_type] = spec
         return NodeCatalog(nodes=nodes)
+
+    def raw_node_info(self, node_type: str) -> str:
+        """The server's verbatim text answer to a verbose `node_info` call for `node_type`."""
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._raw_node_info(loop, session, node_type)
+
+    def submit(self, graph: Mapping[str, Any]) -> str:
+        """Enqueue an API graph; the `prompt_id` the server assigned."""
+        arguments = {"action": "enqueue", "workflow": graph}
+        payload = _json_object(self._locked_call(_ENQUEUE_TOOL, arguments), "enqueue_workflow")
+        rejected = payload.get("rejected_outputs")
+        if rejected:
+            raise ComfyOptError(
+                "comfy_rejected",
+                f"ComfyUI rejected outputs of the submitted graph: {rejected}",
+                {"rejected_outputs": rejected},
+            )
+        prompt_id = payload.get("prompt_id")
+        if not isinstance(prompt_id, str) or not prompt_id:
+            raise ComfyOptError(
+                "comfy_response_unrecognized",
+                "enqueue_workflow answered without a prompt_id",
+                {"tool": "enqueue_workflow"},
+            )
+        return prompt_id
+
+    def await_completion(
+        self, prompt_id: str, *, timeout_s: float = 600.0, poll_s: float = 1.0
+    ) -> RunOutcome:
+        """Block until the run is done. A failed run is an outcome; `done` alone completes."""
+        deadline = time.monotonic() + timeout_s
+        arguments = {"action": "status", "prompt_id": prompt_id}
+        while True:
+            payload = _json_object(self._locked_call(_QUEUE_TOOL, arguments), "queue")
+            if payload.get("done") is True:
+                status = payload.get("status_str")
+                return RunOutcome(prompt_id, status if isinstance(status, str) else "unknown")
+            if time.monotonic() >= deadline:
+                raise ComfyOptError(
+                    "run_timeout",
+                    f"run {prompt_id!r} was not done within {timeout_s}s",
+                    {"prompt_id": prompt_id, "timeout_s": timeout_s},
+                )
+            time.sleep(poll_s)
+
+    def strip_workflow(self, ui_graph: Mapping[str, Any]) -> StrippedWorkflow:
+        """The server's `strip` conversion of a UI graph to API format."""
+        arguments = {"action": "strip", "graph": ui_graph, "format": "api"}
+        blocks = self._locked_blocks(_WORKFLOW_TOOL, arguments)
+        if len(blocks) < 2:
+            raise _strip_unrecognized("the answer has no graph block")
+        try:
+            graph = json.loads(blocks[-1])
+        except ValueError as exc:
+            raise _strip_unrecognized("the last block is not JSON") from exc
+        if not isinstance(graph, dict):
+            raise _strip_unrecognized("the last block is not a JSON object")
+        return StrippedWorkflow(graph=graph, notes=blocks[0])
 
     def close(self) -> None:
         with self._lock:
@@ -149,43 +232,112 @@ class ComfyClient:
         with contextlib.suppress(BaseException):
             loop.run_until_complete(run())
 
-    def _call(self, loop: asyncio.AbstractEventLoop, session: McpSession, class_type: str) -> str:
-        future = asyncio.run_coroutine_threadsafe(
-            session.call_tool(_NODE_INFO_TOOL, {"node_type": class_type}), loop
-        )
+    def _raw_node_info(
+        self, loop: asyncio.AbstractEventLoop, session: McpSession, node_type: str
+    ) -> str:
+        arguments = {"action": "node_info", "node_type": node_type, "verbose": True}
+        return self._call(loop, session, _NODE_INFO_TOOL, arguments)
+
+    def _locked_blocks(self, tool: str, arguments: dict[str, Any]) -> list[str]:
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._call_blocks(loop, session, tool, arguments)
+
+    def _locked_call(self, tool: str, arguments: dict[str, Any]) -> str:
+        return "".join(self._locked_blocks(tool, arguments))
+
+    def _call(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> str:
+        """Call one server tool; the joined text blocks of its result."""
+        return "".join(self._call_blocks(loop, session, tool, arguments))
+
+    def _call_blocks(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> list[str]:
+        """Call one server tool; the text blocks of its result."""
+        future = asyncio.run_coroutine_threadsafe(session.call_tool(tool, arguments), loop)
         try:
             result = future.result()
         except ComfyOptError:
             raise
         except Exception as exc:
             raise ComfyUnreachableError(
-                f"{_NODE_INFO_TOOL} call failed: {exc}",
+                f"{tool} call failed: {exc}",
                 {"reason": str(exc), "error_type": type(exc).__name__},
             ) from exc
-        text = "".join(c.text for c in result.content if isinstance(c, TextContent))
+        blocks = [c.text for c in result.content if isinstance(c, TextContent)]
         if result.isError:
-            raise ComfyUnreachableError(
-                f"{_NODE_INFO_TOOL} reported an error: {text}", {"reason": text}
-            )
-        return text
+            text = "".join(blocks)
+            raise ComfyUnreachableError(f"{tool} reported an error: {text}", {"reason": text})
+        return blocks
+
+
+def _json_object(text: str, tool: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
+        raise ComfyOptError(
+            "comfy_response_unrecognized", f"{tool} answered with text that is not JSON",
+            {"tool": tool},
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ComfyOptError(
+            "comfy_response_unrecognized", f"{tool} answered with JSON that is not an object",
+            {"tool": tool},
+        )
+    return payload
+
+
+def _strip_unrecognized(why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "comfy_response_unrecognized",
+        f"get_workflow strip answer is not a summary and a graph: {why}",
+        {"tool": "get_workflow", "reason": why},
+    )
 
 
 def _unrecognized(node_type: str, why: str) -> ComfyOptError:
     return ComfyOptError(
         "catalog_unrecognized",
-        f"{_NODE_INFO_TOOL} output for {node_type!r} is not a node definition: {why}",
+        f"node_info output for {node_type!r} is not a node definition: {why}",
         {"node_type": node_type, "reason": why},
     )
 
 
+def _check_listing(nodes: Any, node_type: str) -> None:
+    """An over-cap listing never resolves a type; fail when it lists the exact name."""
+    if not isinstance(nodes, list) or not all(isinstance(n, dict) for n in nodes):
+        raise _unrecognized(node_type, "malformed over-cap listing")
+    if any(n.get("name") == node_type for n in nodes):
+        raise ComfyOptError(
+            "catalog_unresolved",
+            f"node type {node_type!r} is listed but the server's match cap hides its definition",
+            {"node_type": node_type},
+        )
+
+
 def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
-    """The one place that interprets `get_node_info` output (ComfyUI `/object_info` entries)."""
+    """The one place that interprets `node_info` output; `None` means the type is absent."""
+    if text.startswith(_ABSENT_PREFIX):
+        return None
     try:
         payload = json.loads(text)
     except ValueError as exc:
         raise _unrecognized(node_type, "not JSON") from exc
     if not isinstance(payload, dict):
         raise _unrecognized(node_type, "not a JSON object")
+    if "count" in payload and "nodes" in payload:
+        _check_listing(payload["nodes"], node_type)
+        return None
     entry = payload.get(node_type)
     if entry is None:
         return None

@@ -57,16 +57,6 @@ def test_core_imports_neither_optimus_nor_the_comfyui_transport() -> None:
     assert offenders == set()
 
 
-def test_only_the_facade_names_the_artokun_tool_schema() -> None:
-    offenders = {
-        path.name
-        for path in SRC.rglob("*.py")
-        if path.name != "comfy_client.py" and "get_node_info" in path.read_text()
-    }
-
-    assert offenders == set()
-
-
 def test_primer_validation_row_names_the_repository_commands() -> None:
     primer = (REPO / "docs" / "agents" / "workflow.md").read_text()
     row = next(line for line in primer.splitlines() if line.startswith("| Validation command"))

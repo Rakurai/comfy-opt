@@ -6,6 +6,9 @@ ERROR_CODES = frozenset(
     {
         "api_format_rejected",
         "catalog_unrecognized",
+        "catalog_unresolved",
+        "comfy_rejected",
+        "comfy_response_unrecognized",
         "comfy_unreachable",
         "git_failed",
         "goal_not_found",
@@ -17,6 +20,7 @@ ERROR_CODES = frozenset(
         "invalid_template",
         "invalid_workflow",
         "not_an_experiment_target",
+        "run_timeout",
         "source_not_found",
         "target_exists",
         "unknown_node_type",
