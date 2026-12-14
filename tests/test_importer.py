@@ -52,8 +52,11 @@ def test_import_creates_a_git_target_with_one_baseline_commit(tmp_path: Path) ->
 
     assert sorted(p.name for p in target.iterdir() if p.name != ".git") == [
         ".gitignore",
+        "AGENTS.md",
+        "bindings.yaml",
         "clo",
         "goal.yaml",
+        "input",
         "source.json",
         "surfaces",
         "template.json",
@@ -66,9 +69,12 @@ def test_import_creates_a_git_target_with_one_baseline_commit(tmp_path: Path) ->
     assert git(target, "status", "--porcelain") == ""
     assert git(target, "ls-tree", "-r", "--name-only", "HEAD").split() == [
         ".gitignore",
+        "AGENTS.md",
+        "bindings.yaml",
         "clo/manifest.json",
         "clo/policy.yaml",
         "goal.yaml",
+        "input/.gitkeep",
         "source.json",
         "surfaces/misc.yaml",
         "surfaces/model.yaml",

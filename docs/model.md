@@ -54,6 +54,25 @@ A field present in both files takes the sidecar's value and appears only in the 
 
 The non-trusted half is built from `goal.yaml` plus the names of the fields the sidecar holds, never from the sidecar's values, so no trusted value can reach it by construction. An axis needs a description from one of the two files. Element names are unique across the required, optional and forbidden lists, so a per-element description has one target; a bare element name needs no description.
 
+## Input slots and reference bindings
+
+The goal declares input slots under the top-level key `input_slots`: a list of entries, each with a `name` and the `node_id` of the template node that loads the image for that slot, written like a goal pin's node. Slot names are unique and non-empty, a numeric `node_id` reads as its string, and an entry holds exactly those two fields. A violation fails the goal load as an invalid goal. A slot has no description: the operator's words about a reference live in its binding. Slot names and node ids are structural, so they stay in the non-trusted half, and the sidecar holds nothing for a slot.
+
+A node is an image loader when its class type is `LoadImage` or `LoadImageMask`, the core nodes that read a named file from ComfyUI's input directory. The set is declared once in code. A slot whose node the template lacks, or whose node has another class type, is an import-time finding.
+
+A reference binding file, `bindings.yaml` at the target root, maps declared slots to images. It holds one key, `bindings`, a list of entries with exactly the fields `slot`, `image` and `purpose`, all non-empty strings:
+
+```yaml
+bindings:
+  - slot: reference
+    image: input/ref.png
+    purpose: The composition to match
+```
+
+An image path is relative to the target, starts with `input/` and has no `..` segment; the file lives in the target's `input/` directory. A slot is bound at most once; one image may feed several slots. A malformed file fails the load with a structured error that names the entry by position, or by slot when the entry repeats one. The file's own error never carries a purpose, because the operator may have written something confidential there. The bindings file and its purposes are non-trusted. A purpose that must stay confidential needs a trusted counterpart that a later feature defines, and this feature does not offer one.
+
+Loading bindings against the goal's slots and the files on disk reports three failures, each naming the slot or path: a declared slot with no binding, a binding for an undeclared slot, and a bound image that does not exist. An image exists when its path resolves to a regular file inside the target's `input/` directory, so a link that leaves `input/` counts as missing. A target that declares no slots needs no bindings file, and an absent file means no bindings. Uploading references and recording which one fed which slot belong to the run and are outside this feature.
+
 ## Import-time checks and findings
 
 Import runs the checks that need only the target's committed files, after the target is written, and reports what they find without removing or rolling back anything: the target is scaffolded, then warned about. A check is a function of the target directory alone, so it runs the same on a freshly imported target and on one the user has edited since. Import is the only caller in this feature; checking beyond import is optimus's scaffold check.
@@ -67,6 +86,12 @@ Pins and freezes need only name a node and a key present among that node's input
 A top-level key of `goal.yaml` the schema does not declare reaches frontier roles as raw non-trusted context, so prose that belongs in the sidecar or a declared field is better kept out of it. The long-prose warning fires when any string inside such a value, at any depth, holds at least 200 characters. The threshold is a count of characters per string, not per value, and declared fields are never checked.
 
 A pin flagged trusted loads without a value when no sidecar exists to supply it, and nothing downstream could tell the pin was ever meant to carry one. The checks report it as an error naming the pin. With a sidecar present a missing value is already a goal load error, which the goal check reports against the sidecar.
+
+Slot and bindings checks follow the same rules. A slot check needs the goal and the template; the bindings checks need the goal and the files under the target, so a template that does not load does not hide a missing binding. A bindings file that does not load is one error finding against the file, and the checks that compare it with the slots are skipped. A target that declares no slots and has no bindings file draws nothing. A slot or binding finding names the slot or the image path in its message and carries no purpose; a missing image is reported with the image path as its target file.
+
+## Setup brief
+
+Import writes the setup brief as `AGENTS.md` at the target root and commits it with the rest of the target. It is guidance for an agent or a careful user, not a contract the code reads. It walks the setup in order: inspect `template.json` and the surface files, author `goal.yaml`, set freezes in `clo/policy.yaml`, author the trusted sidecar `goal.trusted.yaml`, and write `bindings.yaml` with the reference images under `input/`. It says that comfy-opt detects no model family and fills in no defaults, so every choice is the reader's, and it names no model family itself. The brief points to the scaffolded files for field shapes and does not restate them, so it cannot drift from the code that owns them. Import also scaffolds an empty `bindings.yaml`, whose comments show the entry shape, and an `input/` directory kept in git by a placeholder file, so a fresh target holds everything the brief mentions and draws no finding. Steps that belong to features not yet delivered, such as choosing skills, join the brief when those features land.
 
 ## Video segments and analysis
 

@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from comfy_opt.core.bindings import (
+    BINDINGS_FILE,
+    IMAGE_LOADER_CLASSES,
+    Bindings,
+    image_exists,
+    load_bindings,
+)
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, GoalPartition
+from comfy_opt.core.goal import GOAL_FILE, GoalPartition, InputSlot
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.policy import POLICY_FILE, WEIGHTED_BLEND, Policy, load_policy
 from comfy_opt.core.yaml_mapping import read_mapping
@@ -36,6 +44,12 @@ type Rule = Literal[
     "primary_metric_unknown_axis",
     "extra_context_long_prose",
     "trusted_pin_without_value",
+    "bindings_invalid",
+    "slot_node_unknown",
+    "slot_node_not_image_loader",
+    "slot_unbound",
+    "binding_slot_unknown",
+    "binding_image_missing",
 ]
 
 
@@ -79,7 +93,30 @@ def check_target(target: Path) -> tuple[Finding, ...]:
             findings.extend(_check_freezes(template, policy))
         if goal is not None:
             findings.extend(_check_pins(template, goal))
+            findings.extend(_check_slot_nodes(template, goal.goal.input_slots))
+    if goal is not None:
+        findings.extend(check_bindings(target, goal.goal.input_slots))
     return tuple(findings)
+
+
+def check_bindings(target: Path, slots: tuple[InputSlot, ...]) -> tuple[Finding, ...]:
+    """Load `bindings.yaml` under `target` against the declared slots and the files on disk.
+
+    Reports a bindings file that does not load, a slot with no binding, a binding for an
+    undeclared slot and a bound image that does not exist.
+    """
+    try:
+        bindings = load_bindings(target)
+    except ComfyOptError as error:
+        return (
+            Finding(
+                severity="error",
+                rule="bindings_invalid",
+                message=error.message,
+                target=FindingTarget(file=BINDINGS_FILE),
+            ),
+        )
+    return tuple(_compare_bindings(target, slots, bindings))
 
 
 def _load_goal(target: Path, findings: list[Finding]) -> GoalPartition | None:
@@ -164,8 +201,14 @@ def _check_trusted_pins(goal: GoalPartition) -> Iterator[Finding]:
             )
 
 
-type Template = dict[str, dict[str, Any]]
-"""Node ID to its `inputs` mapping."""
+@dataclass(frozen=True)
+class TemplateNode:
+    inputs: dict[str, Any]
+    class_type: str | None
+
+
+type Template = dict[str, TemplateNode]
+"""Node ID to its inputs and class type."""
 
 type SurfaceEntries = list[tuple[str, str, tuple[str, ...]]]
 """Each surface entry as (surface file, node ID, input names), in file order."""
@@ -198,7 +241,10 @@ def _load_template(target: Path, findings: list[Finding]) -> Template | None:
         if not isinstance(inputs, dict):
             findings.append(_unreadable(TEMPLATE_FILE, f"node {node_id!r} has no inputs mapping"))
             return None
-        template[node_id] = inputs
+        class_type = node.get("class_type")
+        template[node_id] = TemplateNode(
+            inputs, class_type if isinstance(class_type, str) else None
+        )
     return template
 
 
@@ -229,8 +275,8 @@ def _load_surfaces(target: Path, findings: list[Finding]) -> SurfaceEntries | No
 def _check_surfaces(template: Template, surfaces: SurfaceEntries) -> Iterator[Finding]:
     surfaced: set[tuple[str, str]] = set()
     for file, node_id, names in surfaces:
-        inputs = template.get(node_id)
-        if inputs is None:
+        node = template.get(node_id)
+        if node is None:
             yield Finding(
                 severity="error",
                 rule="surface_node_unknown",
@@ -238,6 +284,7 @@ def _check_surfaces(template: Template, surfaces: SurfaceEntries) -> Iterator[Fi
                 target=FindingTarget(file=file, node_id=node_id),
             )
             continue
+        inputs = node.inputs
         for name in names:
             if name not in inputs or is_connection(inputs[name]):
                 yield Finding(
@@ -248,8 +295,8 @@ def _check_surfaces(template: Template, surfaces: SurfaceEntries) -> Iterator[Fi
                 )
             else:
                 surfaced.add((node_id, name))
-    for node_id, inputs in template.items():
-        for name, value in inputs.items():
+    for node_id, node in template.items():
+        for name, value in node.inputs.items():
             if not is_connection(value) and (node_id, name) not in surfaced:
                 yield Finding(
                     severity="error",
@@ -268,15 +315,15 @@ def _check_reference(
     key_rule: Rule,
     kind: str,
 ) -> Iterator[Finding]:
-    inputs = template.get(node_id)
-    if inputs is None:
+    node = template.get(node_id)
+    if node is None:
         yield Finding(
             severity="error",
             rule=node_rule,
             message=f"{kind} {node_id}.{key} names node {node_id}, which the template lacks",
             target=FindingTarget(file=file, node_id=node_id, key=key),
         )
-    elif key not in inputs:
+    elif key not in node.inputs:
         yield Finding(
             severity="error",
             rule=key_rule,
@@ -309,3 +356,62 @@ def _check_pins(template: Template, goal: GoalPartition) -> Iterator[Finding]:
             "pin_key_unknown",
             "pin",
         )
+
+
+def _check_slot_nodes(template: Template, slots: tuple[InputSlot, ...]) -> Iterator[Finding]:
+    for slot in slots:
+        target = FindingTarget(file=GOAL_FILE, node_id=slot.node_id)
+        node = template.get(slot.node_id)
+        if node is None:
+            yield Finding(
+                severity="error",
+                rule="slot_node_unknown",
+                message=(
+                    f"input slot {slot.name!r} names node {slot.node_id}, "
+                    "which the template lacks"
+                ),
+                target=target,
+            )
+        elif node.class_type not in IMAGE_LOADER_CLASSES:
+            yield Finding(
+                severity="error",
+                rule="slot_node_not_image_loader",
+                message=(
+                    f"input slot {slot.name!r} names node {slot.node_id}, "
+                    "which is not an image loader"
+                ),
+                target=target,
+            )
+
+
+def _compare_bindings(
+    target: Path, slots: tuple[InputSlot, ...], bindings: Bindings
+) -> Iterator[Finding]:
+    bound = {binding.slot for binding in bindings.entries}
+    declared = {slot.name for slot in slots}
+    for slot in slots:
+        if slot.name not in bound:
+            yield Finding(
+                severity="error",
+                rule="slot_unbound",
+                message=f"input slot {slot.name!r} has no binding in {BINDINGS_FILE}",
+                target=FindingTarget(file=GOAL_FILE, node_id=slot.node_id),
+            )
+    for binding in bindings.entries:
+        if binding.slot not in declared:
+            yield Finding(
+                severity="error",
+                rule="binding_slot_unknown",
+                message=(
+                    f"{BINDINGS_FILE} binds slot {binding.slot!r}, "
+                    f"which {GOAL_FILE} does not declare"
+                ),
+                target=FindingTarget(file=BINDINGS_FILE),
+            )
+        if not image_exists(target, binding.image):
+            yield Finding(
+                severity="error",
+                rule="binding_image_missing",
+                message=f"slot {binding.slot!r} is bound to {binding.image}, which does not exist",
+                target=FindingTarget(file=binding.image),
+            )

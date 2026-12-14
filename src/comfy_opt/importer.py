@@ -15,6 +15,7 @@ from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.workflow_format import required_node_types, ui_to_api
 from comfy_opt.goal_scaffold import write_goal_scaffold
 from comfy_opt.optimus_files import write_optimus_files
+from comfy_opt.setup_brief import write_input_scaffold, write_setup_brief
 from comfy_opt.surfaces import write_surfaces
 
 _GIT_IDENTITY = ("-c", "user.name=comfy-opt", "-c", "user.email=comfy-opt@localhost")
@@ -54,6 +55,8 @@ def import_workflow(source: Path, target: Path, catalog_source: CatalogSource) -
             *write_surfaces(staging, template),
             *write_optimus_files(staging, target.name),
             *write_goal_scaffold(staging),
+            *write_setup_brief(staging),
+            *write_input_scaffold(staging),
         ]
         commit = _commit_baseline(staging, extra)
         try:

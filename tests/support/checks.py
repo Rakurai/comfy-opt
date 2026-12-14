@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,41 @@ def edit_surface(
     document = load_yaml(path)
     mutate(document)
     write_yaml(path, document)
+
+
+def add_node(target: Path, node_id: str, class_type: str, inputs: Mapping[str, Any]) -> None:
+    """Add a node to the template and its value inputs to `surfaces/misc.yaml`.
+
+    The target stays consistent, so only what the test then changes draws a finding.
+    """
+    path = target / "template.json"
+    template = json.loads(path.read_text())
+    template[node_id] = {"class_type": class_type, "inputs": dict(inputs)}
+    path.write_text(json.dumps(template, indent=2) + "\n")
+    edit_surface(target, "misc.yaml", lambda doc: doc.update({node_id: dict(inputs)}))
+
+
+def add_image_loader(target: Path, node_id: str = "10", class_type: str = "LoadImage") -> None:
+    add_node(target, node_id, class_type, {"image": "example.png"})
+
+
+def declare_slots(target: Path, *slots: tuple[str, str]) -> None:
+    """Declare input slots in `goal.yaml` as (name, node id) pairs."""
+    write_goal(target, input_slots=[{"name": n, "node_id": node} for n, node in slots])
+
+
+def write_bindings(target: Path, *entries: tuple[str, str, str]) -> None:
+    """Write `bindings.yaml` from (slot, image, purpose) triples."""
+    write_yaml(
+        target / "bindings.yaml",
+        {"bindings": [{"slot": s, "image": i, "purpose": p} for s, i, p in entries]},
+    )
+
+
+def place_image(target: Path, relative: str = "input/ref.png") -> None:
+    path = target / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG not a real image")
 
 
 def rules(findings: Iterable[Finding]) -> list[str]:

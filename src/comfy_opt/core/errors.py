@@ -10,6 +10,7 @@ ERROR_CODES = frozenset(
         "git_failed",
         "goal_not_found",
         "internal_error",
+        "invalid_bindings",
         "invalid_goal",
         "invalid_policy",
         "invalid_sidecar",

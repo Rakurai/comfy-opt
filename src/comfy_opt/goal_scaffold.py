@@ -17,6 +17,11 @@ axes:
   - name: placeholder_axis
     description: Replace with what a good image looks like on this axis.
     weight: 1
+# Input slots name the image loader nodes that take reference images. Declare
+# one per node, then bind each to an image in bindings.yaml.
+# input_slots:
+#   - name: reference_image
+#     node_id: "12"
 """
 
 _GITIGNORE = f"{SIDECAR_FILE}\n{OUTPUT_DIRECTORY}/\n"
