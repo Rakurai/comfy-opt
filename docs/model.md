@@ -6,6 +6,8 @@ This document owns the meaning of comfy-opt's distinctive computations. Exact fi
 
 A surface configuration is the full set of values in the surface files at one point in the chain. Decomposition applies a link-versus-value rule: an input shaped as a node reference and slot index is a connection and is never surfaced; every other input is a value and is surfaced, so relevance is a user policy decision rather than a decomposition one. Each surfaced node lives in exactly one surface file.
 
+Decomposition groups by the node's class type, tested in this order: a type containing `TextEncode` goes to `prompts.yaml`, one containing `Sampler` to `sampler.yaml`, one containing `Loader` to `model.yaml`, and any other type to `misc.yaml`. An image-loading node such as `LoadImage` is therefore not a model loader. A surface file maps each node ID, as a string, to that node's value inputs by name. A node with no value inputs has no entry, and a file with no entries does not exist. Decomposition regenerates the whole set from the API-format template alone and discards hand edits to surface files. Policy freezes are the `frozen` list under `platform_policy.tuning`, empty at import.
+
 A parameter is tunable unless frozen. Precedence is goal pin, then policy freeze, then tunable. A trusted reference inside a tunable field does not freeze it: trust hides values, not fields. Freezes are enforced at key granularity by the proposer precheck; the framework's surface-compliance floor works at file granularity only and cannot express them.
 
 Node IDs are stable under structural mutation: surviving nodes keep their IDs, new nodes get fresh non-colliding IDs, and removed nodes drop their surface entries.
