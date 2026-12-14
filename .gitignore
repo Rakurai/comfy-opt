@@ -59,3 +59,4 @@ workflows/
 # PoC workflow local files
 /.workflow/
 /.scratch/
+/.claude/worktrees/

@@ -11,9 +11,11 @@ This primer owns repository-specific choices. Setup resolves values from reposit
 | Slice branch convention | `feature/<slug>/slice-<issue-number>` |
 | Feature planning directory | `plans/<feature>/` |
 | Project roadmap surface | Repository Markdown: `docs/roadmap.md`. Edited in place; reviewed through PRs. |
+| Feature stories | Repository Markdown: `docs/stories/<slug>/story.md` (headings Outcome, Behavior, Acceptance criteria, Scope boundaries, Open questions). Drafts live under `.scratch/<feature>/story/` until feature intake commits them on the feature branch. |
 | Feature slice plan surface | Repository Markdown: `plans/<feature>/plan.md`. |
-| Feature plan retention | `plans/<feature>/` is deleted at feature completion. Git history is the archive; the closing PR description summarizes the final slice plan. |
-| Jira, Confluence, sprint documents | Not used. Skills and templates that name them do not apply. |
+| Feature plan retention | `plans/<feature>/` is deleted at feature completion; `docs/stories/<slug>/story.md` stays. Git history is the archive; the closing PR description summarizes the final slice plan. |
+| Slice merge policy | Unset. Each feature delivery request decides whether reviewed slice PRs merge into the feature branch automatically or stop for the lead. An explicit choice to stop always holds. |
+| Jira, Confluence, sprint documents | Not used; the project begins without Jira. Skills and templates that name them do not apply, and sprint planning and review are unavailable. |
 | Groundwork | Not used. The repository is not generator-managed. |
 | Pause label | `poc:paused` (not yet created) |
 | Validation command sources | Not yet defined: the repository has no code or `pyproject.toml`. Once it exists, ruff, mypy and pytest are configured there and this row names them. |

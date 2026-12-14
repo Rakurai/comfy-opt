@@ -1,14 +1,14 @@
 # Roadmap
 
-This document owns the project roadmap: the route of features toward the project outcome, the decisions that shape it, and open items that span features. As of 2026-12-08 the route below is agreed; no feature is active and no code exists. Each feature's approved requirements move into `plans/<feature>/spec.md` when it is planned. A feature starting does not assign work.
+This document owns the project roadmap: the route of features toward the project outcome, the decisions that shape it, and open items that span features. As of 2026-12-08 the route below is agreed; no feature is active and no code exists. When a feature is planned, its outcome, behavior and acceptance criteria are written to `docs/stories/<slug>/story.md` and its implementation requirements to `plans/<feature>/spec.md`. A feature starting does not assign work.
 
-The original product requirements document, including per-module contracts, schemas, storage layout and testing decisions, was dissolved into the owning documents; its full text remains in Git at commit `018f2c8` (`git show 018f2c8:docs/PRD.md`, and `docs/agent-architecture.md` at the same commit). Feature planning pulls the detail it needs from there into the feature spec. Story numbers below refer to that document and are the traceability handle.
+The original product requirements document, including per-module contracts, schemas, storage layout and testing decisions, was dissolved into the owning documents; its full text remains in Git at commit `018f2c8` (`git show 018f2c8:docs/PRD.md`, and `docs/agent-architecture.md` at the same commit). Feature planning pulls the detail it needs from there into the feature spec. The PRD story numbers in the table refer to that document and are the traceability handle; they are distinct from the feature stories in `docs/stories/`, which are written when a feature is planned.
 
 ## Route
 
 The route puts the biggest unknowns first and proves optimus conformance against a real ComfyUI before the rest of the system is built, because assumptions in the detailed design are most likely to break on the first live run. Trust structure is built into the first features, not retrofitted.
 
-| # | Feature | Outcome | Stories | Needs from earlier work |
+| # | Feature | Outcome | PRD stories | Needs from earlier work |
 | --- | --- | --- | --- | --- |
 | 1 | Feasibility spike | Findings from a real ComfyUI settle the go/no-go questions listed under Spike questions, and the vision endpoint default is chosen. A planning outcome, not a delivered capability. | none | Engineer's environment facts (see Open decisions) |
 | 2 | Import, decomposition, goal and trust partition | A UI workflow imports non-interactively into a committed experiment target with preserved source, mutable template, grouped surfaces and setup brief; the goal spec loads with the non-trusted and trusted partition and sidecar; pins and key-level freezes work; the goal spec declares input slots and a bindings file maps each to a reference image. Image workflows only. | 1, 2, 3, 4, 5, 6, 7, 7a, 9, 10, 11, 12, 13, 14, 15, 31a (structural half) | Spike findings that change the layout or goal design |
