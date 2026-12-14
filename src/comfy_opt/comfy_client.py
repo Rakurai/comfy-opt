@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Mapping
@@ -17,6 +18,7 @@ from mcp.types import CallToolResult, TextContent
 
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.models import InstalledModels
 
 PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
 """The server release the facade drives (ADR-0008)."""
@@ -25,6 +27,11 @@ _NODE_INFO_TOOL = "create_workflow"
 _ENQUEUE_TOOL = "enqueue_workflow"
 _QUEUE_TOOL = "queue"
 _WORKFLOW_TOOL = "get_workflow"
+_MODELS_TOOL = "list_local_models"
+_STATS_TOOL = "get_system_stats"
+_EMPTY_INSTALL = "No local models found."
+_HEADING = re.compile(r"^## (?P<type>.+) \((?P<count>\d+)\)$")
+_SCAN_DETAIL = re.compile(r" \(\d+(?:\.\d+)? MB\) — modified .*$")
 _ABSENT_PREFIX = "No nodes found matching"
 _WIDGET_TYPES = frozenset({"COMBO", "INT", "FLOAT", "STRING", "BOOLEAN"})
 _SECTIONS = ("required", "optional")
@@ -166,6 +173,15 @@ class ComfyClient:
             raise _strip_unrecognized("the last block is not a JSON object")
         return StrippedWorkflow(graph=graph, notes=blocks[0])
 
+    def installed_models(self) -> InstalledModels:
+        """Every installed model file by type. A listing that is partial or undetermined raises."""
+        text = self._locked_call(_MODELS_TOOL, {"action": "list"})
+        return _parse_models(text)
+
+    def check_reachable(self) -> None:
+        """Return when ComfyUI answers a system-stats read; raise `ComfyUnreachableError` if not."""
+        _json_object(self._locked_call(_STATS_TOOL, {"action": "stats"}), _STATS_TOOL)
+
     def close(self) -> None:
         with self._lock:
             loop, thread, stop = self._loop, self._thread, self._stop
@@ -295,6 +311,45 @@ def _json_object(text: str, tool: str) -> dict[str, Any]:
             {"tool": tool},
         )
     return payload
+
+
+def _models_unrecognized(why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "comfy_response_unrecognized",
+        f"list_local_models answer is not a complete listing: {why}",
+        {"tool": _MODELS_TOOL, "reason": why},
+    )
+
+
+def _parse_models(text: str) -> InstalledModels:
+    """The one place that interprets the `list` answer; anything unverifiable raises."""
+    if text.strip() == _EMPTY_INSTALL:
+        return InstalledModels(by_type={})
+    by_type: dict[str, list[str]] = {}
+    counts: dict[str, int] = {}
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if not line.strip() or line[0].isspace():
+            continue
+        heading = _HEADING.match(line)
+        if heading is not None:
+            model_type = heading["type"]
+            if model_type in by_type:
+                raise _models_unrecognized(f"type {model_type!r} is listed twice")
+            current = by_type[model_type] = []
+            counts[model_type] = int(heading["count"])
+        elif line.startswith("- ") and current is not None:
+            current.append(_SCAN_DETAIL.sub("", line[2:]))
+        else:
+            raise _models_unrecognized(f"unexpected line {line[:80]!r}")
+    if not by_type:
+        raise _models_unrecognized("no model types and not the empty-install answer")
+    for model_type, files in by_type.items():
+        if len(files) != counts[model_type]:
+            raise _models_unrecognized(
+                f"{model_type!r} declares {counts[model_type]} files but lists {len(files)}"
+            )
+    return InstalledModels(by_type={t: tuple(f) for t, f in by_type.items()})
 
 
 def _strip_unrecognized(why: str) -> ComfyOptError:
