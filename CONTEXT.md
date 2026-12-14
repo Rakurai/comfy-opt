@@ -1,6 +1,6 @@
 # comfy-opt
 
-An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the optimization loop; comfy-opt owns the ComfyUI-specific behavior behind the adapter seams: UI↔API translation, mechanical decomposition into surfaces, the runner and evaluator scripts, prompt content, trust partitioning, and ComfyUI-specific proposer checks. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
+An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the optimization loop; comfy-opt owns the ComfyUI-specific behavior behind the adapter seams: UI↔API translation, mechanical decomposition into surfaces, the plugin runner and plugin evaluator, prompt content, trust partitioning, and ComfyUI-specific proposer checks. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
 
 ## Language
 
@@ -68,7 +68,7 @@ Optimus's no-op-defaults base class for the [[PlatformAdapter]] Protocol. Lives 
 Optimus's built-in concrete `PlatformAdapter` for the two-script (`clo/runner.py` + `clo/evaluator.py`) plugin contract. The thing `clo scaffold` generates plugins for; the thing `examples/invoice-extractor/` runs against. Comfy-opt does **not** use this — comfy-opt is a *separate* concrete adapter with its own plugin layout (`template.json` + `surfaces/` + `goal.yaml` + `clo/`) and its own scaffolder (`comfy-opt import`). The two adapters coexist via the registry, distinguished by `manifest.platform`.
 
 **Plugin runner / Plugin evaluator**:
-The two stages comfy-opt's adapter runs for every iteration, as adapter modules (`comfy_opt.runner`, `comfy_opt.evaluator`), not scripts in the target; other documents write them as `runner.py` and `evaluator.py`. The runner submits to **Live ComfyUI** and collects artifacts, emitting a `RunnerOutput` (raw artifacts + exit info); the evaluator reads the runner output and emits an `EvaluationResult` (metric + structured insight). The evaluator runs the **Evaluator pipeline** (objective metrics → VisualAnalyst → cross-segment → aggregation). The **Output transform** is downstream of both scripts — see its own entry. Note: although they share names with [[CLISubprocessAdapter]]'s plugin contract, they are comfy-opt's own — comfy-opt does not use `CLISubprocessAdapter`, and the manifest declares no runner or evaluator script.
+The two stages comfy-opt's adapter runs for every iteration, as adapter modules (`comfy_opt.runner`, `comfy_opt.evaluator`), not scripts in the target; other documents write them as `runner.py` and `evaluator.py`. The runner submits to **Live ComfyUI** and collects artifacts, emitting a `RunnerOutput` (raw artifacts + exit info); the evaluator reads the runner output and emits an `EvaluationResult` (metric + structured insight). The evaluator runs the **Evaluator pipeline** (objective metrics → VisualAnalyst → cross-segment → aggregation). The **Output transform** is downstream of both stages — see its own entry. Note: although they share names with [[CLISubprocessAdapter]]'s plugin contract, they are comfy-opt's own — comfy-opt does not use `CLISubprocessAdapter`, and the manifest declares no runner or evaluator script.
 _Avoid_: "evaluator" alone — always disambiguate "plugin evaluator" vs "agent evaluator" in prose.
 
 **Agent evaluator**:
