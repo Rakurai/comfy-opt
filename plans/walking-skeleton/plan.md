@@ -5,7 +5,7 @@ Canonical slice plan for this feature. Slices 1 and 2 are agreed; later slices a
 | # | Slice | Outcome | Status |
 | --- | --- | --- | --- |
 | 1 | Facade onto the pinned surface | The facade drives `comfyui-mcp@0.52.208`. The node-catalog fixture is re-recorded from that release, the engineer's live smoke import passes, a fixed-seed submission settles the primer's unverified seed claim, and a live comparison of the server's `strip` conversion against comfy-opt's own is recorded. | Merged into the feature branch (#36, PR #40). Offline work done; the engineer's live task #39 is open and keeps #36 open |
-| 2 | Registration and scaffold check | The adapter registers under `clo.platforms`; a real optimus install loads the generated manifest and policy; an imported target passes the scaffold check, failing fast when ComfyUI is unreachable. | Agreed, publishing |
+| 2 | Registration and scaffold check | The adapter registers under `clo.platforms`; a real optimus install loads the generated manifest and policy; an imported target passes the scaffold check, failing fast when ComfyUI is unreachable. | Designed; tasks published |
 | 3 | Standalone evaluation | `clo evaluate` runs the assembler with trusted-reference substitution, a single-replica runner, reference uploads, comparable-output routing and the stub plugin evaluator, and writes the status file and results manifest. | Tentative |
 | 4 | Optimization iteration | One `clo optimize` iteration completes live with per-role endpoint selection, the role restriction in place, per-iteration failure routing and a committed result. | Tentative |
 
@@ -15,7 +15,7 @@ Slice 1 is the first live contact with ComfyUI and everything after depends on t
 
 ## Decisions carried into later slices
 
-- Slice 2 decides whether import writes the plugin runner and plugin evaluator into a target or a separate step does; feature 2 wrote neither.
+- Slice 2 settled that the plugin runner and plugin evaluator are adapter modules and import writes no scripts; slice 3 builds them as `comfy_opt.runner` and `comfy_opt.evaluator`.
 - Slice 4 decides how a target that shares a consumer's repository coexists with optimization worktrees and commits, and how attach-mode logs are bounded to an iteration.
 - Slot-bound input holding is decided with the proposer check, not here.
 - Slice 1 gives the facade only the calls its live checks need: submit a graph, wait for completion, and the server's `strip` conversion. It has no history read; the seed check reads ComfyUI's own `/history` record as its oracle, and slice 3 adds the runner's history and output reads. An exact class type that matches more nodes than the server's cap fails with `catalog_unresolved` instead of resolving by another route.

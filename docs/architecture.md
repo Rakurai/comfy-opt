@@ -4,7 +4,7 @@ This document owns the approved engineering structure of comfy-opt and the const
 
 ## Relationship to optimus
 
-comfy-opt is an optimus `PlatformAdapter` for ComfyUI workflows. It subclasses optimus's base adapter class, overrides the four required execution methods (scaffold check, run, comparable-output test, evaluate) and every advisory hook it cares about, and registers as platform `comfy-opt` through optimus's entry-point registry.
+comfy-opt is an optimus `PlatformAdapter` for ComfyUI workflows. It subclasses optimus's base adapter class, overrides the four required execution methods (scaffold check, run, comparable-output test, evaluate) and every advisory hook it cares about, and registers as platform `comfy-opt` through optimus's entry-point registry. The adapter is one top-level module of the package and the only module that imports optimus; the workflow primitives and checks it wires together live in the core layer.
 
 Optimus owns the loop: role lifecycle, wire schemas, routing, scoring, commit envelopes, halt and abandon behavior, and agent construction. comfy-opt owns behavior behind the adapter seams: workflow import and decomposition, assembly, ComfyUI execution, comparable-output routing, visual evaluation, prompt addenda and context content, trust partitioning, output redaction, and ComfyUI-specific proposer checks. comfy-opt does not add lifecycle concepts that compete with optimus roles, outcomes, memory or retry semantics.
 
@@ -32,7 +32,7 @@ A process that drives comfy-opt, such as a GUI or script, depends on three inter
 
 ## Experiment target layout
 
-An experiment target is a git-managed directory holding the original UI workflow (never edited), the API-format template (mutable by the proposer for both value and structural changes), per-group surface yaml files, the goal spec and its trusted sidecar, input media, and optimus's manifest, policy and the two plugin scripts. The proposer edits the worktree directly; there is no separate patch artifact and the proposer check inspects the diff against the parent. Optimus's surface-compliance floor requires every file the proposer may edit to be declared as a surface entry, so the surfaces directory and the template are both declared.
+An experiment target is a git-managed directory holding the original UI workflow (never edited), the API-format template (mutable by the proposer for both value and structural changes), per-group surface yaml files, the goal spec and its trusted sidecar, input media, and optimus's manifest and policy. The target carries no scripts: the plugin runner and plugin evaluator are modules of the installed adapter, so behavior does not drift between a target and the comfy-opt that runs it. The proposer edits the worktree directly; there is no separate patch artifact and the proposer check inspects the diff against the parent. Optimus's surface-compliance floor requires every file the proposer may edit to be declared as a surface entry, so the surfaces directory and the template are both declared.
 
 Raw run output, audit logs and debug captures live under a gitignored output directory that is plugin-rooted and chain-stable, outside per-iteration worktrees and outside optimus's trace directory. The trusted sidecar and the output directory are gitignored by default because they may hold resolved trusted content. Commits carry insights, not logs: only the post-transform agent-evaluator output and the numeric metrics it summarized reach chain history.
 
@@ -41,6 +41,8 @@ Setup is agent-assisted by design. Import writes a setup brief for an agent or c
 ## Execution structure
 
 The adapter keeps the workflow primitives in a core layer that is independent of optimus and of ComfyUI transport. This is a testability boundary, not a public product surface. The adapter module is thin wiring over core.
+
+**Adapter configuration.** The adapter declares schemas for the manifest's `platform_config` and the policy's `platform_policy`, which optimus validates when it loads the adapter; both reject unknown keys, so a misspelled block fails the load. The ComfyUI address is `platform_config.comfyui_url` when present, else the `COMFYUI_URL` environment variable, else `http://localhost:8188`; import writes none, so a target stays portable across machines. The scaffold check is read-only and probes ComfyUI before anything else, so an unreachable ComfyUI yields one clear error.
 
 **Runner and evaluator split.** The plugin runner submits to ComfyUI, polls, collects artifacts, hashes and decode-probes outputs, and emits raw evidence with no interpretation. The plugin evaluator runs only when the router finds comparable output: frame sampling, objective metrics, the visual analyst, cross-segment analysis and aggregation. An agent must never decide whether a run happened. The runner's structured payloads travel as JSON-encoded strings in optimus's string-valued artifact bag.
 
