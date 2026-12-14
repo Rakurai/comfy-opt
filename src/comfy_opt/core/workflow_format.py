@@ -5,6 +5,7 @@ from typing import Any
 
 from comfy_opt.core.catalog import NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.workflow_resolution import Constant, SourceResolver, survives
 
 type ApiWorkflow = dict[str, dict[str, Any]]
 
@@ -18,7 +19,7 @@ def required_node_types(ui: Mapping[str, Any]) -> frozenset[str]:
     Raises on API-format or malformed input and on subgraph or group-node constructs, so the
     caller learns of those before it contacts ComfyUI.
     """
-    return frozenset(str(node["type"]) for node in _checked_nodes(ui))
+    return frozenset(str(node["type"]) for node in _checked_nodes(ui) if survives(node))
 
 
 def ui_to_api(ui: Mapping[str, Any], catalog: NodeCatalog) -> ApiWorkflow:
@@ -26,7 +27,10 @@ def ui_to_api(ui: Mapping[str, Any], catalog: NodeCatalog) -> ApiWorkflow:
     nodes = _checked_nodes(ui)
     links = _link_table(ui)
     api: ApiWorkflow = {}
+    resolver = SourceResolver(nodes, links)
     for node in nodes:
+        if not survives(node):
+            continue
         node_id, node_type = str(node["id"]), str(node["type"])
         spec = catalog.nodes.get(node_type)
         if spec is None:
@@ -36,7 +40,7 @@ def ui_to_api(ui: Mapping[str, Any], catalog: NodeCatalog) -> ApiWorkflow:
                 {"node_id": node_id, "node_type": node_type},
             )
         inputs = _widget_inputs(node, node_id, spec)
-        inputs.update(_connections(node, links))
+        inputs.update(_connections(node, resolver))
         api[node_id] = {"class_type": node_type, "inputs": inputs}
     return api
 
@@ -133,14 +137,17 @@ def _widget_inputs(node: Mapping[str, Any], node_id: str, spec: NodeSpec) -> dic
     return inputs
 
 
-def _connections(
-    node: Mapping[str, Any], links: Mapping[int, tuple[str, int]]
-) -> dict[str, list[Any]]:
-    """Inputs that are connected, which override any widget value of the same name."""
-    connections: dict[str, list[Any]] = {}
+def _connections(node: Mapping[str, Any], resolver: SourceResolver) -> dict[str, Any]:
+    """Inputs that are connected, which override any widget value of the same name.
+
+    A connection that resolves to a primitive supplies its constant; one that resolves to
+    nothing (a muted source) is omitted, and its widget value, if any, is kept.
+    """
+    connections: dict[str, Any] = {}
     for entry in node.get("inputs") or []:
-        link_id = entry.get("link")
-        if link_id is not None:
-            origin, slot = links[link_id]
-            connections[entry["name"]] = [origin, slot]
+        source = resolver.input_source(node, entry)
+        if isinstance(source, Constant):
+            connections[entry["name"]] = source.value
+        elif source is not None:
+            connections[entry["name"]] = [source[0], source[1]]
     return connections
