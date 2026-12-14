@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from collections.abc import Collection
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+
+class InputSpec(BaseModel):
+    """One declared input of a node type, in the order ComfyUI's UI lays its widgets out.
+
+    `widget` inputs take a value from the UI's `widgets_values`; `link` inputs are
+    connections. `control_after_generate` marks a widget that is followed by a UI-only
+    control widget occupying one extra slot in `widgets_values`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    kind: Literal["widget", "link"]
+    control_after_generate: bool = False
+
+
+class NodeSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    class_type: str
+    inputs: tuple[InputSpec, ...]
+
+
+class NodeCatalog(BaseModel):
+    """Node definitions keyed by class type. A type missing from `nodes` is not installed."""
+
+    model_config = ConfigDict(frozen=True)
+
+    nodes: dict[str, NodeSpec]
+
+
+class CatalogSource(Protocol):
+    """Whatever can read node definitions from a live ComfyUI. The facade implements it."""
+
+    def node_catalog(self, class_types: Collection[str]) -> NodeCatalog: ...

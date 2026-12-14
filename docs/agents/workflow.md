@@ -18,7 +18,7 @@ This primer owns repository-specific choices. Setup resolves values from reposit
 | Jira, Confluence, sprint documents | Not used; the project begins without Jira. Skills and templates that name them do not apply, and sprint planning and review are unavailable. |
 | Groundwork | Not used. The repository is not generator-managed. |
 | Pause label | `poc:paused` (not yet created) |
-| Validation command sources | Not yet defined: the repository has no code or `pyproject.toml`. Once it exists, ruff, mypy and pytest are configured there and this row names them. |
+| Validation command sources | Configured in `pyproject.toml`: `uv run ruff check .` (lint), `uv run mypy` (types) and `uv run pytest` (tests; the `smoke` marker is excluded by default). |
 | Validation environment/cost boundaries | Routine tests run offline against fakes (fake ComfyUI client, mocked LLM endpoints). Tests that need a live ComfyUI, a real VLM or hosted models carry the `smoke` marker and run only on explicit authorization. The engineer runs live tests, against a local ComfyUI with a small image workflow and a capped iteration count; agents run only the offline suite. The engineer launches ComfyUI from the sibling checkout with `make run`; agents do not start it. Environment facts and unresolved items (frontier deployments, smoke-run cost ceiling) are in the roadmap's open decisions. |
 | Optimus dependency access | Optimus is on the enterprise host and this repository is on github.com. Installation requires enterprise access; development uses an editable sibling checkout; no hosted CI is configured. |
 

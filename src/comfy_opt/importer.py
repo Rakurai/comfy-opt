@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from comfy_opt.core.catalog import CatalogSource
+from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.workflow_format import required_node_types, ui_to_api
+
+_GIT_IDENTITY = ("-c", "user.name=comfy-opt", "-c", "user.email=comfy-opt@localhost")
+
+
+class ImportResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    target: str
+    commit: str
+    nodes: int
+
+
+def import_workflow(source: Path, target: Path, catalog_source: CatalogSource) -> ImportResult:
+    """Create `target` as a git repository whose one commit holds `source.json` and `template.json`.
+
+    Writes nothing, and leaves no `target`, when any step fails.
+    """
+    if target.exists():
+        raise ComfyOptError(
+            "target_exists", f"{target} already exists", {"target": str(target)}
+        )
+    source_bytes = _read_source(source)
+    ui = _parse(source_bytes, source)
+
+    node_types = required_node_types(ui)
+    catalog = catalog_source.node_catalog(node_types)
+    template = ui_to_api(ui, catalog)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+    try:
+        (staging / "source.json").write_bytes(source_bytes)
+        (staging / "template.json").write_text(json.dumps(template, indent=2) + "\n")
+        commit = _commit_baseline(staging)
+        try:
+            os.rename(staging, target)
+        except OSError as error:
+            raise ComfyOptError(
+                "target_exists", f"Could not create {target}: {error}", {"target": str(target)}
+            ) from error
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return ImportResult(target=str(target.resolve()), commit=commit, nodes=len(template))
+
+
+def _read_source(source: Path) -> bytes:
+    try:
+        return source.read_bytes()
+    except OSError as error:
+        raise ComfyOptError(
+            "source_not_found", f"Cannot read {source}: {error}", {"source": str(source)}
+        ) from error
+
+
+def _parse(content: bytes, source: Path) -> dict[str, object]:
+    try:
+        document = json.loads(content)
+    except ValueError as error:
+        raise ComfyOptError(
+            "invalid_workflow", f"{source} is not valid JSON: {error}", {"source": str(source)}
+        ) from error
+    if not isinstance(document, dict):
+        raise ComfyOptError(
+            "invalid_workflow", f"{source} is not a JSON object", {"source": str(source)}
+        )
+    return document
+
+
+def _git(repo: Path, *args: str) -> str:
+    try:
+        done = subprocess.run(
+            ["git", *_GIT_IDENTITY, "-c", "commit.gpgsign=false", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(error, "stderr", None) or str(error)
+        raise ComfyOptError(
+            "git_failed", f"git {args[0]} failed: {detail.strip()}", {"command": args[0]}
+        ) from error
+    return done.stdout.strip()
+
+
+def _commit_baseline(repo: Path) -> str:
+    _git(repo, "init", "--quiet")
+    _git(repo, "add", "source.json", "template.json")
+    _git(repo, "commit", "--quiet", "--no-verify", "-m", "Import workflow")
+    return _git(repo, "rev-parse", "HEAD")
