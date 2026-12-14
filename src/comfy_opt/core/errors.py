@@ -8,6 +8,7 @@ ERROR_CODES = frozenset(
         "catalog_unrecognized",
         "comfy_unreachable",
         "git_failed",
+        "goal_not_found",
         "internal_error",
         "invalid_goal",
         "invalid_sidecar",
