@@ -51,7 +51,9 @@ def test_import_creates_a_git_target_with_one_baseline_commit(tmp_path: Path) ->
     result = import_workflow(source, target, FakeCatalogSource(t2i_catalog()))
 
     assert sorted(p.name for p in target.iterdir() if p.name != ".git") == [
+        "clo",
         "source.json",
+        "surfaces",
         "template.json",
     ]
     assert (target / "source.json").read_bytes() == source.read_bytes()
@@ -61,7 +63,13 @@ def test_import_creates_a_git_target_with_one_baseline_commit(tmp_path: Path) ->
     assert git(target, "rev-list", "--count", "HEAD") == "1"
     assert git(target, "status", "--porcelain") == ""
     assert git(target, "ls-tree", "-r", "--name-only", "HEAD").split() == [
+        "clo/manifest.json",
+        "clo/policy.yaml",
         "source.json",
+        "surfaces/misc.yaml",
+        "surfaces/model.yaml",
+        "surfaces/prompts.yaml",
+        "surfaces/sampler.yaml",
         "template.json",
     ]
     assert result.commit == git(target, "rev-parse", "HEAD")

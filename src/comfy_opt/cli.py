@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable, Collection
-from contextlib import AbstractContextManager, ExitStack
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 
@@ -15,6 +15,7 @@ import comfy_opt
 from comfy_opt.comfy_client import ComfyClient
 from comfy_opt.core.catalog import CatalogSource, NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.decomposer import decompose_target
 from comfy_opt.importer import import_workflow
 
 app = typer.Typer(name="comfy-opt", no_args_is_help=True)
@@ -90,14 +91,45 @@ def import_command(
 ) -> None:
     """Import a UI-format workflow into a new git repository holding its API-format template."""
     deps: CliDeps = ctx.obj if isinstance(ctx.obj, CliDeps) else CliDeps(connect=_connect_comfy)
-    try:
-        with _LazySource(deps.connect, comfyui_url) as catalog_source:
-            result = import_workflow(workflow, target, catalog_source)
-    except ComfyOptError as error:
-        typer.echo(_to_json(error), file=sys.stderr)
-        raise typer.Exit(1) from error
+    with structured_errors(), _LazySource(deps.connect, comfyui_url) as catalog_source:
+        result = import_workflow(workflow, target, catalog_source)
     typer.echo(result.model_dump_json())
 
 
-def _to_json(error: ComfyOptError) -> str:
-    return json.dumps(error.to_wire())
+@app.command("decompose")
+def decompose_command(
+    target: Annotated[Path, typer.Argument(help="Experiment target to regenerate surfaces for.")],
+) -> None:
+    """Regenerate the surface files from the target's current template.json."""
+    with structured_errors():
+        result = decompose_target(target)
+    typer.echo(result.model_dump_json())
+
+
+@contextmanager
+def structured_errors() -> Iterator[None]:
+    """The error path every command shares: a failure is `{code, message, details}` on stderr.
+
+    `typer.Exit` passes through. A `ComfyOptError` keeps its code; any other exception becomes
+    `internal_error` carrying the exception type. Either way the exit is non-zero
+    and no traceback prints.
+    """
+    try:
+        yield
+    except typer.Exit:
+        raise
+    except ComfyOptError as error:
+        _fail(error)
+    except Exception as error:  # noqa: BLE001 - the boundary reports every failure structurally
+        _fail(
+            ComfyOptError(
+                "internal_error",
+                f"Unexpected {type(error).__name__}: {error}",
+                {"exception_type": type(error).__name__},
+            )
+        )
+
+
+def _fail(error: ComfyOptError) -> NoReturn:
+    typer.echo(json.dumps(error.to_wire()), file=sys.stderr)
+    raise typer.Exit(1) from error

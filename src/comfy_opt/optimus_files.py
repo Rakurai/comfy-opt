@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+def write_optimus_files(repo: Path, name: str) -> list[str]:
+    """Write `clo/manifest.json` and `clo/policy.yaml` under `repo`; return their paths."""
+    clo = repo / "clo"
+    clo.mkdir(exist_ok=True)
+    (clo / "manifest.json").write_text(json.dumps(_manifest(name), indent=2) + "\n")
+    (clo / "policy.yaml").write_text(yaml.safe_dump(_policy(), sort_keys=False))
+    return ["clo/manifest.json", "clo/policy.yaml"]
+
+
+def _manifest(name: str) -> dict[str, Any]:
+    return {
+        "id": name,
+        "name": name,
+        "platform": "comfy-opt",
+        "surface": [
+            {
+                "id": "surfaces",
+                "kind": "surfaces",
+                "path": "surfaces/",
+                "directory": True,
+                "description": "Declared tunable surfaces of the workflow",
+            },
+            {
+                "id": "template",
+                "kind": "template",
+                "path": "template.json",
+                "directory": False,
+                "description": "API-format workflow template",
+            },
+        ],
+    }
+
+
+def _policy() -> dict[str, Any]:
+    return {
+        "objective": {"primary_metric": "weighted_blend", "direction": "maximize"},
+        "platform_policy": {"tuning": {"frozen": []}},
+    }

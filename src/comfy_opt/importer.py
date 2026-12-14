@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict
 from comfy_opt.core.catalog import CatalogSource
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.workflow_format import required_node_types, ui_to_api
+from comfy_opt.optimus_files import write_optimus_files
+from comfy_opt.surfaces import write_surfaces
 
 _GIT_IDENTITY = ("-c", "user.name=comfy-opt", "-c", "user.email=comfy-opt@localhost")
 
@@ -45,7 +47,8 @@ def import_workflow(source: Path, target: Path, catalog_source: CatalogSource) -
     try:
         (staging / "source.json").write_bytes(source_bytes)
         (staging / "template.json").write_text(json.dumps(template, indent=2) + "\n")
-        commit = _commit_baseline(staging)
+        extra = [*write_surfaces(staging, template), *write_optimus_files(staging, target.name)]
+        commit = _commit_baseline(staging, extra)
         try:
             os.rename(staging, target)
         except OSError as error:
@@ -97,8 +100,8 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _commit_baseline(repo: Path) -> str:
+def _commit_baseline(repo: Path, extra: list[str]) -> str:
     _git(repo, "init", "--quiet")
-    _git(repo, "add", "source.json", "template.json")
+    _git(repo, "add", "source.json", "template.json", *extra)
     _git(repo, "commit", "--quiet", "--no-verify", "-m", "Import workflow")
     return _git(repo, "rev-parse", "HEAD")

@@ -18,7 +18,7 @@ import comfy_opt
 from comfy_opt.cli import CliDeps, app
 from comfy_opt.comfy_client import ComfyUnreachableError
 from tests.support.catalogs import t2i_catalog
-from tests.support.fakes import Connector, FakeCatalogSource
+from tests.support.fakes import Connector, FakeCatalogSource, UnreachableSource
 from tests.support.ui import FIXTURES, load_fixture
 
 runner = CliRunner()
@@ -153,3 +153,51 @@ def test_import_never_prompts(tmp_path: Path) -> None:
     error = failure(run_import(tmp_path, Connector(FakeCatalogSource(t2i_catalog()))))
 
     assert error["code"] == "target_exists"
+
+
+def write_source(tmp_path: Path, document: Any) -> Path:
+    source = tmp_path / "workflow.json"
+    source.write_text(json.dumps(document))
+    return source
+
+
+def test_dangling_link_id_prints_a_structured_error_and_writes_nothing(tmp_path: Path) -> None:
+    document = load_fixture("t2i_ui.json")
+    document["links"] = [link for link in document["links"] if link[0] != 1]
+    source = write_source(tmp_path, document)
+
+    connector = Connector(FakeCatalogSource(t2i_catalog()))
+
+    error = failure(run_import(tmp_path, connector, source=source))
+
+    assert error["code"] == "invalid_workflow"
+    assert error["details"]["link_id"] == 1
+    assert not (tmp_path / "experiment").exists()
+
+
+@pytest.mark.parametrize("entry", [[2], None, "x"], ids=["too short", "null", "not a list"])
+def test_malformed_links_entry_prints_a_structured_error_and_writes_nothing(
+    tmp_path: Path, entry: Any
+) -> None:
+    document = load_fixture("t2i_ui.json")
+    document["links"] = [entry if link[0] == 2 else link for link in document["links"]]
+    source = write_source(tmp_path, document)
+
+    connector = Connector(FakeCatalogSource(t2i_catalog()))
+
+    error = failure(run_import(tmp_path, connector, source=source))
+
+    assert error["code"] == "invalid_workflow"
+    assert not (tmp_path / "experiment").exists()
+
+
+def test_an_unexpected_error_prints_a_structured_error_instead_of_a_traceback(
+    tmp_path: Path,
+) -> None:
+    connector = Connector(UnreachableSource(RuntimeError("boom")))
+
+    error = failure(run_import(tmp_path, connector))
+
+    assert error["code"] == "internal_error"
+    assert "Traceback" not in error["message"]
+    assert not (tmp_path / "experiment").exists()

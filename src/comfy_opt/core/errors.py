@@ -2,6 +2,26 @@ from __future__ import annotations
 
 from typing import Any
 
+ERROR_CODES = frozenset(
+    {
+        "api_format_rejected",
+        "catalog_unrecognized",
+        "comfy_unreachable",
+        "git_failed",
+        "internal_error",
+        "invalid_template",
+        "invalid_workflow",
+        "not_an_experiment_target",
+        "source_not_found",
+        "target_exists",
+        "unknown_node_type",
+        "unresolvable_bypass",
+        "unsupported_construct",
+        "widget_mismatch",
+    }
+)
+"""Every code a command can emit. Adding a code is additive; renaming or removing one is not."""
+
 
 class ComfyOptError(Exception):
     """A failure with a machine-readable code, as the CLI contract reports it."""
