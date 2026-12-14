@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import threading
+from collections.abc import AsyncIterator, Callable, Collection
+from concurrent.futures import Future
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from types import TracebackType
+from typing import Any, Protocol, Self
+
+from mcp import ClientSession, StdioServerParameters, stdio_client
+from mcp.types import CallToolResult, TextContent
+
+from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
+from comfy_opt.core.errors import ComfyOptError
+
+_NODE_INFO_TOOL = "get_node_info"
+_MCP_SERVER_PACKAGE = "comfyui-mcp@0.8.0"
+_WIDGET_TYPES = frozenset({"COMBO", "INT", "FLOAT", "STRING", "BOOLEAN"})
+_SECTIONS = ("required", "optional")
+
+
+class ComfyUnreachableError(ComfyOptError):
+    """ComfyUI, or the MCP server in front of it, could not be reached."""
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__("comfy_unreachable", message, details)
+
+
+class McpSession(Protocol):
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult: ...
+
+
+type SessionFactory = Callable[[], AbstractAsyncContextManager[McpSession]]
+
+
+def _stdio_session_factory(comfyui_url: str) -> SessionFactory:
+    params = StdioServerParameters(
+        command="npx",
+        args=["-y", _MCP_SERVER_PACKAGE],
+        env={"COMFYUI_URL": comfyui_url},
+    )
+
+    @asynccontextmanager
+    async def open_session() -> AsyncIterator[McpSession]:
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            yield session
+
+    return open_session
+
+
+class ComfyClient:
+    """Synchronous facade over the artokun MCP server. The only code that names its tools.
+
+    One persistent session lives on a dedicated event-loop thread (ADR-0015), opened by the
+    first read. Public methods block, including when called inside a running event loop.
+    """
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._factory = session_factory
+        self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._session: McpSession | None = None
+        self._stop: asyncio.Event | None = None
+
+    @classmethod
+    def connect(cls, comfyui_url: str) -> ComfyClient:
+        """A client backed by a real `comfyui-mcp` stdio session against `comfyui_url`."""
+        return cls(_stdio_session_factory(comfyui_url))
+
+    def node_catalog(self, class_types: Collection[str]) -> NodeCatalog:
+        with self._lock:
+            loop, session = self._ensure_open()
+            nodes: dict[str, NodeSpec] = {}
+            for class_type in class_types:
+                text = self._call(loop, session, class_type)
+                spec = _parse_exact_entry(text, class_type)
+                if spec is not None:
+                    nodes[class_type] = spec
+        return NodeCatalog(nodes=nodes)
+
+    def close(self) -> None:
+        with self._lock:
+            loop, thread, stop = self._loop, self._thread, self._stop
+            self._loop = self._thread = self._session = self._stop = None
+            if loop is None or thread is None:
+                return
+            if stop is not None:
+                loop.call_soon_threadsafe(stop.set)
+            thread.join()
+            loop.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def _ensure_open(self) -> tuple[asyncio.AbstractEventLoop, McpSession]:
+        if self._loop is not None and self._session is not None:
+            return self._loop, self._session
+
+        loop = asyncio.new_event_loop()
+        opened: Future[tuple[McpSession, asyncio.Event]] = Future()
+        thread = threading.Thread(
+            target=self._serve, args=(loop, opened), name="comfy-opt-mcp", daemon=True
+        )
+        thread.start()
+        try:
+            session, stop = opened.result()
+        except Exception as exc:
+            thread.join()
+            loop.close()
+            raise ComfyUnreachableError(
+                f"could not start the comfyui-mcp session: {exc}",
+                {"reason": str(exc), "error_type": type(exc).__name__},
+            ) from exc
+        self._loop, self._thread, self._session, self._stop = loop, thread, session, stop
+        return loop, session
+
+    def _serve(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        opened: Future[tuple[McpSession, asyncio.Event]],
+    ) -> None:
+        async def run() -> None:
+            stop = asyncio.Event()
+            try:
+                async with self._factory() as session:
+                    opened.set_result((session, stop))
+                    await stop.wait()
+            except BaseException as exc:
+                if not opened.done():
+                    opened.set_exception(exc)
+                    return
+                raise
+
+        asyncio.set_event_loop(loop)
+        # Failures are already reported through `opened` or surface on the next call.
+        with contextlib.suppress(BaseException):
+            loop.run_until_complete(run())
+
+    def _call(self, loop: asyncio.AbstractEventLoop, session: McpSession, class_type: str) -> str:
+        future = asyncio.run_coroutine_threadsafe(
+            session.call_tool(_NODE_INFO_TOOL, {"node_type": class_type}), loop
+        )
+        try:
+            result = future.result()
+        except ComfyOptError:
+            raise
+        except Exception as exc:
+            raise ComfyUnreachableError(
+                f"{_NODE_INFO_TOOL} call failed: {exc}",
+                {"reason": str(exc), "error_type": type(exc).__name__},
+            ) from exc
+        text = "".join(c.text for c in result.content if isinstance(c, TextContent))
+        if result.isError:
+            raise ComfyUnreachableError(
+                f"{_NODE_INFO_TOOL} reported an error: {text}", {"reason": text}
+            )
+        return text
+
+
+def _unrecognized(node_type: str, why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "catalog_unrecognized",
+        f"{_NODE_INFO_TOOL} output for {node_type!r} is not a node definition: {why}",
+        {"node_type": node_type, "reason": why},
+    )
+
+
+def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
+    """The one place that interprets `get_node_info` output (ComfyUI `/object_info` entries)."""
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
+        raise _unrecognized(node_type, "not JSON") from exc
+    if not isinstance(payload, dict):
+        raise _unrecognized(node_type, "not a JSON object")
+    entry = payload.get(node_type)
+    if entry is None:
+        return None
+    if not isinstance(entry, dict) or not isinstance(entry.get("input"), dict):
+        raise _unrecognized(node_type, "entry has no input definitions")
+
+    inputs: list[InputSpec] = []
+    declared: dict[str, Any] = entry["input"]
+    orders = entry.get("input_order")
+    for section in _SECTIONS:
+        definitions = declared.get(section) or {}
+        if not isinstance(definitions, dict):
+            raise _unrecognized(node_type, f"input.{section} is not an object")
+        names = list(definitions)
+        if isinstance(orders, dict) and orders.get(section) is not None:
+            ordered = orders[section]
+            if not isinstance(ordered, list):
+                raise _unrecognized(node_type, f"input_order.{section} is not a list")
+            names = [*ordered, *(n for n in names if n not in ordered)]
+        for name in names:
+            if name not in definitions:
+                raise _unrecognized(node_type, f"input_order names unknown input {name!r}")
+            inputs.append(_input_spec(node_type, name, definitions[name]))
+    return NodeSpec(class_type=node_type, inputs=tuple(inputs))
+
+
+def _input_spec(node_type: str, name: str, definition: Any) -> InputSpec:
+    if not isinstance(definition, list) or not definition:
+        raise _unrecognized(node_type, f"input {name!r} has no type")
+    kind_type = definition[0]
+    options = definition[1] if len(definition) > 1 else {}
+    if not isinstance(options, dict):
+        raise _unrecognized(node_type, f"input {name!r} options are not an object")
+    is_widget = (isinstance(kind_type, list) or kind_type in _WIDGET_TYPES) and not options.get(
+        "forceInput", False
+    )
+    if not is_widget:
+        return InputSpec(name=name, kind="link")
+    return InputSpec(
+        name=name,
+        kind="widget",
+        control_after_generate=bool(options.get("control_after_generate", False)),
+    )

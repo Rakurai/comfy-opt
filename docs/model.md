@@ -1,0 +1,116 @@
+# Domain and computational semantics
+
+This document owns the meaning of comfy-opt's distinctive computations. Exact field shapes belong to the Pydantic models once they exist.
+
+## Surface configuration and tunability
+
+A surface configuration is the full set of values in the surface files at one point in the chain. Decomposition applies a link-versus-value rule: an input shaped as a node reference and slot index is a connection and is never surfaced; every other input is a value and is surfaced, so relevance is a user policy decision rather than a decomposition one. Each surfaced node lives in exactly one surface file.
+
+Decomposition groups by the node's class type, tested in this order: a type containing `TextEncode` goes to `prompts.yaml`, one containing `Sampler` to `sampler.yaml`, one containing `Loader` to `model.yaml`, and any other type to `misc.yaml`. An image-loading node such as `LoadImage` is therefore not a model loader. A surface file maps each node ID, as a string, to that node's value inputs by name. A node with no value inputs has no entry, and a file with no entries does not exist. Decomposition regenerates the whole set from the API-format template alone and discards hand edits to surface files. Policy freezes are the `frozen` list under `platform_policy.tuning` in `clo/policy.yaml`, empty at import. An entry is a mapping with a `node_id` and a `key`, written like a goal pin without the value:
+
+```yaml
+platform_policy:
+  tuning:
+    frozen:
+      - node_id: "3"
+        key: cfg
+```
+
+A numeric `node_id` reads as its string. An entry holds exactly those two fields, both non-empty, and the same pair is not listed twice. A malformed entry fails the policy load with a structured error that names it by position. Policy keys other than the ones comfy-opt reads belong to optimus and are left alone.
+
+A parameter is tunable unless frozen. Precedence is goal pin, then policy freeze, then tunable. A key that is both pinned and frozen is held by the pin, and a pin holds its key whether or not its value is withheld as trusted. Holds are per key, so freezing `cfg` leaves `steps` on the same node tunable. A parameter is a surfaced value input of the template: a connection, or a node and key the template lacks, is never tunable, though a pin or freeze naming one still records its hold. A trusted reference inside a tunable field does not freeze it: trust hides values, not fields. Freezes are enforced at key granularity by the proposer precheck; the framework's surface-compliance floor works at file granularity only and cannot express them.
+
+Node IDs are stable under structural mutation: surviving nodes keep their IDs, new nodes get fresh non-colliding IDs, and removed nodes drop their surface entries.
+
+## Seeds and replicas
+
+A seed input is an integer workflow input whose key name matches `seed`, `noise_seed` or `rand_seed`, case-insensitive. The union of detected seed inputs is the iteration's vary-domain. Each is resolved independently by precedence: goal pin, then surface override, then runner draw. Runner draws are deterministic from the chain seed and iteration identity, so re-running a chain reproduces its seed sequence. The chain seed defaults to a hash of the first commit and can be overridden in configuration.
+
+An iteration runs N seed replicas of one surface configuration, default four. Replicas exist to avoid over-correcting on a single random trial; they are not candidates, and selection between configurations is what iterations are for.
+
+The runner reports a seed strategy as a label plus the precedence step that won: goal-pinned when every seed came from goal pins, clamped for isolation when at least one seed was pinned at the surface level, random otherwise. The proposer may clamp a seed within a single iteration to isolate an effect, but developing a multi-iteration chain on a clamped seed launders single-trial randomness into apparent learning. The runner detects that pattern and emits a warning that the planner reads as hypothesis-level signal; the proposer check does not inspect history.
+
+Replicas with byte-identical outputs form a dedupe group. The plugin evaluator scores each group once and propagates the score, so identical results never pay the vision-model cost repeatedly.
+
+## Comparable output
+
+An iteration is comparable when no iteration-level fault was recorded and at least one replica decoded cleanly. A partial batch, for example three of four decoded, is still comparable and the evaluator scores the decoded replicas, exposing the decoded and total counts. Iteration-level faults are an unreachable ComfyUI, a rejected graph, a runtime error that took down every replica, and every replica failing to decode. The failure-evaluator route is keyed on that signal alone; the router never probes ad-hoc fields.
+
+## Metric aggregation
+
+Goal axes are user-declared evaluation dimensions with a name, description and relative weight. Weights are normalized at load time and axis names must be unique. Forbidden and required elements ride as ordinary axes with continuous scores; there are no hard quality gates.
+
+The primary metric is either the weighted blend of axis scores or a single named axis. The blend is computed per replica and then reduced by median across replicas, so each value in the reduction is a real point in the iteration's distribution. A single-axis metric is the median of that axis across replicas. The evaluator always reports the weighted blend, its standard deviation across replicas, and one median per declared axis, so either selection form works without extra plumbing. A primary metric naming an undeclared axis fails the scaffold check, and import reports it as a finding.
+
+When at least two replicas decoded, the evaluator reports an instability summary: spread, range, counts, and a bimodality warning raised when the gap between the top half's minimum and the bottom half's maximum exceeds a configurable fraction of the overall range, default 0.3. This is a diagnostic for the planner, not a routing input; median aggregation stands.
+
+## Goal partition
+
+The goal loader splits a goal into a non-trusted half and a trusted half. Trust is opt-in by the sidecar's existence: with no sidecar there is no trusted half and everything `goal.yaml` says is non-trusted.
+
+With a sidecar, a confidential field is held by the sidecar when the sidecar names it. The confidential fields are the prompt and negative prompt, style targets, notes, per-axis descriptions, per-element descriptions, trusted variables and trusted pinned-input values. A held field's value lives only in the trusted half, and the non-trusted half has the field absent. The user chooses which fields to hold, so a confidential field the sidecar does not name stays non-trusted, as does everything structural: axis names and normalized weights, element names, pinned-input structure and unknown top-level extra context. Axis and element names are therefore labels the frontier roles see in place of the hidden descriptions.
+
+A field present in both files takes the sidecar's value and appears only in the trusted half: the value `goal.yaml` wrote for a held field is discarded, never moved or merged. A pinned input flagged trusted has its structure and flag in the non-trusted half and its value only in the sidecar; a pinned input the sidecar supplies a value for is withheld the same way whether or not it was flagged. A sidecar entry that matches nothing in `goal.yaml`, and any unknown sidecar key, is an error naming it, because a misspelled key would otherwise leave a value unprotected or silently unused.
+
+The non-trusted half is built from `goal.yaml` plus the names of the fields the sidecar holds, never from the sidecar's values, so no trusted value can reach it by construction. An axis needs a description from one of the two files. Element names are unique across the required, optional and forbidden lists, so a per-element description has one target; a bare element name needs no description.
+
+## Input slots and reference bindings
+
+The goal declares input slots under the top-level key `input_slots`: a list of entries, each with a `name` and the `node_id` of the template node that loads the image for that slot, written like a goal pin's node. Slot names are unique and non-empty, a numeric `node_id` reads as its string, and an entry holds exactly those two fields. A violation fails the goal load as an invalid goal. A slot has no description: the operator's words about a reference live in its binding. Slot names and node ids are structural, so they stay in the non-trusted half, and the sidecar holds nothing for a slot.
+
+A node is an image loader when its class type is `LoadImage` or `LoadImageMask`, the core nodes that read a named file from ComfyUI's input directory. The set is declared once in code. A slot whose node the template lacks, or whose node has another class type, is an import-time finding.
+
+A reference binding file, `bindings.yaml` at the target root, maps declared slots to images. It holds one key, `bindings`, a list of entries with exactly the fields `slot`, `image` and `purpose`, all non-empty strings:
+
+```yaml
+bindings:
+  - slot: reference
+    image: input/ref.png
+    purpose: The composition to match
+```
+
+An image path is relative to the target, starts with `input/` and has no `..` segment; the file lives in the target's `input/` directory. A slot is bound at most once; one image may feed several slots. A malformed file fails the load with a structured error that names the entry by position, or by slot when the entry repeats one. The file's own error never carries a purpose, because the operator may have written something confidential there. The bindings file and its purposes are non-trusted. A purpose that must stay confidential needs a trusted counterpart that a later feature defines, and this feature does not offer one.
+
+Loading bindings against the goal's slots and the files on disk reports three failures, each naming the slot or path: a declared slot with no binding, a binding for an undeclared slot, and a bound image that does not exist. An image exists when its path resolves to a regular file inside the target's `input/` directory, so a link that leaves `input/` counts as missing. A target that declares no slots needs no bindings file, and an absent file means no bindings. Uploading references and recording which one fed which slot belong to the run and are outside this feature.
+
+## Import-time checks and findings
+
+Import runs the checks that need only the target's committed files, after the target is written, and reports what they find without removing or rolling back anything: the target is scaffolded, then warned about. A check is a function of the target directory alone, so it runs the same on a freshly imported target and on one the user has edited since. Import is the only caller in this feature; checking beyond import is optimus's scaffold check.
+
+A finding has a severity, a rule, a message and a target. The rule is a stable machine identifier from a vocabulary the code owns, one per distinct problem a check can report. The target is a file path, a node and key, or a file with a node and key when the reference lives in a known file. An error means the target contradicts itself or cannot be used as written: a reference resolves to nothing, a value that must exist does not, or a file cannot be read. A warning means the target is usable but likely to mislead or leak. A finding names the file, node, key or label at fault and never carries a value from any file, so a trusted value cannot reach a finding, a log or the import result.
+
+A file a check needs but cannot read is itself an error finding, not a failure of the check run. A check whose input did not load is skipped, so one bad file does not hide the findings in the others, and it does not report on what it could not read.
+
+Pins and freezes need only name a node and a key present among that node's inputs, connection or value. A surface entry is stricter: it must name a value input, because a connection is never surfaced. Surface values are not compared with the template's, since surface values are what the proposer edits.
+
+A top-level key of `goal.yaml` the schema does not declare reaches frontier roles as raw non-trusted context, so prose that belongs in the sidecar or a declared field is better kept out of it. The long-prose warning fires when any string inside such a value, at any depth, holds at least 200 characters. The threshold is a count of characters per string, not per value, and declared fields are never checked.
+
+A pin flagged trusted loads without a value when no sidecar exists to supply it, and nothing downstream could tell the pin was ever meant to carry one. The checks report it as an error naming the pin. With a sidecar present a missing value is already a goal load error, which the goal check reports against the sidecar.
+
+Slot and bindings checks follow the same rules. A slot check needs the goal and the template; the bindings checks need the goal and the files under the target, so a template that does not load does not hide a missing binding. A bindings file that does not load is one error finding against the file, and the checks that compare it with the slots are skipped. A target that declares no slots and has no bindings file draws nothing. A slot or binding finding names the slot or the image path in its message and carries no purpose; a missing image is reported with the image path as its target file.
+
+## Setup brief
+
+Import writes the setup brief as `AGENTS.md` at the target root and commits it with the rest of the target. It is guidance for an agent or a careful user, not a contract the code reads. It walks the setup in order: inspect `template.json` and the surface files, author `goal.yaml`, set freezes in `clo/policy.yaml`, author the trusted sidecar `goal.trusted.yaml`, and write `bindings.yaml` with the reference images under `input/`. It says that comfy-opt detects no model family and fills in no defaults, so every choice is the reader's, and it names no model family itself. The brief points to the scaffolded files for field shapes and does not restate them, so it cannot drift from the code that owns them. Import also scaffolds an empty `bindings.yaml`, whose comments show the entry shape, and an `input/` directory kept in git by a placeholder file, so a fresh target holds everything the brief mentions and draws no finding. Steps that belong to features not yet delivered, such as choosing skills, join the brief when those features land.
+
+## Video segments and analysis
+
+A segment is a start and length window with a stable identifier derived from policy. Per-segment scores and findings are kept, whole-clip scores are computed by the aggregator from segments, and problems that span segments, such as continuity breaks, are reported as cross-segment issues.
+
+The vision analyst returns per-axis scores with short rationale and evidence references, per-element detections, issues, positive traits and a forward-looking improvement pressure. Its prose describes observable media only and never workflow language such as nodes, samplers or parameter values. This output-space discipline is established by the analyst's prompt and is the structural expression of "the evaluator describes problems and pressures; the planner prescribes fixes". It is not a schema check.
+
+## Proposer check
+
+The check judges legality only: whether a change satisfies user-declared constraints (freeze list, pinned inputs) and ComfyUI's structural requirements (graph parses, models exist, values in range). Quality of the change is the proposer's responsibility. The check does not read goal weights or evaluator output, because mixing legality with strategic value corrupts both.
+
+A deterministic precheck reads the diff against the parent and reports four categorical findings: a frozen or pinned key touched, freeze-list drift in surface yaml, a surviving node renumbered, and a surface entry without a matching template node or the reverse. An advisory critic then makes one model call and adds prose objections about broken connections, missing models or illegal values. Both outputs are concatenated into one feedback block for the proposer.
+
+The framework gate is binary: any objection re-feeds the proposer, and none lets the check proceed. Severity is presentation only and orders the rendered message. The internal finding carries a rule, target and evidence references that fold into the message prose at the optimus seam.
+
+## Output transform invariants
+
+The transform exists only when the trusted sidecar declares trusted content; otherwise it is identity. It may rewrite only prose fields on an adapter-owned allowlist: the success evaluator's lesson and summary, and the failure evaluator's diagnosis. Every other field, including the repair-or-revise routing decision and its directions, is taken from the original output regardless of what the scrubber returned. The allowlist fails safe: a field optimus adds later is sourced from the original until comfy-opt allowlists it. If the scrubber cannot produce valid output within its retry cap, the chain halts rather than emit unscrubbed prose.
+
+## Evaluator-visible failure categories
+
+The failure evaluator names the failure class in its diagnosis prose: rejected by ComfyUI, runtime error, unreachable, decode failure, missing output, MCP error, evaluator error or other. These are prompt vocabulary that shapes the diagnosis and informs the repair-or-revise choice. They are logged for audit and never branched on mechanically.

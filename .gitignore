@@ -1,0 +1,62 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.python-version
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.pyre/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Local env / secrets
+.env
+.env.*
+*.local
+
+# Node / npm
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Tooling scratch
+.sandcastle/
+
+# comfy-opt runtime artifacts (from PRD storage layout)
+output/
+workflows/
+.clo-worktrees/
+
+# Generated memory files in experiment targets
+**/clo/memory/
+
+# Temporary files
+*.tmp
+*.swp
+*.swo
+
+# PoC workflow local files
+/.workflow/
+/.scratch/
+/.claude/worktrees/

@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "comfy-opt"
+version = "0.1.0"
+description = "Optimus platform adapter and workflow-shape CLI for ComfyUI workflows"
+requires-python = ">=3.12"
+dependencies = [
+    "clo",
+    "typer>=0.16",
+    "pydantic>=2.7",
+    "mcp>=1.24,<2",
+    "pyyaml>=6",
+]
+
+[project.scripts]
+comfy-opt = "comfy_opt.cli:app"
+
+[tool.uv.sources]
+clo = { git = "https://bmw.ghe.com/TechOfficeUSA/BMW.TOUS.Agent.Optimizer.git", rev = "b76798609b0065f6dc2708f719a2ec15a973ccf7" }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.4",
+    "mypy>=1.10",
+    "types-pyyaml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/comfy_opt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers -m 'not smoke'"
+markers = [
+    "smoke: needs a live ComfyUI or real models; run only on the engineer's authorization",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["comfy_opt"]
+warn_return_any = true
+warn_unused_configs = true

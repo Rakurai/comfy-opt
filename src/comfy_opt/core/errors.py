@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from typing import Any
+
+ERROR_CODES = frozenset(
+    {
+        "api_format_rejected",
+        "catalog_unrecognized",
+        "comfy_unreachable",
+        "git_failed",
+        "goal_not_found",
+        "internal_error",
+        "invalid_bindings",
+        "invalid_goal",
+        "invalid_policy",
+        "invalid_sidecar",
+        "invalid_template",
+        "invalid_workflow",
+        "not_an_experiment_target",
+        "source_not_found",
+        "target_exists",
+        "unknown_node_type",
+        "unresolvable_bypass",
+        "unsupported_construct",
+        "widget_mismatch",
+    }
+)
+"""Every code a command can emit. Adding a code is additive; renaming or removing one is not."""
+
+
+class ComfyOptError(Exception):
+    """A failure with a machine-readable code, as the CLI contract reports it."""
+
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details: dict[str, Any] = details or {}
+
+    def to_wire(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message, "details": self.details}

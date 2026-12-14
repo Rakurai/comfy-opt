@@ -1,0 +1,78 @@
+{
+  "KSampler": {
+    "input": {
+      "required": {
+        "model": ["MODEL", {"tooltip": "The model used for denoising the input latent."}],
+        "seed": ["INT", {"default": 0, "min": 0, "max": 18446744073709551615, "control_after_generate": true}],
+        "steps": ["INT", {"default": 20, "min": 1, "max": 10000}],
+        "cfg": ["FLOAT", {"default": 8.0, "min": 0.0, "max": 100.0, "step": 0.1}],
+        "sampler_name": [["euler", "euler_ancestral", "dpmpp_2m"]],
+        "scheduler": [["simple", "normal", "karras"]],
+        "positive": ["CONDITIONING"],
+        "negative": ["CONDITIONING"],
+        "latent_image": ["LATENT"],
+        "denoise": ["FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}]
+      }
+    },
+    "input_order": {
+      "required": ["model", "seed", "steps", "cfg", "sampler_name", "scheduler", "positive", "negative", "latent_image", "denoise"]
+    },
+    "output": ["LATENT"],
+    "name": "KSampler",
+    "display_name": "KSampler",
+    "category": "sampling"
+  },
+  "KSamplerAdvanced": {
+    "input": {
+      "required": {
+        "model": ["MODEL"],
+        "add_noise": [["enable", "disable"]],
+        "noise_seed": ["INT", {"default": 0, "control_after_generate": true}]
+      }
+    },
+    "output": ["LATENT"],
+    "name": "KSamplerAdvanced",
+    "display_name": "KSampler (Advanced)",
+    "category": "sampling"
+  },
+  "CheckpointLoaderSimple": {
+    "input": {
+      "required": {
+        "ckpt_name": [["v1-5-pruned-emaonly.safetensors", "sdxl_base.safetensors"]]
+      }
+    },
+    "output": ["MODEL", "CLIP", "VAE"],
+    "name": "CheckpointLoaderSimple",
+    "display_name": "Load Checkpoint",
+    "category": "loaders"
+  },
+  "ExampleNode": {
+    "input": {
+      "required": {
+        "image": ["IMAGE"],
+        "mode": ["COMBO", {"options": ["a", "b"]}],
+        "text": ["STRING", {"multiline": true}],
+        "flip": ["BOOLEAN", {"default": false}]
+      },
+      "optional": {
+        "mask": ["MASK"],
+        "prompt_override": ["STRING", {"forceInput": true}],
+        "strength": ["FLOAT", {"default": 1.0}]
+      }
+    },
+    "input_order": {
+      "required": ["text", "flip", "image", "mode"],
+      "optional": ["strength", "mask", "prompt_override"]
+    },
+    "output": ["IMAGE"],
+    "name": "ExampleNode",
+    "display_name": "Example",
+    "category": "test"
+  },
+  "SummarizedNode": {
+    "name": "SummarizedNode",
+    "display_name": "Summarized",
+    "category": "test",
+    "description": "Present in a long summarized listing, with no input schema."
+  }
+}
