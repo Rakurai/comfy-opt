@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, GoalPartition
+from comfy_opt.core.goal import GOAL_FILE, GoalPartition, InputSlot
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.policy import POLICY_FILE, WEIGHTED_BLEND, Policy, load_policy
 from comfy_opt.core.yaml_mapping import read_mapping
@@ -36,6 +36,12 @@ type Rule = Literal[
     "primary_metric_unknown_axis",
     "extra_context_long_prose",
     "trusted_pin_without_value",
+    "bindings_invalid",
+    "slot_node_unknown",
+    "slot_node_not_image_loader",
+    "slot_unbound",
+    "binding_slot_unknown",
+    "binding_image_missing",
 ]
 
 
@@ -80,6 +86,15 @@ def check_target(target: Path) -> tuple[Finding, ...]:
         if goal is not None:
             findings.extend(_check_pins(template, goal))
     return tuple(findings)
+
+
+def check_bindings(target: Path, slots: tuple[InputSlot, ...]) -> tuple[Finding, ...]:
+    """Load `bindings.yaml` under `target` against the declared slots and the files on disk.
+
+    Reports a bindings file that does not load, a slot with no binding, a binding for an
+    undeclared slot and a bound image that does not exist.
+    """
+    raise NotImplementedError
 
 
 def _load_goal(target: Path, findings: list[Finding]) -> GoalPartition | None:

@@ -36,6 +36,11 @@ class PinnedInput(_Value):
     trusted: bool = False
 
 
+class InputSlot(_Value):
+    name: str
+    node_id: str
+
+
 class Goal(_Value):
     """The non-trusted half of a goal: everything a frontier role may read."""
 
@@ -48,6 +53,7 @@ class Goal(_Value):
     forbidden_elements: tuple[GoalElement, ...]
     style_targets: tuple[str, ...]
     pinned_inputs: tuple[PinnedInput, ...]
+    input_slots: tuple[InputSlot, ...] = ()
     notes: str | None
     extra_context: dict[str, Any]
 
