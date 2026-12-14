@@ -20,6 +20,7 @@ ERROR_CODES = frozenset(
         "invalid_template",
         "invalid_workflow",
         "not_an_experiment_target",
+        "run_not_available",
         "run_timeout",
         "source_not_found",
         "target_exists",

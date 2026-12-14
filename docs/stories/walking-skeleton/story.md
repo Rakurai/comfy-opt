@@ -7,7 +7,7 @@ An imported experiment target runs end to end on a live ComfyUI. The comfy-opt a
 ## Behavior
 
 - **Pinned server surface.** The ComfyUI facade drives the `comfyui-mcp` release that ADR-0008 pins. The recorded node-catalog fixture comes from that release. A fixed-seed submission shows that the server submits the seeds it is given unchanged.
-- **Registration and scaffold check.** The adapter registers as platform `comfy-opt` through optimus's entry-point group. The generated manifest and policy load in a real optimus install. An imported target gains the plugin runner and plugin evaluator it lacked, and passes optimus's scaffold check. Checks that need ComfyUI or model files run against the live instance.
+- **Registration and scaffold check.** The adapter registers as platform `comfy-opt` through optimus's entry-point group. The generated manifest and policy load in a real optimus install. The plugin runner and plugin evaluator are modules of the adapter, so an imported target carries no scripts, and it passes optimus's scaffold check. Checks that need ComfyUI or model files run against the live instance.
 - **Fail fast.** With ComfyUI unreachable at run start, the run fails clearly before any iteration. An unreachable ComfyUI during an iteration is recorded as a failure on that iteration and routes to the failure path.
 - **Single-replica run.** The plugin runner assembles the API graph by merging surface values into the template by node ID, substituting trusted references from the sidecar, resolving and recording the seed, submitting through the MCP server, waiting for completion, and collecting the outputs into a per-run output directory outside the worktree. It hashes and decode-probes outputs and emits raw evidence with no interpretation. Failures are recorded by phase.
 - **Reference inputs.** Reference images bound to declared input slots are uploaded to ComfyUI before the run, and the run records which reference fed which slot.
@@ -46,7 +46,6 @@ An imported experiment target runs end to end on a live ComfyUI. The comfy-opt a
 
 None blocking. Decided during the feature:
 
-- **Plugin scripts.** Whether import writes the plugin runner and plugin evaluator into a target or a separate step does. Decided when the registration slice is designed.
 - **Experiment target sharing a consumer's repository.** Decided when `clo optimize` first runs against such a target.
 - **Attach-mode log window.** How logs are bounded to an iteration and what absence means. The first runner records the raw lines when available and records absence as distinct from empty.
 

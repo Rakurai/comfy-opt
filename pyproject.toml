@@ -18,6 +18,9 @@ dependencies = [
 [project.scripts]
 comfy-opt = "comfy_opt.cli:app"
 
+[project.entry-points."clo.platforms"]
+comfy-opt = "comfy_opt.adapter:ComfyOptPlatformAdapter"
+
 [tool.uv.sources]
 clo = { git = "https://bmw.ghe.com/TechOfficeUSA/BMW.TOUS.Agent.Optimizer.git", rev = "b76798609b0065f6dc2708f719a2ec15a973ccf7" }
 
