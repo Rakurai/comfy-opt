@@ -46,6 +46,12 @@ _Avoid_: dimension, metric (overloaded), evaluator field.
 **Axis weights**:
 Relative weights on the **Goal axes** declared in the same `goal.yaml`. Normalized at load time — users supply ratios, the loader makes them sum to 1. Axis names must be unique (validated once at chain start).
 
+**Results manifest**:
+The per-run file under the output directory that lists every expected output of an evaluation run with its stable identity, retained file, per-axis scores, check results, evaluator version and status, plus aggregates. Numbers and statuses are kept apart from free-text evaluator prose. A consumer interface, additive-only after first release.
+
+**Reference binding**:
+The mapping, in a bindings file in the **Experiment target**, from a named input slot declared in the **Goal spec** to a reference image and its operator-supplied purpose. Written by the consumer before a run; the manifest records which reference fed which slot.
+
 **Experiment target**:
 A git-managed directory containing one optimization experiment: `goal.yaml`, `source.json`, `template.json`, `surfaces/`, `input/`, `output/`, plus optimus's `clo/manifest.json` + `clo/policy.yaml` + `clo/runner.py` + `clo/evaluator.py`. Distinct from comfy-opt itself, which is the goal-agnostic adapter.
 

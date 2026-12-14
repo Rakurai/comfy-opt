@@ -20,6 +20,16 @@ The `comfy-opt` CLI is also a machine interface, because external drivers run it
 
 The per-iteration output directory layout (media, the runner's output snapshot, the audit log) is a documented interface for tools that read it, not an internal detail. After the first release, changes to it are additive only, and the directory carries a layout version marker so a consumer can detect a change.
 
+## Consumer interfaces
+
+A process that drives comfy-opt, such as a GUI or script, depends on three interfaces. Each carries a version marker and is additive-only after the first release.
+
+**Standalone evaluation.** Optimus's `clo evaluate` runs the adapter's run and evaluate against the experiment target's current state, with no git operations and no optimization iterations. It is the way to score a starting workflow. Optimus carries no output directory or run identity into this command, so comfy-opt mints a run id for each evaluation, refuses a reused id, and writes under its own output root.
+
+**Results manifest and status file.** Each evaluation run writes a status file, replaced atomically as the run moves from running to complete or failed, and a results manifest. A consumer that restarts reads both and never relaunches the run. The manifest lists every expected output with a stable identity (run id, replica index, output node and output index), its retained file, per-axis scores, check results and the evaluator version, and carries the aggregates beside them. A missing output keeps its slot with status `missing`; a check with no evidence is `unverified`. Per-output status separates a render failure, an evaluator failure with an image, an evaluator failure without one, and a scored output. Numbers and statuses live apart from free-text evaluator prose, so a reader that must not see prose can read the numeric part alone. Seeds are resolved before submission and recorded, and variation across replicas is declared by the goal, not decided silently.
+
+**Reference bindings.** The goal spec declares named input slots, each tied to an image-loading node, and a bindings file in the experiment target maps each slot to a reference image with an operator-supplied purpose. The consumer writes the bindings before the call. The facade uploads the references to ComfyUI, and the manifest records which reference fed which slot.
+
 ## Experiment target layout
 
 An experiment target is a git-managed directory holding the original UI workflow (never edited), the API-format template (mutable by the proposer for both value and structural changes), per-group surface yaml files, the goal spec and its trusted sidecar, input media, and optimus's manifest, policy and the two plugin scripts. The proposer edits the worktree directly; there is no separate patch artifact and the proposer check inspects the diff against the parent. Optimus's surface-compliance floor requires every file the proposer may edit to be declared as a surface entry, so the surfaces directory and the template are both declared.
