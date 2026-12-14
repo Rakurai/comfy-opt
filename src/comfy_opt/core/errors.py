@@ -9,6 +9,8 @@ ERROR_CODES = frozenset(
         "comfy_unreachable",
         "git_failed",
         "internal_error",
+        "invalid_goal",
+        "invalid_sidecar",
         "invalid_template",
         "invalid_workflow",
         "not_an_experiment_target",
