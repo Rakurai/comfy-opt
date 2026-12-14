@@ -15,6 +15,7 @@ import comfy_opt
 from comfy_opt.comfy_client import ComfyClient
 from comfy_opt.core.catalog import CatalogSource, NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.decomposer import decompose_target
 from comfy_opt.importer import import_workflow
 
 app = typer.Typer(name="comfy-opt", no_args_is_help=True)
@@ -92,6 +93,16 @@ def import_command(
     deps: CliDeps = ctx.obj if isinstance(ctx.obj, CliDeps) else CliDeps(connect=_connect_comfy)
     with structured_errors(), _LazySource(deps.connect, comfyui_url) as catalog_source:
         result = import_workflow(workflow, target, catalog_source)
+    typer.echo(result.model_dump_json())
+
+
+@app.command("decompose")
+def decompose_command(
+    target: Annotated[Path, typer.Argument(help="Experiment target to regenerate surfaces for.")],
+) -> None:
+    """Regenerate the surface files from the target's current template.json."""
+    with structured_errors():
+        result = decompose_target(target)
     typer.echo(result.model_dump_json())
 
 
