@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -45,11 +46,37 @@ class ComfyUnreachableError(ComfyOptError):
 
 
 @dataclass(frozen=True)
+class ExecutionError:
+    """The failed node of a run that ended in error, as the server's job status reports it."""
+
+    node_id: str
+    node_type: str
+    message: str
+    exception_type: str | None = None
+    is_oom: bool = False
+
+
+@dataclass(frozen=True)
 class RunOutcome:
-    """How a submitted run ended; `status` is the server's `status_str`, `"unknown"` if absent."""
+    """How a submitted run ended; `status` is the server's `status_str`, `"unknown"` if absent.
+
+    `error` is set when the server reported the failed node.
+    """
 
     prompt_id: str
     status: str
+    error: ExecutionError | None = None
+
+
+@dataclass(frozen=True)
+class OutputRef:
+    """One media file a run produced, as the history lists it."""
+
+    node_id: str
+    kind: str
+    subfolder: str
+    filename: str
+    type: str
 
 
 @dataclass(frozen=True)
@@ -158,6 +185,29 @@ class ComfyClient:
                     {"prompt_id": prompt_id, "timeout_s": timeout_s},
                 )
             time.sleep(poll_s)
+
+    def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]:
+        """Every media file `prompt_id` produced, in the history's node and file order.
+
+        A run the history does not know raises `comfy_response_unrecognized`; it is never an
+        empty result.
+        """
+        raise NotImplementedError
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        """Save `ref`'s file into `dest_dir` and return its path; a file the server did not save
+        there raises."""
+        raise NotImplementedError
+
+    def upload_reference(self, source: Path, name: str) -> str:
+        """Upload `source` to ComfyUI's input directory as `name`; the name ComfyUI stored it
+        under, which a loader node must be given."""
+        raise NotImplementedError
+
+    def logs(self, max_lines: int = 2000) -> str | None:
+        """The last `max_lines` log lines, `""` when the server holds none, and `None` when the
+        server cannot provide logs."""
+        raise NotImplementedError
 
     def strip_workflow(self, ui_graph: Mapping[str, Any]) -> StrippedWorkflow:
         """The server's `strip` conversion of a UI graph to API format."""

@@ -49,6 +49,15 @@ Relative weights on the **Goal axes** declared in the same `goal.yaml`. Normaliz
 **Results manifest**:
 The per-run file under the output directory that lists every expected output of an evaluation run with its stable identity, retained file, per-axis scores, check results, evaluator version and status, plus aggregates. Numbers and statuses are kept apart from free-text evaluator prose. A consumer interface, additive-only after first release.
 
+**Run id**:
+The name of one standalone evaluation, 1 to 64 characters of letters, digits, `.`, `_` and `-`. A consumer supplies it in `COMFY_OPT_RUN_ID` or comfy-opt mints it; it is claimed by creating the run directory, and a reused id is refused. Not optimus's chain run id, which optimus generates for `clo optimize`.
+
+**Output root**:
+The directory comfy-opt writes run directories under: `platform_config.output_root`, defaulting to the target's gitignored `output/`. A standalone run lives in `<output root>/evaluations/<run id>/`. Distinct from optimus's `ExecutionConfig.output_dir`, which optimus chooses for an optimization iteration.
+
+**Status file**:
+`status.json` in a run directory: the run's state (`running`, `complete` or `failed`), replaced atomically as the run moves on. A consumer that restarts reads it and does not relaunch a run that is not `running`. A consumer interface, additive-only after first release.
+
 **Reference binding**:
 The mapping, in a bindings file in the **Experiment target**, from a named input slot declared in the **Goal spec** to a reference image and its operator-supplied purpose. Written by the consumer before a run; the manifest records which reference fed which slot.
 

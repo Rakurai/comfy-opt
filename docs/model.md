@@ -36,6 +36,37 @@ Replicas with byte-identical outputs form a dedupe group. The plugin evaluator s
 
 An iteration is comparable when no iteration-level fault was recorded and at least one replica decoded cleanly. A partial batch, for example three of four decoded, is still comparable and the evaluator scores the decoded replicas, exposing the decoded and total counts. Iteration-level faults are an unreachable ComfyUI, a rejected graph, a runtime error that took down every replica, and every replica failing to decode. The failure-evaluator route is keyed on that signal alone; the router never probes ad-hoc fields.
 
+## Standalone evaluation runs
+
+One `clo evaluate` call is one run: the plugin runner collects evidence from one replica, then the plugin evaluator scores it and writes the manifest. Optimus passes no output directory and no run identity to `clo evaluate`, so comfy-opt supplies both.
+
+**Run identity.** A run id is 1 to 64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit. A consumer that must know the id before the run ends supplies it in the environment variable `COMFY_OPT_RUN_ID`; otherwise comfy-opt mints one that sorts by start time. The id is claimed by creating the run directory, which fails when it already exists, so a reused id is refused without touching the first run, and a malformed one is refused before anything is written. The evaluation's `details` report the id and the run directory. Iteration runs under `clo optimize` pass an output directory and are the optimization slice's.
+
+**Output root and layout.** The output root is `platform_config.output_root`, resolved against the target when relative, and defaults to the target's gitignored `output/`. A run lives in `<output_root>/evaluations/<run_id>/` (layout version 1): `status.json`, `manifest.json`, `logs.txt` when logs were captured, and each retained output at `outputs/replica-<r>/<node_id>-<output_index>/<file>`. Paths inside the status and manifest are relative to the run directory. Nothing outside the output root is written; the assembled graph is never written anywhere, and the run keeps only its hash.
+
+**Expected outputs.** An expected output is a template node whose class type is `SaveImage` (the declared image-output set). Its slots are `(node_id, output_index)`, the index counting that node's files in the order the history lists them; a node with no file keeps slot `(node_id, 0)` marked missing. Files of other nodes are not collected. The runner does not alter `filename_prefix` or any other input, so an unchanged target submits a byte-identical graph and ComfyUI's execution cache is reused.
+
+**Evidence.** Seeds are the seed inputs of the submitted graph, recorded as the graph holds them. A reference image bound to a slot is uploaded as `comfy-opt-<first 16 hex of its sha256><extension>` and the name ComfyUI reports back is wired into the slot's node and recorded with the slot, binding path and file hash. The log capture is the last 2000 lines the server holds, not windowed to the run; `None` means the server gave none and `""` means it gave an empty capture. Free text from ComfyUI (exception messages) is kept; the failed node's inputs, which the server may include, are not.
+
+**Phase of each fault.** The runner probes reachability first. An unreachable ComfyUI at that point raises `comfy_unreachable` before anything is submitted and marks the run failed with phase `unreachable`. A local fault (a trusted reference with no value, a bound file that is missing) raises before any call to ComfyUI and marks the run failed with no phase. From then on a fault is returned as evidence:
+
+| Fault | Phase |
+| --- | --- |
+| ComfyUI rejects the graph at submission (`comfy_rejected`, including rejected outputs) | `submit` |
+| The job ends in error (the server names the failed node) | `runtime` |
+| ComfyUI or the server becomes unreachable after the start | `unreachable` |
+| The wait runs out, or an answer the facade cannot read (including a history that does not know the run) | `mcp` |
+| The run succeeded but no expected output is retrievable | `mcp` |
+| The run succeeded, no output decoded, and at least one was retained undecodable | `decode` |
+
+A run with at least one decoded output and no recorded fault is comparable, even when other slots are missing or undecodable.
+
+**Status file.** `status.json` holds the layout version, run id, state (`running`, `complete`, `failed`), start and update times, and the failure (phase, code and message) when failed. It is written `running` when the run directory is claimed and replaced atomically (a complete temporary file renamed over it). The runner marks a run `failed` as soon as a fault is recorded; the evaluator marks it `complete` or `failed` after it has written the manifest, so a `complete` status always has a manifest beside it. A `failed` status is final. A consumer that restarts reads the status and does not relaunch a run it finds `complete` or `failed`.
+
+**Results manifest.** `manifest.json` holds the layout version, run id, state, the submitted graph's hash, the evaluator version, one entry per replica (index, seeds, outputs), the aggregates, the references and the failure (phase and code). An output carries its identity (run id, replica index, node id, output index), its file, hash, size, scores and checks, and one status: `scored`; `missing` (the slot has no file); `render_failed` (a file was retained and does not decode); `evaluator_failed_with_image` (the scorer failed on a readable image); `evaluator_failed_without_image` (the retained file could not be read at scoring time). All free text, including the failure message and per-output errors, lives under the single key `prose`, so a reader that must not see prose reads everything else. A run with no scored output has state `failed`: with the run's own failure when the run failed, otherwise with code `evaluator_failed`. Checks are empty until a feature defines them.
+
+**Stub evaluator.** Until the evaluator feature, every declared axis scores 0.0 for every decoded output: structurally valid, with no assessment of the image, and the evaluator version `stub-1` marks it. Aggregates follow Metric aggregation: each axis is the median across scored outputs, and `weighted_blend` is the blend of those axis values under the goal's normalized weights. Both are always reported, so whichever the policy names as its primary metric is present. Evidence that is not comparable yields no scores and empty aggregates.
+
 ## Metric aggregation
 
 Goal axes are user-declared evaluation dimensions with a name, description and relative weight. Weights are normalized at load time and axis names must be unique. Forbidden and required elements ride as ordinary axes with continuous scores; there are no hard quality gates.
