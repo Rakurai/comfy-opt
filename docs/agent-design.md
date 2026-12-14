@@ -367,7 +367,7 @@ Two layers:
 
 - **Output-space discipline.** Plugin evaluator describes observable media only — never workflow language. Primary enforcement is the analyst's own prompt (the `observation-space-discipline` addendum); the sidecar-derived **Output transform** at the agent-evaluator output boundary may also redact workflow-language leakage if the sidecar's scrubber notes call for it. There is no schema-load regex check on `MediaAnalysisResult`.
 - **`MediaAnalysisResult` content.** Axis sets per task type; segment-score interpretation; structured `issues` / `positive_traits` / `detected_elements` shapes.
-- **Goal-spec semantics.** What `required_elements` / `forbidden_elements` / `style_targets` mean to a VLM in practice; how normalized `Goal.axes[].weight` should shape the primary metric. Goal is partitioned into a non-trusted half (structural fields) and a trusted half (descriptions, elements, prompt, notes), per the architecture's trust topology.
+- **Goal-spec semantics.** What `required_elements` / `forbidden_elements` / `style_targets` mean to a VLM in practice; how normalized `Goal.axes[].weight` should shape the primary metric. Goal is partitioned into a non-trusted half (structural fields) and a trusted half (the descriptions, prompt, notes and style targets a sidecar holds), per the architecture's trust topology; element and axis names stay non-trusted labels.
 - **Skills tree organization.** Vendored domain knowledge re-curated per role; role-specific vs. cross-cutting; attribution and re-curation cadence (open).
 
 ## Future directions (noted, not in MVP)
@@ -385,4 +385,3 @@ Two layers:
 - Authored content of the **Setup brief** template that `comfy-opt import` writes — concrete language for guiding an LLM agent through inspection / family identification / `clo/skills.yaml` editing / `goal.yaml` and `goal.trusted.yaml` drafting / confidentiality-posture review.
 - Authored content of the per-family domain skills (`wan-t2v-video`, `flux-txt2img`, `qwen-*`, etc.) under `comfy_opt/skills/domain/families/` — vendored from artokun under attribution per [ADR-0008](adr/0008-mcp-server-artokun-comfyui-mcp.md).
 - Skills tree organization: vendoring policy and re-curation cadence; do family skills carry a structured lever-to-axis mapping the planner reads as data, or is it prose for the planner to interpret?
-- Element-name-vs-description requirement: does an element name need a description in the trusted partition, or is the name alone enough for the VLM? Goal-spec / `goal_schema` question; settle it in the goal-spec feature.
