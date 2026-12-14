@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from comfy_opt.core.errors import ComfyOptError
 
@@ -87,6 +87,7 @@ _KNOWN_KEYS = frozenset(
         "forbidden_elements",
         "style_targets",
         "pinned_inputs",
+        "input_slots",
         "notes",
     }
 )
@@ -113,6 +114,11 @@ class _PinIn(_Input):
     key: str
     value: Any = None
     trusted: bool = False
+
+
+class _SlotIn(_Input):
+    name: str = Field(min_length=1)
+    node_id: str = Field(min_length=1)
 
 
 class _TopIn(_Input):
@@ -152,6 +158,7 @@ class _Parsed:
     axes: tuple[_AxisIn, ...]
     elements: dict[str, tuple[_ElementIn, ...]]
     pins: tuple[_PinIn, ...]
+    slots: tuple[_SlotIn, ...]
     extra: dict[str, Any]
 
 
@@ -214,6 +221,14 @@ def _parse_pin(index: int, raw: object) -> _PinIn:
     return pin
 
 
+def _parse_slot(index: int, raw: object) -> _SlotIn:
+    data = dict(_as_mapping(raw, f"input slot #{index}"))
+    node_id = data.get("node_id")
+    if isinstance(node_id, int) and not isinstance(node_id, bool):
+        data["node_id"] = str(node_id)
+    return _validate(_SlotIn, data, "invalid_goal", GOAL_FILE, f"input slot #{index}")
+
+
 def _list_of(document: Mapping[str, Any], key: str) -> list[Any]:
     value = document.get(key)
     if value is None:
@@ -262,6 +277,12 @@ def _parse_document(document: Mapping[str, Any]) -> _Parsed:
                 "invalid_goal", GOAL_FILE, f"pinned input {pin.node_id}.{pin.key} is written twice"
             )
         seen_pins.add((pin.node_id, pin.key))
+    slots = tuple(_parse_slot(i, raw) for i, raw in enumerate(_list_of(document, "input_slots")))
+    seen_slots: set[str] = set()
+    for slot in slots:
+        if slot.name in seen_slots:
+            raise _fail("invalid_goal", GOAL_FILE, f"input slot {slot.name!r} is listed twice")
+        seen_slots.add(slot.name)
     top = _validate(
         _TopIn,
         {k: document[k] for k in ("prompt", "negative_prompt", "notes", "style_targets")
@@ -271,7 +292,7 @@ def _parse_document(document: Mapping[str, Any]) -> _Parsed:
         "",
     )
     extra = {k: v for k, v in document.items() if k not in _KNOWN_KEYS}
-    return _Parsed(top, axes, elements, pins, extra)
+    return _Parsed(top, axes, elements, pins, slots, extra)
 
 
 def _parse_sidecar(sidecar: Mapping[str, Any], parsed: _Parsed) -> _SidecarIn:
@@ -363,6 +384,7 @@ def _build_goal(parsed: _Parsed, held: _Held) -> Goal:
         forbidden_elements=elements("forbidden_elements"),
         style_targets=() if held.style_targets else tuple(top.style_targets or ()),
         pinned_inputs=tuple(pins),
+        input_slots=tuple(InputSlot(name=s.name, node_id=s.node_id) for s in parsed.slots),
         notes=None if held.notes else top.notes,
         extra_context=dict(parsed.extra),
     )
