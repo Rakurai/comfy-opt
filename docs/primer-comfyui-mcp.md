@@ -4,13 +4,13 @@ This is a reference for working with the upstream project comfy-opt depends on, 
 
 ## The pin
 
-ADR-0008 owns the pin: `comfyui-mcp@0.52.208`, the release this primer was verified against. Earlier releases had a different tool surface, which tools the delivered facade still names. The surface changed incompatibly:
+ADR-0008 owns the pin: `comfyui-mcp@0.52.208`, the release this primer was verified against. Earlier releases had a different tool surface. The surface changed incompatibly:
 
 - 0.49.0 made a compact three-meta-tool surface (`list_tools`, `describe_tool`, `call_tool`) the default and began folding tools into action-parameterized ones.
 - 0.50.0 finished the consolidation (roughly 143 tools into about 37) and restored the full surface as the default, with `--compact` as the opt-in.
 - Every retired name is kept in a ledger. Calling one returns an error naming its replacement action instead of failing as an unknown tool, so a stale facade fails loudly, not silently.
 
-Moving a facade onto this surface is a facade change, not a constant change; the mapping is below.
+Moving a facade across such a change is a facade change, not a constant change; the mapping is below.
 
 The plugin does not honor any pin. Its launcher runs a global `comfyui-mcp` install if present and otherwise `npx -y comfyui-mcp` with no version, so a plugin session inspects latest, not whatever comfy-opt pins.
 

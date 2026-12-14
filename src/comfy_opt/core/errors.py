@@ -6,6 +6,7 @@ ERROR_CODES = frozenset(
     {
         "api_format_rejected",
         "catalog_unrecognized",
+        "catalog_unresolved",
         "comfy_unreachable",
         "git_failed",
         "goal_not_found",

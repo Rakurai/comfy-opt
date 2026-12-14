@@ -16,8 +16,11 @@ from mcp.types import CallToolResult, TextContent
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
 
-_NODE_INFO_TOOL = "get_node_info"
-_MCP_SERVER_PACKAGE = "comfyui-mcp@0.8.0"
+PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
+"""The server release the facade drives (ADR-0008)."""
+
+_NODE_INFO_TOOL = "create_workflow"
+_ABSENT_PREFIX = "No nodes found matching"
 _WIDGET_TYPES = frozenset({"COMBO", "INT", "FLOAT", "STRING", "BOOLEAN"})
 _SECTIONS = ("required", "optional")
 
@@ -39,7 +42,7 @@ type SessionFactory = Callable[[], AbstractAsyncContextManager[McpSession]]
 def _stdio_session_factory(comfyui_url: str) -> SessionFactory:
     params = StdioServerParameters(
         command="npx",
-        args=["-y", _MCP_SERVER_PACKAGE],
+        args=["-y", PINNED_MCP_PACKAGE],
         env={"COMFYUI_URL": comfyui_url},
     )
 
@@ -77,11 +80,17 @@ class ComfyClient:
             loop, session = self._ensure_open()
             nodes: dict[str, NodeSpec] = {}
             for class_type in class_types:
-                text = self._call(loop, session, class_type)
+                text = self._raw_node_info(loop, session, class_type)
                 spec = _parse_exact_entry(text, class_type)
                 if spec is not None:
                     nodes[class_type] = spec
         return NodeCatalog(nodes=nodes)
+
+    def raw_node_info(self, node_type: str) -> str:
+        """The server's verbatim text answer to a verbose `node_info` call for `node_type`."""
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._raw_node_info(loop, session, node_type)
 
     def close(self) -> None:
         with self._lock:
@@ -149,43 +158,69 @@ class ComfyClient:
         with contextlib.suppress(BaseException):
             loop.run_until_complete(run())
 
-    def _call(self, loop: asyncio.AbstractEventLoop, session: McpSession, class_type: str) -> str:
-        future = asyncio.run_coroutine_threadsafe(
-            session.call_tool(_NODE_INFO_TOOL, {"node_type": class_type}), loop
-        )
+    def _raw_node_info(
+        self, loop: asyncio.AbstractEventLoop, session: McpSession, node_type: str
+    ) -> str:
+        arguments = {"action": "node_info", "node_type": node_type, "verbose": True}
+        return self._call(loop, session, _NODE_INFO_TOOL, arguments)
+
+    def _call(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> str:
+        """Call one server tool; the joined text blocks of its result."""
+        future = asyncio.run_coroutine_threadsafe(session.call_tool(tool, arguments), loop)
         try:
             result = future.result()
         except ComfyOptError:
             raise
         except Exception as exc:
             raise ComfyUnreachableError(
-                f"{_NODE_INFO_TOOL} call failed: {exc}",
+                f"{tool} call failed: {exc}",
                 {"reason": str(exc), "error_type": type(exc).__name__},
             ) from exc
         text = "".join(c.text for c in result.content if isinstance(c, TextContent))
         if result.isError:
-            raise ComfyUnreachableError(
-                f"{_NODE_INFO_TOOL} reported an error: {text}", {"reason": text}
-            )
+            raise ComfyUnreachableError(f"{tool} reported an error: {text}", {"reason": text})
         return text
 
 
 def _unrecognized(node_type: str, why: str) -> ComfyOptError:
     return ComfyOptError(
         "catalog_unrecognized",
-        f"{_NODE_INFO_TOOL} output for {node_type!r} is not a node definition: {why}",
+        f"node_info output for {node_type!r} is not a node definition: {why}",
         {"node_type": node_type, "reason": why},
     )
 
 
+def _check_listing(nodes: Any, node_type: str) -> None:
+    """An over-cap listing never resolves a type; fail when it lists the exact name."""
+    if not isinstance(nodes, list) or not all(isinstance(n, dict) for n in nodes):
+        raise _unrecognized(node_type, "malformed over-cap listing")
+    if any(n.get("name") == node_type for n in nodes):
+        raise ComfyOptError(
+            "catalog_unresolved",
+            f"node type {node_type!r} is listed but the server's match cap hides its definition",
+            {"node_type": node_type},
+        )
+
+
 def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
-    """The one place that interprets `get_node_info` output (ComfyUI `/object_info` entries)."""
+    """The one place that interprets `node_info` output; `None` means the type is absent."""
+    if text.startswith(_ABSENT_PREFIX):
+        return None
     try:
         payload = json.loads(text)
     except ValueError as exc:
         raise _unrecognized(node_type, "not JSON") from exc
     if not isinstance(payload, dict):
         raise _unrecognized(node_type, "not a JSON object")
+    if "count" in payload and "nodes" in payload:
+        _check_listing(payload["nodes"], node_type)
+        return None
     entry = payload.get(node_type)
     if entry is None:
         return None
