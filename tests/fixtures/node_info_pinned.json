@@ -1,0 +1,81 @@
+{
+  "provenance": {
+    "status": "pending-live-recording",
+    "note": "Hand-built from the response shapes in the pinned server's source (comfyui-mcp 0.52.208, workflow-compose.ts nodeInfo), not recorded from a live server. Replace by running scripts/record_node_info_fixture.py; the status then reads recorded.",
+    "server": "comfyui-mcp@0.52.208"
+  },
+  "calls": [
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "KSampler",
+        "verbose": true
+      },
+      "text": "{\n  \"KSampler\": {\n    \"input\": {\n      \"required\": {\n        \"model\": [\n          \"MODEL\",\n          {\n            \"tooltip\": \"The model used for denoising the input latent.\"\n          }\n        ],\n        \"seed\": [\n          \"INT\",\n          {\n            \"default\": 0,\n            \"min\": 0,\n            \"max\": 18446744073709551615,\n            \"control_after_generate\": true\n          }\n        ],\n        \"steps\": [\n          \"INT\",\n          {\n            \"default\": 20,\n            \"min\": 1,\n            \"max\": 10000\n          }\n        ],\n        \"cfg\": [\n          \"FLOAT\",\n          {\n            \"default\": 8.0,\n            \"min\": 0.0,\n            \"max\": 100.0,\n            \"step\": 0.1\n          }\n        ],\n        \"sampler_name\": [\n          [\n            \"euler\",\n            \"euler_ancestral\",\n            \"dpmpp_2m\"\n          ]\n        ],\n        \"scheduler\": [\n          [\n            \"simple\",\n            \"normal\",\n            \"karras\"\n          ]\n        ],\n        \"positive\": [\n          \"CONDITIONING\"\n        ],\n        \"negative\": [\n          \"CONDITIONING\"\n        ],\n        \"latent_image\": [\n          \"LATENT\"\n        ],\n        \"denoise\": [\n          \"FLOAT\",\n          {\n            \"default\": 1.0,\n            \"min\": 0.0,\n            \"max\": 1.0,\n            \"step\": 0.01\n          }\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"model\",\n        \"seed\",\n        \"steps\",\n        \"cfg\",\n        \"sampler_name\",\n        \"scheduler\",\n        \"positive\",\n        \"negative\",\n        \"latent_image\",\n        \"denoise\"\n      ]\n    },\n    \"output\": [\n      \"LATENT\"\n    ],\n    \"name\": \"KSampler\",\n    \"display_name\": \"KSampler\",\n    \"category\": \"sampling\"\n  },\n  \"KSamplerAdvanced\": {\n    \"input\": {\n      \"required\": {\n        \"model\": [\n          \"MODEL\"\n        ],\n        \"add_noise\": [\n          [\n            \"enable\",\n            \"disable\"\n          ]\n        ],\n        \"noise_seed\": [\n          \"INT\",\n          {\n            \"default\": 0,\n            \"control_after_generate\": true\n          }\n        ]\n      }\n    },\n    \"output\": [\n      \"LATENT\"\n    ],\n    \"name\": \"KSamplerAdvanced\",\n    \"display_name\": \"KSampler (Advanced)\",\n    \"category\": \"sampling\"\n  },\n  \"KSamplerSelect\": {\n    \"input\": {\n      \"required\": {\n        \"sampler_name\": [\n          [\n            \"euler\",\n            \"euler_ancestral\",\n            \"dpmpp_2m\"\n          ]\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"sampler_name\"\n      ]\n    },\n    \"output\": [\n      \"SAMPLER\"\n    ],\n    \"name\": \"KSamplerSelect\",\n    \"display_name\": \"KSamplerSelect\",\n    \"category\": \"sampling/custom_sampling/samplers\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "KSamplerAdvanced",
+        "verbose": true
+      },
+      "text": "{\n  \"KSamplerAdvanced\": {\n    \"input\": {\n      \"required\": {\n        \"model\": [\n          \"MODEL\"\n        ],\n        \"add_noise\": [\n          [\n            \"enable\",\n            \"disable\"\n          ]\n        ],\n        \"noise_seed\": [\n          \"INT\",\n          {\n            \"default\": 0,\n            \"control_after_generate\": true\n          }\n        ]\n      }\n    },\n    \"output\": [\n      \"LATENT\"\n    ],\n    \"name\": \"KSamplerAdvanced\",\n    \"display_name\": \"KSampler (Advanced)\",\n    \"category\": \"sampling\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "CheckpointLoaderSimple",
+        "verbose": true
+      },
+      "text": "{\n  \"CheckpointLoaderSimple\": {\n    \"input\": {\n      \"required\": {\n        \"ckpt_name\": [\n          [\n            \"v1-5-pruned-emaonly.safetensors\",\n            \"sdxl_base.safetensors\"\n          ]\n        ]\n      }\n    },\n    \"output\": [\n      \"MODEL\",\n      \"CLIP\",\n      \"VAE\"\n    ],\n    \"name\": \"CheckpointLoaderSimple\",\n    \"display_name\": \"Load Checkpoint\",\n    \"category\": \"loaders\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "CLIPTextEncode",
+        "verbose": true
+      },
+      "text": "{\n  \"CLIPTextEncode\": {\n    \"input\": {\n      \"required\": {\n        \"text\": [\n          \"STRING\",\n          {\n            \"multiline\": true,\n            \"dynamicPrompts\": true\n          }\n        ],\n        \"clip\": [\n          \"CLIP\"\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"text\",\n        \"clip\"\n      ]\n    },\n    \"output\": [\n      \"CONDITIONING\"\n    ],\n    \"name\": \"CLIPTextEncode\",\n    \"display_name\": \"CLIP Text Encode (Prompt)\",\n    \"category\": \"conditioning\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "EmptyLatentImage",
+        "verbose": true
+      },
+      "text": "{\n  \"EmptyLatentImage\": {\n    \"input\": {\n      \"required\": {\n        \"width\": [\n          \"INT\",\n          {\n            \"default\": 512,\n            \"min\": 16,\n            \"max\": 16384,\n            \"step\": 8\n          }\n        ],\n        \"height\": [\n          \"INT\",\n          {\n            \"default\": 512,\n            \"min\": 16,\n            \"max\": 16384,\n            \"step\": 8\n          }\n        ],\n        \"batch_size\": [\n          \"INT\",\n          {\n            \"default\": 1,\n            \"min\": 1,\n            \"max\": 4096\n          }\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"width\",\n        \"height\",\n        \"batch_size\"\n      ]\n    },\n    \"output\": [\n      \"LATENT\"\n    ],\n    \"name\": \"EmptyLatentImage\",\n    \"display_name\": \"Empty Latent Image\",\n    \"category\": \"latent\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "VAEDecode",
+        "verbose": true
+      },
+      "text": "{\n  \"VAEDecode\": {\n    \"input\": {\n      \"required\": {\n        \"samples\": [\n          \"LATENT\"\n        ],\n        \"vae\": [\n          \"VAE\"\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"samples\",\n        \"vae\"\n      ]\n    },\n    \"output\": [\n      \"IMAGE\"\n    ],\n    \"name\": \"VAEDecode\",\n    \"display_name\": \"VAE Decode\",\n    \"category\": \"latent\"\n  },\n  \"VAEDecodeTiled\": {\n    \"input\": {\n      \"required\": {\n        \"samples\": [\n          \"LATENT\"\n        ],\n        \"vae\": [\n          \"VAE\"\n        ],\n        \"tile_size\": [\n          \"INT\",\n          {\n            \"default\": 512,\n            \"min\": 64,\n            \"max\": 4096,\n            \"step\": 32\n          }\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"samples\",\n        \"vae\",\n        \"tile_size\"\n      ]\n    },\n    \"output\": [\n      \"IMAGE\"\n    ],\n    \"name\": \"VAEDecodeTiled\",\n    \"display_name\": \"VAE Decode (Tiled)\",\n    \"category\": \"latent\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "SaveImage",
+        "verbose": true
+      },
+      "text": "{\n  \"SaveImage\": {\n    \"input\": {\n      \"required\": {\n        \"images\": [\n          \"IMAGE\"\n        ],\n        \"filename_prefix\": [\n          \"STRING\",\n          {\n            \"default\": \"ComfyUI\"\n          }\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"images\",\n        \"filename_prefix\"\n      ]\n    },\n    \"output\": [],\n    \"name\": \"SaveImage\",\n    \"display_name\": \"Save Image\",\n    \"category\": \"image\"\n  },\n  \"SaveImageWebsocket\": {\n    \"input\": {\n      \"required\": {\n        \"images\": [\n          \"IMAGE\"\n        ]\n      }\n    },\n    \"input_order\": {\n      \"required\": [\n        \"images\"\n      ]\n    },\n    \"output\": [],\n    \"name\": \"SaveImageWebsocket\",\n    \"display_name\": \"SaveImageWebsocket\",\n    \"category\": \"api node\"\n  }\n}"
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "NoSuchNodeXyz",
+        "verbose": true
+      },
+      "text": "No nodes found matching \"NoSuchNodeXyz\""
+    },
+    {
+      "arguments": {
+        "action": "node_info",
+        "node_type": "Image",
+        "verbose": true
+      },
+      "text": "{\n  \"count\": 24,\n  \"nodes\": [\n    {\n      \"name\": \"LoadImage\",\n      \"display_name\": \"LoadImage\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"LoadImageMask\",\n      \"display_name\": \"LoadImageMask\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"LoadImageOutput\",\n      \"display_name\": \"LoadImageOutput\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"SaveImage\",\n      \"display_name\": \"SaveImage\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"SaveImageWebsocket\",\n      \"display_name\": \"SaveImageWebsocket\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"PreviewImage\",\n      \"display_name\": \"PreviewImage\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageScale\",\n      \"display_name\": \"ImageScale\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageScaleBy\",\n      \"display_name\": \"ImageScaleBy\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageScaleToTotalPixels\",\n      \"display_name\": \"ImageScaleToTotalPixels\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageInvert\",\n      \"display_name\": \"ImageInvert\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageBatch\",\n      \"display_name\": \"ImageBatch\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImagePadForOutpaint\",\n      \"display_name\": \"ImagePadForOutpaint\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageBlend\",\n      \"display_name\": \"ImageBlend\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageBlur\",\n      \"display_name\": \"ImageBlur\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageQuantize\",\n      \"display_name\": \"ImageQuantize\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageSharpen\",\n      \"display_name\": \"ImageSharpen\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageCrop\",\n      \"display_name\": \"ImageCrop\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageFromBatch\",\n      \"display_name\": \"ImageFromBatch\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageToMask\",\n      \"display_name\": \"ImageToMask\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"ImageCompositeMasked\",\n      \"display_name\": \"ImageCompositeMasked\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"EmptyImage\",\n      \"display_name\": \"EmptyImage\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"VAEDecode\",\n      \"display_name\": \"VAEDecode\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"VAEEncode\",\n      \"display_name\": \"VAEEncode\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    },\n    {\n      \"name\": \"GetImageSize\",\n      \"display_name\": \"GetImageSize\",\n      \"category\": \"image\",\n      \"description\": \"\"\n    }\n  ],\n  \"hint\": \"Use a more specific node_type filter to see full definitions with inputs/outputs\"\n}"
+    }
+  ]
+}
