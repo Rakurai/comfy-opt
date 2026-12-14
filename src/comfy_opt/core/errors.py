@@ -11,6 +11,7 @@ ERROR_CODES = frozenset(
         "goal_not_found",
         "internal_error",
         "invalid_goal",
+        "invalid_policy",
         "invalid_sidecar",
         "invalid_template",
         "invalid_workflow",
