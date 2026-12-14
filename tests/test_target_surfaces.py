@@ -123,9 +123,12 @@ def test_baseline_commit_holds_source_template_surfaces_manifest_policy_goal_and
 
     assert git(target, "ls-tree", "-r", "--name-only", "HEAD").split() == [
         ".gitignore",
+        "AGENTS.md",
+        "bindings.yaml",
         "clo/manifest.json",
         "clo/policy.yaml",
         "goal.yaml",
+        "input/.gitkeep",
         "source.json",
         "surfaces/misc.yaml",
         "surfaces/model.yaml",
