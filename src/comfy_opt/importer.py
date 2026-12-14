@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from comfy_opt.core.catalog import CatalogSource
+from comfy_opt.core.checks import Finding, check_target
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.workflow_format import required_node_types, ui_to_api
 from comfy_opt.goal_scaffold import write_goal_scaffold
@@ -25,6 +26,7 @@ class ImportResult(BaseModel):
     target: str
     commit: str
     nodes: int
+    findings: tuple[Finding, ...] = ()
 
 
 def import_workflow(source: Path, target: Path, catalog_source: CatalogSource) -> ImportResult:
@@ -63,7 +65,10 @@ def import_workflow(source: Path, target: Path, catalog_source: CatalogSource) -
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    return ImportResult(target=str(target.resolve()), commit=commit, nodes=len(template))
+    findings = check_target(target)
+    return ImportResult(
+        target=str(target.resolve()), commit=commit, nodes=len(template), findings=findings
+    )
 
 
 def _read_source(source: Path) -> bytes:

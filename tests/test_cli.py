@@ -60,7 +60,8 @@ def test_successful_import_prints_one_bare_json_result_on_stdout(tmp_path: Path)
     assert result.exit_code == 0
     assert result.stderr == ""
     payload = json.loads(result.stdout)
-    assert set(payload) == {"target", "commit", "nodes"}
+    assert set(payload) == {"target", "commit", "nodes", "findings"}
+    assert payload["findings"] == []
     assert Path(payload["target"]) == (tmp_path / "experiment").resolve()
     assert len(payload["commit"]) == 40
     assert payload["nodes"] == 7

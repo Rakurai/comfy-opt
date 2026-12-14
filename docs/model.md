@@ -6,9 +6,19 @@ This document owns the meaning of comfy-opt's distinctive computations. Exact fi
 
 A surface configuration is the full set of values in the surface files at one point in the chain. Decomposition applies a link-versus-value rule: an input shaped as a node reference and slot index is a connection and is never surfaced; every other input is a value and is surfaced, so relevance is a user policy decision rather than a decomposition one. Each surfaced node lives in exactly one surface file.
 
-Decomposition groups by the node's class type, tested in this order: a type containing `TextEncode` goes to `prompts.yaml`, one containing `Sampler` to `sampler.yaml`, one containing `Loader` to `model.yaml`, and any other type to `misc.yaml`. An image-loading node such as `LoadImage` is therefore not a model loader. A surface file maps each node ID, as a string, to that node's value inputs by name. A node with no value inputs has no entry, and a file with no entries does not exist. Decomposition regenerates the whole set from the API-format template alone and discards hand edits to surface files. Policy freezes are the `frozen` list under `platform_policy.tuning`, empty at import.
+Decomposition groups by the node's class type, tested in this order: a type containing `TextEncode` goes to `prompts.yaml`, one containing `Sampler` to `sampler.yaml`, one containing `Loader` to `model.yaml`, and any other type to `misc.yaml`. An image-loading node such as `LoadImage` is therefore not a model loader. A surface file maps each node ID, as a string, to that node's value inputs by name. A node with no value inputs has no entry, and a file with no entries does not exist. Decomposition regenerates the whole set from the API-format template alone and discards hand edits to surface files. Policy freezes are the `frozen` list under `platform_policy.tuning` in `clo/policy.yaml`, empty at import. An entry is a mapping with a `node_id` and a `key`, written like a goal pin without the value:
 
-A parameter is tunable unless frozen. Precedence is goal pin, then policy freeze, then tunable. A trusted reference inside a tunable field does not freeze it: trust hides values, not fields. Freezes are enforced at key granularity by the proposer precheck; the framework's surface-compliance floor works at file granularity only and cannot express them.
+```yaml
+platform_policy:
+  tuning:
+    frozen:
+      - node_id: "3"
+        key: cfg
+```
+
+A numeric `node_id` reads as its string. An entry holds exactly those two fields, both non-empty, and the same pair is not listed twice. A malformed entry fails the policy load with a structured error that names it by position. Policy keys other than the ones comfy-opt reads belong to optimus and are left alone.
+
+A parameter is tunable unless frozen. Precedence is goal pin, then policy freeze, then tunable. A key that is both pinned and frozen is held by the pin, and a pin holds its key whether or not its value is withheld as trusted. Holds are per key, so freezing `cfg` leaves `steps` on the same node tunable. A parameter is a surfaced value input of the template: a connection, or a node and key the template lacks, is never tunable, though a pin or freeze naming one still records its hold. A trusted reference inside a tunable field does not freeze it: trust hides values, not fields. Freezes are enforced at key granularity by the proposer precheck; the framework's surface-compliance floor works at file granularity only and cannot express them.
 
 Node IDs are stable under structural mutation: surviving nodes keep their IDs, new nodes get fresh non-colliding IDs, and removed nodes drop their surface entries.
 
@@ -30,7 +40,7 @@ An iteration is comparable when no iteration-level fault was recorded and at lea
 
 Goal axes are user-declared evaluation dimensions with a name, description and relative weight. Weights are normalized at load time and axis names must be unique. Forbidden and required elements ride as ordinary axes with continuous scores; there are no hard quality gates.
 
-The primary metric is either the weighted blend of axis scores or a single named axis. The blend is computed per replica and then reduced by median across replicas, so each value in the reduction is a real point in the iteration's distribution. A single-axis metric is the median of that axis across replicas. The evaluator always reports the weighted blend, its standard deviation across replicas, and one median per declared axis, so either selection form works without extra plumbing. A primary metric naming an undeclared axis fails the scaffold check.
+The primary metric is either the weighted blend of axis scores or a single named axis. The blend is computed per replica and then reduced by median across replicas, so each value in the reduction is a real point in the iteration's distribution. A single-axis metric is the median of that axis across replicas. The evaluator always reports the weighted blend, its standard deviation across replicas, and one median per declared axis, so either selection form works without extra plumbing. A primary metric naming an undeclared axis fails the scaffold check, and import reports it as a finding.
 
 When at least two replicas decoded, the evaluator reports an instability summary: spread, range, counts, and a bimodality warning raised when the gap between the top half's minimum and the bottom half's maximum exceeds a configurable fraction of the overall range, default 0.3. This is a diagnostic for the planner, not a routing input; median aggregation stands.
 
@@ -43,6 +53,20 @@ With a sidecar, a confidential field is held by the sidecar when the sidecar nam
 A field present in both files takes the sidecar's value and appears only in the trusted half: the value `goal.yaml` wrote for a held field is discarded, never moved or merged. A pinned input flagged trusted has its structure and flag in the non-trusted half and its value only in the sidecar; a pinned input the sidecar supplies a value for is withheld the same way whether or not it was flagged. A sidecar entry that matches nothing in `goal.yaml`, and any unknown sidecar key, is an error naming it, because a misspelled key would otherwise leave a value unprotected or silently unused.
 
 The non-trusted half is built from `goal.yaml` plus the names of the fields the sidecar holds, never from the sidecar's values, so no trusted value can reach it by construction. An axis needs a description from one of the two files. Element names are unique across the required, optional and forbidden lists, so a per-element description has one target; a bare element name needs no description.
+
+## Import-time checks and findings
+
+Import runs the checks that need only the target's committed files, after the target is written, and reports what they find without removing or rolling back anything: the target is scaffolded, then warned about. A check is a function of the target directory alone, so it runs the same on a freshly imported target and on one the user has edited since. Import is the only caller in this feature; checking beyond import is optimus's scaffold check.
+
+A finding has a severity, a rule, a message and a target. The rule is a stable machine identifier from a vocabulary the code owns, one per distinct problem a check can report. The target is a file path, a node and key, or a file with a node and key when the reference lives in a known file. An error means the target contradicts itself or cannot be used as written: a reference resolves to nothing, a value that must exist does not, or a file cannot be read. A warning means the target is usable but likely to mislead or leak. A finding names the file, node, key or label at fault and never carries a value from any file, so a trusted value cannot reach a finding, a log or the import result.
+
+A file a check needs but cannot read is itself an error finding, not a failure of the check run. A check whose input did not load is skipped, so one bad file does not hide the findings in the others, and it does not report on what it could not read.
+
+Pins and freezes need only name a node and a key present among that node's inputs, connection or value. A surface entry is stricter: it must name a value input, because a connection is never surfaced. Surface values are not compared with the template's, since surface values are what the proposer edits.
+
+A top-level key of `goal.yaml` the schema does not declare reaches frontier roles as raw non-trusted context, so prose that belongs in the sidecar or a declared field is better kept out of it. The long-prose warning fires when any string inside such a value, at any depth, holds at least 200 characters. The threshold is a count of characters per string, not per value, and declared fields are never checked.
+
+A pin flagged trusted loads without a value when no sidecar exists to supply it, and nothing downstream could tell the pin was ever meant to carry one. The checks report it as an error naming the pin. With a sidecar present a missing value is already a goal load error, which the goal check reports against the sidecar.
 
 ## Video segments and analysis
 
