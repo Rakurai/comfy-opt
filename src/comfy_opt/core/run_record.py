@@ -6,9 +6,12 @@ They carry a layout version and change additively only after the first release.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+
+from comfy_opt.core.errors import ComfyOptError
 
 LAYOUT_VERSION = 1
 EVALUATOR_FAILED = "evaluator_failed"
@@ -83,18 +86,41 @@ class RunEvidence(_Record):
     @property
     def comparable(self) -> bool:
         """No failure was recorded and at least one output decoded cleanly."""
-        raise NotImplementedError
+        if self.failure is not None:
+            return False
+        return any(o.decoded for r in self.replicas for o in r.outputs)
 
     def to_artifacts(self) -> dict[str, str]:
         """The string-valued artifact bag of optimus's `RunnerOutput`, one JSON value per key:
-        `run`, `replicas`, and `comfy_error` only when a failure was recorded."""
-        raise NotImplementedError
+        `run`, `replicas`, and `comfy_error` only when a failure was recorded.
+
+        `run` holds everything except the replicas and the logs (which travel on stdout)."""
+        bag = {
+            "run": self.model_dump_json(exclude={"replicas", "logs"}),
+            "replicas": _REPLICAS.dump_json(self.replicas).decode(),
+        }
+        if self.failure is not None:
+            bag["comfy_error"] = self.failure.model_dump_json()
+        return bag
 
     @classmethod
     def from_artifacts(cls, artifacts: dict[str, str], logs: str | None) -> RunEvidence:
         """The single reading site of `to_artifacts`; a bag that lacks `run` or `replicas`
         raises `internal_error`."""
-        raise NotImplementedError
+        try:
+            head = json.loads(artifacts["run"])
+            head["replicas"] = json.loads(artifacts["replicas"])
+            head["logs"] = logs
+            return cls.model_validate(head)
+        except (KeyError, ValueError, TypeError, ValidationError) as error:
+            raise ComfyOptError(
+                "internal_error",
+                "The runner's artifact bag is missing or malformed.",
+                {"cause": type(error).__name__},
+            ) from error
+
+
+_REPLICAS: TypeAdapter[tuple[ReplicaEvidence, ...]] = TypeAdapter(tuple[ReplicaEvidence, ...])
 
 
 class RunStatus(_Record):
