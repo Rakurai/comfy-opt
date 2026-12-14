@@ -41,9 +41,9 @@ comments; read the file rather than relying on this page for them.
 7. Place the reference images under `input/`. Each image named in
    `bindings.yaml` must exist there.
 
-When the files are in place, run the comfy-opt check on this target. It reports
-anything that does not agree, such as a slot with no binding or a binding
-whose image is missing.
+When the files are in place, the checks that import runs report anything that
+does not agree, such as a slot with no binding or a binding whose image is
+missing. Resolve what they name before you run the optimizer.
 """
 
 _BINDINGS = """\
