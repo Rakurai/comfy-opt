@@ -34,6 +34,16 @@ The primary metric is either the weighted blend of axis scores or a single named
 
 When at least two replicas decoded, the evaluator reports an instability summary: spread, range, counts, and a bimodality warning raised when the gap between the top half's minimum and the bottom half's maximum exceeds a configurable fraction of the overall range, default 0.3. This is a diagnostic for the planner, not a routing input; median aggregation stands.
 
+## Goal partition
+
+The goal loader splits a goal into a non-trusted half and a trusted half. Trust is opt-in by the sidecar's existence: with no sidecar there is no trusted half and everything `goal.yaml` says is non-trusted.
+
+With a sidecar, a confidential field is held by the sidecar when the sidecar names it. The confidential fields are the prompt and negative prompt, style targets, notes, per-axis descriptions, per-element descriptions, trusted variables and trusted pinned-input values. A held field's value lives only in the trusted half, and the non-trusted half has the field absent. The user chooses which fields to hold, so a confidential field the sidecar does not name stays non-trusted, as does everything structural: axis names and normalized weights, element names, pinned-input structure and unknown top-level extra context. Axis and element names are therefore labels the frontier roles see in place of the hidden descriptions.
+
+A field present in both files takes the sidecar's value and appears only in the trusted half: the value `goal.yaml` wrote for a held field is discarded, never moved or merged. A pinned input flagged trusted has its structure and flag in the non-trusted half and its value only in the sidecar; a pinned input the sidecar supplies a value for is withheld the same way whether or not it was flagged. A sidecar entry that matches nothing in `goal.yaml`, and any unknown sidecar key, is an error naming it, because a misspelled key would otherwise leave a value unprotected or silently unused.
+
+The non-trusted half is built from `goal.yaml` plus the names of the fields the sidecar holds, never from the sidecar's values, so no trusted value can reach it by construction. An axis needs a description from one of the two files. Element names are unique across the required, optional and forbidden lists, so a per-element description has one target; a bare element name needs no description.
+
 ## Video segments and analysis
 
 A segment is a start and length window with a stable identifier derived from policy. Per-segment scores and findings are kept, whole-clip scores are computed by the aggregator from segments, and problems that span segments, such as continuity breaks, are reported as cross-segment issues.
