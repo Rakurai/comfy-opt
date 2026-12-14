@@ -18,7 +18,7 @@ _FILE_BY_CLASS_FRAGMENT = (
 _FALLBACK_FILE = "misc.yaml"
 
 
-def _is_connection(value: Any) -> bool:
+def is_connection(value: Any) -> bool:
     """A connection is `[node_id, slot_index]`: a string then an integer that is not a bool."""
     return (
         isinstance(value, list)
@@ -46,7 +46,7 @@ def decompose(template: Mapping[str, Any]) -> Surfaces:
         values = {
             name: deepcopy(value)
             for name, value in node.get("inputs", {}).items()
-            if not _is_connection(value)
+            if not is_connection(value)
         }
         if values:
             surfaces.setdefault(_file_for(node["class_type"]), {})[node_id] = values
