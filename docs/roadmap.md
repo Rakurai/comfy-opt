@@ -1,6 +1,6 @@
 # Roadmap
 
-This document owns the project roadmap: the route of features toward the project outcome, the decisions that shape it, and open items that span features. As of 2026-12-08 the route below is agreed; no feature is active and no code exists. When a feature is planned, its outcome, behavior and acceptance criteria are written to `docs/stories/<slug>/story.md` and its implementation requirements to `plans/<feature>/spec.md`. A feature starting does not assign work.
+This document owns the project roadmap: the route of features toward the project outcome, the decisions that shape it, and open items that span features. The route below was agreed on 2026-12-08. Feature 2 is delivered on its feature branch and awaits the lead's review; features after it have not started. When a feature is planned, its outcome, behavior and acceptance criteria are written to `docs/stories/<slug>/story.md` and its implementation requirements to `plans/<feature>/spec.md`. A feature starting does not assign work.
 
 The original product requirements document, including per-module contracts, schemas, storage layout and testing decisions, was dissolved into the owning documents; its full text remains in Git at commit `018f2c8` (`git show 018f2c8:docs/PRD.md`, and `docs/agent-architecture.md` at the same commit). Feature planning pulls the detail it needs from there into the feature spec. The PRD story numbers in the table refer to that document and are the traceability handle; they are distinct from the feature stories in `docs/stories/`, which are written when a feature is planned.
 
@@ -60,13 +60,18 @@ Video output layout is not a spike question; it is deferred with feature 10.
 
 Tracked for resolution during the feature that touches them; none gates the architecture.
 
-- **Package and tooling setup.** Create `pyproject.toml` with ruff, mypy and pytest configuration, record the optimus pin, and fill the primer's validation row. Part of feature 2 or 3, whichever creates the package first.
+- **Live import check.** The engineer runs the smoke import (`tests/smoke/test_live_import.py` with `COMFY_OPT_SMOKE_WORKFLOW`) against a real ComfyUI. It confirms the facade's reading of `get_node_info` (input shape, `control_after_generate` on seed inputs, widget order against a saved workflow's `widgets_values`, ComfyUI down surfacing as a tool error). The parser is confined to `_parse_exact_entry` and `_input_spec` in `comfy_client.py`. The smoke test asserts only a non-empty template, so submitting the imported template to ComfyUI is first verified in feature 3.
+- **Optimus load check.** The generated `clo/manifest.json` and `clo/policy.yaml` (including `platform_policy.tuning.frozen` and `objective.primary_metric`) have not been loaded by a real optimus install, because `clo` cannot be installed beside the pinned `mcp`. Confirm in feature 3, and resolve the `mcp` pin conflict with optimus's agent-framework at the same time.
+- **Consumer notice.** Tell the consumer that import accepts UI-format workflows only (see Open decisions).
+- **Slot-bound inputs.** The `image` input of a node tied to an input slot is surfaced and tunable, and nothing holds it against the bound reference. The walking skeleton or the proposer check decides whether slot inputs are held.
+- **Import exit status.** Import exits zero even when a finding has error severity, so a driver reads the findings and does not rely on the exit code.
+- **Axis named `weighted_blend`.** The primary-metric check cannot tell a goal axis with that name from the blend.
 - **Attach-mode log capture.** The MCP server's log tool returns a user-launched ComfyUI's recent lines (up to 2000, timestamped). Decide in the runner feature how to bound them to an iteration's window and what absence means if the tool is unavailable.
 - **Seed detection robustness.** The name-based heuristic misses custom-node seed inputs; consult ComfyUI's input metadata and decide a fallback order during feature 5.
 - **ComfyUI cache determinism.** Check that the assembler emits byte-identical node JSON for unchanged surfaces so ComfyUI's execution cache is reused.
 - **Cancel and clear-queue semantics.** Decide when the runner needs them (timeout, abandon).
 - **Vendored skill license.** The artokun repository and package are MIT; re-check for a nested license file when the skills are vendored and keep attribution.
-- **Setup brief authoring.** Write the concrete brief that import drops into the experiment target.
+- **Setup brief: family and skills steps.** The brief import writes covers inspection, goal, freezes, sidecar and bindings. Model-family identification and skills selection join it in feature 7, when the skills exist.
 - **Export layout algorithm.** Choose between grid placement in unoccupied regions and a full re-layout library, after feature 4's simple placement proves insufficient.
 - **History re-injection for the owner.** A trusted-side command that re-inserts trusted descriptions and values into chain history so the owner can read it.
 - **Evaluator calibration check.** Optional setup-time scoring of reference media to warn when the analyst endpoint separates good from bad poorly.
