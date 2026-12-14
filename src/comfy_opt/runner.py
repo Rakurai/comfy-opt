@@ -6,16 +6,40 @@ Emits raw evidence and interprets nothing. It never imports optimus; the adapter
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from comfy_opt.comfy_client import OutputRef, RunOutcome
+from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef, RunOutcome
+from comfy_opt.core.assembler import (
+    IMAGE_OUTPUT_CLASSES,
+    assemble_target,
+    graph_sha256,
+    seed_inputs,
+)
+from comfy_opt.core.bindings import image_exists, load_bindings
+from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.goal_files import load_goal
+from comfy_opt.core.media import probe_image
 from comfy_opt.core.run_files import RunDirectory
-from comfy_opt.core.run_record import RunEvidence
+from comfy_opt.core.run_record import (
+    Failure,
+    OutputEvidence,
+    Phase,
+    ReferenceRecord,
+    ReplicaEvidence,
+    RunEvidence,
+)
+from comfy_opt.core.workflow_format import ApiWorkflow
 
 DEFAULT_RUN_TIMEOUT_S = 900.0
 LOG_TAIL_LINES = 2000
+
+_LOG = logging.getLogger(__name__)
 
 
 class RunSource(Protocol):
@@ -36,6 +60,16 @@ class RunSource(Protocol):
     def logs(self, max_lines: int = ...) -> str | None: ...
 
 
+@dataclass(frozen=True)
+class _ReferencePlan:
+    slot: str
+    node_id: str
+    image: str
+    path: Path
+    sha256: str
+    name: str
+
+
 def run_evaluation(
     target: Path,
     source: RunSource,
@@ -52,4 +86,221 @@ def run_evaluation(
     From the probe on, a ComfyUI-side fault is returned as evidence with its phase and status
     `failed`; the status stays `running` on a clean run until the evaluator completes it.
     """
-    raise NotImplementedError
+    started = time.monotonic()
+    _LOG.info("run %s started", run.run_id)
+    try:
+        graph, plans = _prepare(target)
+    except ComfyOptError as error:
+        run.write_status("failed", Failure(code=error.code, message=error.message))
+        _LOG.warning("run %s failed locally (%s), %.1fs", run.run_id, error.code, _since(started))
+        raise
+    try:
+        source.check_reachable()
+    except ComfyOptError as error:
+        run.write_status("failed", _fault(error))
+        _LOG.warning("run %s failed to start (%s), %.1fs", run.run_id, error.code, _since(started))
+        raise
+    evidence = _execute(source, run, graph, plans, timeout_s)
+    if evidence.failure is not None:
+        run.write_status("failed", evidence.failure)
+        phase = evidence.failure.phase
+        _LOG.warning("run %s failed in phase %s, %.1fs", run.run_id, phase, _since(started))
+    else:
+        _LOG.info("run %s collected after %.1fs", run.run_id, _since(started))
+    return evidence
+
+
+def _since(started: float) -> float:
+    return time.monotonic() - started
+
+
+def _prepare(target: Path) -> tuple[ApiWorkflow, tuple[_ReferencePlan, ...]]:
+    """Assemble the graph and plan reference uploads; every fault here is local."""
+    graph = assemble_target(target)
+    slots = {slot.name: slot.node_id for slot in load_goal(target).goal.input_slots}
+    plans: list[_ReferencePlan] = []
+    for binding in load_bindings(target).entries:
+        node_id = slots.get(binding.slot)
+        if node_id is None or node_id not in graph:
+            raise ComfyOptError(
+                "invalid_bindings",
+                f"bindings.yaml: slot {binding.slot!r} is not declared in the goal",
+                {"slot": binding.slot},
+            )
+        if not image_exists(target, binding.image):
+            raise ComfyOptError(
+                "invalid_bindings",
+                f"bindings.yaml: {binding.image} does not exist",
+                {"slot": binding.slot, "image": binding.image},
+            )
+        path = target / binding.image
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        name = f"comfy-opt-{digest[:16]}{path.suffix}"
+        plans.append(_ReferencePlan(binding.slot, node_id, binding.image, path, digest, name))
+    return graph, tuple(plans)
+
+
+def _fault(error: ComfyOptError) -> Failure:
+    phase: Phase = "unreachable" if isinstance(error, ComfyUnreachableError) else "mcp"
+    return Failure(phase=phase, code=error.code, message=error.message)
+
+
+def _missing_slots(nodes: list[str]) -> tuple[OutputEvidence, ...]:
+    return tuple(OutputEvidence(node_id=n, output_index=0, missing=True) for n in nodes)
+
+
+def _evidence(
+    run: RunDirectory,
+    graph: ApiWorkflow,
+    *,
+    digest: str | None,
+    prompt_id: str | None,
+    references: list[ReferenceRecord],
+    outputs: tuple[OutputEvidence, ...],
+    failure: Failure | None,
+    logs: str | None,
+) -> RunEvidence:
+    return RunEvidence(
+        run_id=run.run_id,
+        run_dir=str(run.path),
+        graph_sha256=digest,
+        prompt_id=prompt_id,
+        replicas=(ReplicaEvidence(index=0, seeds=seed_inputs(graph), outputs=outputs),),
+        references=tuple(references),
+        failure=failure,
+        logs=logs,
+    )
+
+
+def _execute(
+    source: RunSource,
+    run: RunDirectory,
+    graph: ApiWorkflow,
+    plans: tuple[_ReferencePlan, ...],
+    timeout_s: float,
+) -> RunEvidence:
+    expected = [n for n, node in graph.items() if node.get("class_type") in IMAGE_OUTPUT_CLASSES]
+    nothing = _missing_slots(expected)
+    references: list[ReferenceRecord] = []
+    try:
+        for plan in plans:
+            stored = source.upload_reference(plan.path, plan.name)
+            graph[plan.node_id]["inputs"]["image"] = stored
+            references.append(
+                ReferenceRecord(
+                    slot=plan.slot,
+                    node_id=plan.node_id,
+                    image=plan.image,
+                    sha256=plan.sha256,
+                    uploaded_as=stored,
+                )
+            )
+    except ComfyOptError as error:
+        return _evidence(
+            run, graph, digest=None, prompt_id=None, references=references,
+            outputs=nothing, failure=_fault(error), logs=None,
+        )  # fmt: skip
+    digest = graph_sha256(graph)
+    try:
+        prompt_id = source.submit(graph)
+    except ComfyOptError as error:
+        rejected = error.code == "comfy_rejected"
+        refusal = (
+            Failure(phase="submit", code=error.code, message=error.message)
+            if rejected
+            else _fault(error)
+        )
+        return _evidence(
+            run, graph, digest=digest, prompt_id=None, references=references,
+            outputs=nothing, failure=refusal, logs=None,
+        )  # fmt: skip
+
+    outputs = nothing
+    failure: Failure | None
+    try:
+        outcome = source.await_completion(prompt_id, timeout_s=timeout_s)
+    except ComfyOptError as error:
+        failure = _fault(error)
+    else:
+        failure = _outcome_failure(outcome)
+        if failure is None:
+            outputs, failure = _collect(source, run, prompt_id, expected)
+    logs = None
+    if failure is None or failure.phase != "unreachable":
+        logs = _capture_logs(source, run)
+    return _evidence(
+        run, graph, digest=digest, prompt_id=prompt_id, references=references,
+        outputs=outputs, failure=failure, logs=logs,
+    )  # fmt: skip
+
+
+def _outcome_failure(outcome: RunOutcome) -> Failure | None:
+    error = outcome.error
+    if error is not None:
+        return Failure(
+            phase="runtime",
+            code=error.exception_type,
+            message=f"{error.node_type} (node {error.node_id}) failed: {error.message}",
+            node_id=error.node_id,
+        )
+    if outcome.status != "success":
+        return Failure(phase="runtime", message=f"the run ended with status {outcome.status!r}")
+    return None
+
+
+def _capture_logs(source: RunSource, run: RunDirectory) -> str | None:
+    try:
+        logs = source.logs(LOG_TAIL_LINES)
+    except ComfyOptError:
+        return None
+    if logs is not None:
+        run.write_logs(logs)
+    return logs
+
+
+def _collect(
+    source: RunSource, run: RunDirectory, prompt_id: str, expected: list[str]
+) -> tuple[tuple[OutputEvidence, ...], Failure | None]:
+    try:
+        refs = source.run_outputs(prompt_id)
+    except ComfyOptError as error:
+        return _missing_slots(expected), _fault(error)
+    outputs: list[OutputEvidence] = []
+    for node_id in expected:
+        node_refs = [ref for ref in refs if ref.node_id == node_id]
+        if not node_refs:
+            outputs.append(OutputEvidence(node_id=node_id, output_index=0, missing=True))
+        for index, ref in enumerate(node_refs):
+            try:
+                outputs.append(_retain(source, run, ref, index))
+            except ComfyUnreachableError as error:
+                return tuple(outputs), _fault(error)
+            except ComfyOptError as error:
+                outputs.append(
+                    OutputEvidence(
+                        node_id=node_id, output_index=index, missing=True, error=error.message
+                    )
+                )
+    retained = [o for o in outputs if not o.missing]
+    if not retained:
+        message = "the run succeeded but no expected output could be retrieved"
+        return tuple(outputs), Failure(phase="mcp", message=message)
+    if not any(o.decoded for o in retained):
+        message = f"no output decoded: {retained[0].error or 'unreadable image'}"
+        return tuple(outputs), Failure(phase="decode", message=message)
+    return tuple(outputs), None
+
+
+def _retain(source: RunSource, run: RunDirectory, ref: OutputRef, index: int) -> OutputEvidence:
+    saved = source.fetch_output(ref, run.output_dir(0, ref.node_id, index))
+    probe = probe_image(saved)
+    return OutputEvidence(
+        node_id=ref.node_id,
+        output_index=index,
+        file=saved.relative_to(run.path).as_posix(),
+        sha256=probe.sha256,
+        decoded=probe.decoded,
+        width=probe.width,
+        height=probe.height,
+        error=probe.error,
+    )
