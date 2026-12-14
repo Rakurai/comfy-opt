@@ -116,14 +116,16 @@ def test_a_node_type_the_grouping_does_not_recognize_surfaces_in_misc(tmp_path: 
     }
 
 
-def test_baseline_commit_holds_source_template_surfaces_manifest_and_policy(
+def test_baseline_commit_holds_source_template_surfaces_manifest_policy_goal_and_gitignore(
     tmp_path: Path,
 ) -> None:
     target, result = import_t2i(tmp_path)
 
     assert git(target, "ls-tree", "-r", "--name-only", "HEAD").split() == [
+        ".gitignore",
         "clo/manifest.json",
         "clo/policy.yaml",
+        "goal.yaml",
         "source.json",
         "surfaces/misc.yaml",
         "surfaces/model.yaml",
