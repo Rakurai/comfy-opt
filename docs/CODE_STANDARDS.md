@@ -4,7 +4,7 @@ These standards govern engineering choices in comfy-opt, a Python adapter betwee
 
 ## Module boundaries
 
-Keep workflow primitives (`core/`) free of optimus imports and of any knowledge of ComfyUI transport; the adapter is thin wiring over them. Treat this as a testability boundary, not a public product surface. Only `comfy_client` may import or name the artokun MCP tool schema, and only it may own an event loop; everything upstream is synchronous (ADR-0008, ADR-0015). Reaching around the facade to call a tool by raw name defeats the one-file blast radius the facade exists to give.
+Keep workflow primitives (`core/`) free of optimus imports and of any knowledge of ComfyUI transport; the adapter is thin wiring over them. Treat this as a testability boundary, not a public product surface. Only `comfy_client` may import or name the MCP server's tool and action names, pinned version and output shapes, and only it may own an event loop; everything upstream is synchronous (ADR-0008, ADR-0015). Reaching around the facade to call a tool by raw name defeats the one-file blast radius the facade exists to give.
 
 Prefer deep modules: a caller should not have to reconstruct sequencing or domain rules that the module could hold. Before adding a helper, schema or constant, look for one that already owns the meaning. Remove a superseded path in the same change that replaces it; this repository has no compatibility consumers yet.
 

@@ -25,7 +25,7 @@ The user supplies a UI-format workflow and a goal spec and receives an exported 
 ## Boundaries
 
 - comfy-opt is an adapter. Optimus owns the optimization loop, role wire schemas, routing, scoring, commit format and halt and abandon behavior. comfy-opt does not orchestrate multiple chains, schedule resources or supervise long runs; those belong to whatever drives it.
-- A live ComfyUI is required for the whole system, reached through the artokun `comfyui-mcp` server. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
+- A live ComfyUI is required for the whole system, reached through the `comfyui-mcp` server. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
 - A vision-capable model endpoint is required for the shipped analyst.
 - One linear chain per experiment. No population search, pairwise tournaments, advanced motion metrics, model-compatibility solving, cost tracking or quality threshold gates.
 - Re-decomposing a workflow that already has chain history has undefined behavior.

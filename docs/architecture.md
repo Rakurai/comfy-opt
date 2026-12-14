@@ -16,7 +16,7 @@ Optimus has no severity-tiered gating for proposer-check objections, no carrier 
 
 Two CLIs by design. `comfy-opt` holds only workflow-shape commands: import, decompose, export and rendering of a composed role prompt. Chain operations (optimize, status, history, evaluate, scaffold check) belong to optimus's `clo`. optimus's own scaffold command generates a different adapter's layout and is not comfy-opt's scaffolder.
 
-The `comfy-opt` CLI is also a machine interface, because external drivers run it. Every command follows optimus's CLI contract: on success a bare typed result as JSON on stdout, on failure a structured error (machine-readable code, message, optional details) as JSON on stderr with a non-zero exit. Error codes are stable and additive-only, like the other consumer interfaces; `details` names the node or path where one applies. The CLI offers `--version`. `import` never prompts, so a driver can run it unattended. It needs a live ComfyUI, because converting a UI workflow names and orders widget values from the node catalog and no converter exists upstream; with ComfyUI unreachable it fails and writes nothing. It accepts UI format only. `export` selects the best successful iteration by default and accepts an explicit iteration to override the winner.
+The `comfy-opt` CLI is also a machine interface, because external drivers run it. Every command follows optimus's CLI contract: on success a bare typed result as JSON on stdout, on failure a structured error (machine-readable code, message, optional details) as JSON on stderr with a non-zero exit. Error codes are stable and additive-only, like the other consumer interfaces; `details` names the node or path where one applies. The CLI offers `--version`. `import` never prompts, so a driver can run it unattended. It needs a live ComfyUI, because converting a UI workflow reads widget names and order from the node catalog; with ComfyUI unreachable it fails and writes nothing. It accepts UI format only. `export` selects the best successful iteration by default and accepts an explicit iteration to override the winner.
 
 The per-iteration output directory layout (media, the runner's output snapshot, the audit log) is a documented interface for tools that read it, not an internal detail. After the first release, changes to it are additive only, and the directory carries a layout version marker so a consumer can detect a change.
 
@@ -44,7 +44,7 @@ The adapter keeps the workflow primitives in a core layer that is independent of
 
 **Runner and evaluator split.** The plugin runner submits to ComfyUI, polls, collects artifacts, hashes and decode-probes outputs, and emits raw evidence with no interpretation. The plugin evaluator runs only when the router finds comparable output: frame sampling, objective metrics, the visual analyst, cross-segment analysis and aggregation. An agent must never decide whether a run happened. The runner's structured payloads travel as JSON-encoded strings in optimus's string-valued artifact bag.
 
-**ComfyUI facade.** One module owns all contact with the artokun MCP server and is the only code that knows its tool schema, so a rename or reshape upstream lands in one file. Its public interface is synchronous. Optimus calls the adapter's run and evaluate from an async executor and expects them to block, so async is quarantined inside the facade, which owns one persistent MCP session on a dedicated event-loop thread. Log capture is a string when comfy-opt launched ComfyUI itself and absent in attach mode; absent is distinct from empty and the failure evaluator must handle both.
+**ComfyUI facade.** One module owns all contact with the `comfyui-mcp` server and is the only code that knows its tool and action names, its pinned version and the shape of its output, so a rename or reshape upstream lands in one file. Upstream facts the facade depends on are recorded in `docs/primer-comfyui-mcp.md`. Its public interface is synchronous. Optimus calls the adapter's run and evaluate from an async executor and expects them to block, so async is quarantined inside the facade, which owns one persistent MCP session on a dedicated event-loop thread. Log capture is a string when comfy-opt launched ComfyUI itself and absent in attach mode; absent is distinct from empty and the failure evaluator must handle both.
 
 **Assembler.** A trivial deep-merge of surface overrides into the template by node ID, run inside the runner before submission. It also performs trusted-reference substitution, which makes it the only point where trusted values enter the data flow toward ComfyUI.
 
@@ -54,7 +54,7 @@ The adapter keeps the workflow primitives in a core layer that is independent of
 
 **Execution shapes.** Reasoning roles are single calls; the proposer is a single call with read tools; the visual analyst is a staged media pipeline. More elaborate shapes (staged sub-calls, panels) are not pre-built: each is built only when a documented trigger fires, such as repeated proposer-check burnout on structural changes or video length that makes a single analyst call impractical. A panel review is reserved for rare high-stakes decisions because it yields consensus without differing evidence.
 
-**Read tools.** Agents receive a per-role read-only subset of MCP tools plus comfy-opt-native readers for the workflow layout, the goal, and prior iteration artifacts. Workflow-mutation tools are never exposed to any agent. The native workflow inspector is distinct from ComfyUI's own workflow analysis: it maps template nodes to surface files, which ComfyUI cannot.
+**Read tools.** Agents receive a per-role read-only set of MCP capabilities plus comfy-opt-native readers for the workflow layout, the goal, and prior iteration artifacts. Access is restricted by action, not by tool name, because upstream tools mix read and write actions (see ADR-0008). Workflow-mutating capabilities are never exposed to any agent. The native workflow inspector is distinct from ComfyUI's own workflow analysis: it maps template nodes to surface files, which ComfyUI cannot.
 
 ## Failure classification
 
@@ -95,7 +95,7 @@ Accepted costs: the planner reasons about trusted axes structurally, citing scor
 ## Deployment requirements
 
 - A live ComfyUI at the configured URL; comfy-opt fails fast at run start if it is unreachable, and per-iteration unreachability routes to the failure path.
-- The artokun `comfyui-mcp` server reachable through the configured MCP client, vendored skill markdown used under its license.
+- The `comfyui-mcp` server at the version pinned by ADR-0008, reachable through the configured MCP client (Node must be available to launch it), with vendored skill markdown used under its license.
 - A vision-capable endpoint for the shipped analyst.
 - An optimus install providing the adapter protocol, the four LLM roles, the result router, the diff-time hooks, typed errors, the typed-call primitive and the adapter registry.
 - Tests mock at the optimus LLM-client boundary and never call real models in routine runs.

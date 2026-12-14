@@ -1,6 +1,6 @@
 # Feasibility spike findings
 
-Evidence for roadmap feature 1. Status: all six questions answered. Dated 2026-12-08. Environment: ComfyUI 0.47.0 launched by the engineer with `make run`, Apple M4 Max (MPS), `comfyui-mcp@0.8.0` driven through the real MCP Python client, checkpoint Illustrious-XL, 512x512 six-step generations.
+Evidence for roadmap feature 1. Status: all six questions answered. Dated 2026-12-08. Provenance, not a current reference: questions 2, 3, 4 and 7 were run against `comfyui-mcp@0.8.0`, whose tool surface has since changed incompatibly. Tool names and server behavior below describe that release; the current surface and the facts the facade relies on are in `docs/primer-comfyui-mcp.md`, which supersedes them where they differ. Environment: ComfyUI 0.47.0 launched by the engineer with `make run`, Apple M4 Max (MPS), `comfyui-mcp@0.8.0` driven through the real MCP Python client, checkpoint Illustrious-XL, 512x512 six-step generations.
 
 ## Question 1: local requests and the proxy
 
@@ -68,3 +68,19 @@ Each of the four optimus role schemas (ExperimentPlan, ProposerResult, SuccessAn
 | Gateway `sonnet` | 12/12 | 6 to 9 s |
 
 Both tiers fill all four schemas reliably on this small sample; the sample says nothing about content quality. The gateway's `local-coder`, `gemma` and `nemotron` aliases were not retested and stay unusable. Optimus's own client path (the per-call `Endpoint`) was not exercised here; the probe used the OpenAI client directly.
+
+## Question 7: UI-to-API conversion
+
+Added 2026-12-14. A 13-node UI workflow was made from the real ComfyUI frontend (1.61.13) and exported to API format by the frontend's own `graphToPrompt`, which is the ground truth. It includes a Reroute (3), a PrimitiveNode driving the KSampler seed (13), a muted node (6, mode 2), a bypassed LoraLoader in the live path (2, mode 4), and a custom-node `INTConstant` linked into a latent width (8). The same UI JSON went through the MCP server's `save_workflow`, then `get_workflow` with `format=api`; the throwaway library file was deleted afterwards.
+
+Run on the 0.8.0 release. The same fixture later went through the current release's `get_workflow` `action:"strip"` (path input, no library write) and matched the frontend's export exactly, including bypass rewiring, Reroute removal and the Primitive's literal value; that supersedes the resolution gaps below. Results on 0.8.0: the server converts. Widget names, order and values match the frontend's export exactly for every node, including the custom node, and titles carry through. It differs from the frontend on graph resolution:
+
+| Construct | Frontend export | MCP `get_workflow` (api) |
+| --- | --- | --- |
+| Muted node (6) | dropped | kept, marked `_meta.mode: "muted"` |
+| Bypassed node (2) | dropped, consumers rewired to its source | kept and marked `"muted"` (bypass is indistinguishable from mute); consumers still point at it |
+| Reroute (3) | dropped, consumer wired to the source | consumer points at node 3, which is absent from the output (dangling) |
+| PrimitiveNode (13) | dropped, literal value substituted | consumer points at node 13, absent from the output (dangling) |
+| Groups, colours | dropped | dropped |
+
+Consequences: the node catalog and widget mapping need not be written; a post-pass over the server's output must drop muted nodes, rewire through bypassed ones, and resolve Reroute and Primitive nodes. The Primitive's value and the original bypass distinction must come from the UI source, because the converted output loses both. The conversion needs the workflow saved into the connected ComfyUI's user library, so import has a small write side effect there. Not tested: subgraphs, group nodes, missing node types, and the failure shape when ComfyUI is unreachable.
