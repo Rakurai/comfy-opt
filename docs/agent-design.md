@@ -175,6 +175,8 @@ Composition rendering knows each entry's trust posture because the trust enforce
 
 ### Workflow-import scaffolding
 
+Design for the skills feature. The import delivered so far writes the goal scaffold, the bindings scaffold and a setup brief without the family and skills steps below; those join when the skills feature lands (see Setup brief in `docs/model.md`).
+
 `comfy-opt import` writes `clo/skills.yaml` with the system-defaults `roles:` map verbatim (no auto-detection, no family pre-selection); scaffolds `goal.yaml` and never a `goal.trusted.yaml` (the sidecar's existence opts into trust; its path is `.gitignore`d by default); and drops a **Setup brief** at `<experiment-target>/AGENTS.md` with concrete agent-targeted instructions for the next step:
 
 - inspect `template.json` (class_types, sampler choice, model paths)

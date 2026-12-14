@@ -116,7 +116,7 @@ Chain-level stop. Triggered by **Transient failure** burnout, by **Output transf
 _Avoid_: `repair-burnout` (the optimus spelling is `repair_burnout`), `output_transform_malformed_*` (no such reason — transform burnout Halts).
 
 **Setup brief**:
-The `AGENTS.md` file `comfy-opt import` writes at the experiment target root. Concrete instructions for an LLM agent (or a careful user) to inspect `template.json`, identify the model family, choose domain skills from `comfy-opt/domain/families/`, and fill in `clo/skills.yaml`. comfy-opt does no auto-detection — setup is agent-assisted by design. Same brief covers `goal.yaml` axis tuning hints.
+The `AGENTS.md` file `comfy-opt import` writes at the experiment target root. Concrete instructions for an LLM agent (or a careful user) to inspect `template.json` and the surfaces, author the goal, set freezes, author the trusted sidecar and write the bindings file. comfy-opt does no auto-detection — setup is agent-assisted by design. Steps for identifying the model family and choosing domain skills join the brief when the skills feature lands.
 
 **Repair loop**:
 The bounded in-iteration retry triggered by `repair_target: "repair"`. Cap: 3 attempts (optimus's `policy.stop_conditions.repair_attempts_cap`). On burnout the iteration is **abandoned** with reason `repair_burnout`; a marker commit is written. The proposer reuses its normal agent with a `RepairContextProvider` (optimus-side, wired into `patch_proposer_executor`) injecting the original plan, the failure evaluator's repair direction, and prior failed repair attempts.

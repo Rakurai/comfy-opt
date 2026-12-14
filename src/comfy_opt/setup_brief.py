@@ -12,8 +12,9 @@ _BRIEF = """\
 
 This target was imported from a ComfyUI workflow. comfy-opt detects no model
 family and fills in no defaults, so every choice below is yours. Work through
-the steps in order. Each scaffolded file shows its own field shapes in
-comments; read the file rather than relying on this page for them.
+the steps in order. The goal and bindings files show their field shapes in
+comments; read them rather than relying on this page, and see `docs/model.md`
+in comfy-opt for the shapes of the others.
 
 1. Inspect the template. `template.json` is the workflow in API form, and
    `source.json` is the workflow as it was exported. Read `template.json` to
@@ -53,7 +54,7 @@ _BINDINGS = """\
 #
 # bindings:
 #   - slot: reference_image
-#     image: example.png
+#     image: input/example.png
 #     purpose: What this image is for, in your own words.
 bindings: []
 """
