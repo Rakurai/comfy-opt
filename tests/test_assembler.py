@@ -65,6 +65,8 @@ def test_a_surface_value_overrides_the_template_by_node_id_and_key(tmp_path: Pat
 
 
 def test_a_surface_entry_for_a_missing_node_or_a_connection_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
     missing = fresh_target(tmp_path / "a")
     edit_surface(missing, "misc.yaml", lambda doc: doc.update({"99": {"x": 1}}))
     connection = fresh_target(tmp_path / "b")
