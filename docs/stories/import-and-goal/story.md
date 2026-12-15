@@ -33,7 +33,7 @@ A user imports a UI-format image workflow and gets a committed experiment target
 
 - UI-format import only. A workflow drafted in API format is rejected until a consumer reports it needs otherwise.
 - Image workflows only; video goals wait for the video feature.
-- The target does not pass optimus's scaffold check yet: it has no runner or evaluator scripts. Those arrive with the walking skeleton.
+- The target does not pass optimus's scaffold check yet: the adapter that performs the check arrives with the walking skeleton. The target carries no runner or evaluator scripts, because the plugin runner and evaluator are adapter modules.
 - The template round-trip check belongs to the export feature.
 - Substitution of `{{name}}` values at submission, output redaction and the audit log belong to later features. Uploading reference images belongs to the walking skeleton.
 

@@ -50,6 +50,7 @@ type Rule = Literal[
     "slot_unbound",
     "binding_slot_unknown",
     "binding_image_missing",
+    "model_file_missing",
 ]
 
 
@@ -246,6 +247,11 @@ def _load_template(target: Path, findings: list[Finding]) -> Template | None:
             inputs, class_type if isinstance(class_type, str) else None
         )
     return template
+
+
+def read_template(target: Path) -> Template | None:
+    """The target's template, or None when it cannot be read (check_target reports why)."""
+    return _load_template(target, [])
 
 
 def _load_surfaces(target: Path, findings: list[Finding]) -> SurfaceEntries | None:

@@ -3,10 +3,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import threading
-from collections.abc import AsyncIterator, Callable, Collection
+import time
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -15,11 +19,76 @@ from mcp.types import CallToolResult, TextContent
 
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.models import InstalledModels
+from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 
-_NODE_INFO_TOOL = "get_node_info"
-_MCP_SERVER_PACKAGE = "comfyui-mcp@0.8.0"
+PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
+"""The server release the facade drives (ADR-0008)."""
+
+_WITHHELD_MARKER = "is withheld by COMFYUI_MCP_TOOL_ACTION_ALLOW"
+_NODE_INFO_TOOL = "create_workflow"
+_ENQUEUE_TOOL = "enqueue_workflow"
+_QUEUE_TOOL = "queue"
+_WORKFLOW_TOOL = "get_workflow"
+_MODELS_TOOL = "list_local_models"
+_STATS_TOOL = "get_system_stats"
+_HISTORY_TOOL = "get_history"
+_IMAGE_TOOL = "get_image"
+_UPLOAD_TOOL = "upload_image"
+_REJECTED_CODE = "WORKFLOW_EXECUTION_ERROR"
+_PREVIEW_DIMENSION = 16
+_MEDIA_KEYS = frozenset({"images", "videos", "video", "gifs"})
+_EXECUTION_HEADING = "## Execution: "
+_OUTPUTS_HEADING = re.compile(r"^### Outputs\b")
+_NODE_LINE = re.compile(r"^- Node (?P<id>[^:\s]+):(?P<rest>.*)$")
+_KEY_LINE = re.compile(r"^  - (?P<key>[^:→\s]+) → \*\*(?P<files>.*)\*\*\s*$")
+_INLINE_KEY = re.compile(r"^\s*(?P<key>[^:→\s]+) → \*\*(?P<files>.*)\*\*\s*$")
+_FILE_ENTRY = re.compile(r"(?P<file>.+?) \(type=(?P<type>[^)]*)\)(?:, |$)")
+_UPLOAD_NAME = re.compile(r"^Filename: (?P<name>.+)$", re.MULTILINE)
+_NO_LOG_LINES = "No log lines found"
+_LOGS_UNAVAILABLE = "Failed to fetch ComfyUI logs"
+_EMPTY_INSTALL = "No local models found."
+_HEADING = re.compile(r"^## (?P<type>.+) \((?P<count>\d+)\)$")
+_SCAN_DETAIL = re.compile(r" \(\d+(?:\.\d+)? MB\) — modified .*$")
+_ABSENT_PREFIX = "No nodes found matching"
 _WIDGET_TYPES = frozenset({"COMBO", "INT", "FLOAT", "STRING", "BOOLEAN"})
 _SECTIONS = ("required", "optional")
+
+
+@dataclass(frozen=True)
+class Operation:
+    """One public facade method, the server tool and action it calls, and what it does to the
+    machine (`read`, `write` or `queue`)."""
+
+    method: str
+    tool: str
+    action: str
+    effect: str
+
+
+OPERATIONS: tuple[Operation, ...] = (
+    Operation("node_catalog", _NODE_INFO_TOOL, "node_info", "read"),
+    Operation("raw_node_info", _NODE_INFO_TOOL, "node_info", "read"),
+    Operation("submit", _ENQUEUE_TOOL, "enqueue", "queue"),
+    Operation("await_completion", _QUEUE_TOOL, "status", "read"),
+    Operation("run_outputs", _HISTORY_TOOL, "list", "read"),
+    Operation("fetch_output", _IMAGE_TOOL, "get", "write"),
+    Operation("upload_reference", _UPLOAD_TOOL, "image", "write"),
+    Operation("logs", _STATS_TOOL, "logs", "read"),
+    Operation("strip_workflow", _WORKFLOW_TOOL, "strip", "read"),
+    Operation("installed_models", _MODELS_TOOL, "list", "read"),
+    Operation("check_reachable", _STATS_TOOL, "stats", "read"),
+)
+"""Every facade method, classified; the server is launched allowing exactly their tools and
+actions (R4)."""
+
+
+def _allowed_tools() -> str:
+    return ",".join(dict.fromkeys(op.tool for op in OPERATIONS))
+
+
+def _allowed_actions() -> str:
+    return ",".join(dict.fromkeys(f"{op.tool}:{op.action}" for op in OPERATIONS))
 
 
 class ComfyUnreachableError(ComfyOptError):
@@ -27,6 +96,48 @@ class ComfyUnreachableError(ComfyOptError):
 
     def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__("comfy_unreachable", message, details)
+
+
+@dataclass(frozen=True)
+class ExecutionError:
+    """The failed node of a run that ended in error, as the server's job status reports it."""
+
+    node_id: str
+    node_type: str
+    message: str
+    exception_type: str | None = None
+    is_oom: bool = False
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """How a submitted run ended; `status` is the server's `status_str`, `"unknown"` if absent.
+
+    `error` is set when the server reported the failed node.
+    """
+
+    prompt_id: str
+    status: str
+    error: ExecutionError | None = None
+
+
+@dataclass(frozen=True)
+class OutputRef:
+    """One media file a run produced, as the history lists it."""
+
+    node_id: str
+    kind: str
+    subfolder: str
+    filename: str
+    type: str
+
+
+@dataclass(frozen=True)
+class StrippedWorkflow:
+    """The server's `strip` conversion: the API graph and its summary block."""
+
+    graph: dict[str, Any]
+    notes: str
 
 
 class McpSession(Protocol):
@@ -39,8 +150,12 @@ type SessionFactory = Callable[[], AbstractAsyncContextManager[McpSession]]
 def _stdio_session_factory(comfyui_url: str) -> SessionFactory:
     params = StdioServerParameters(
         command="npx",
-        args=["-y", _MCP_SERVER_PACKAGE],
-        env={"COMFYUI_URL": comfyui_url},
+        args=["-y", PINNED_MCP_PACKAGE],
+        env={
+            "COMFYUI_URL": comfyui_url,
+            "COMFYUI_MCP_TOOL_ALLOW": _allowed_tools(),
+            "COMFYUI_MCP_TOOL_ACTION_ALLOW": _allowed_actions(),
+        },
     )
 
     @asynccontextmanager
@@ -77,11 +192,146 @@ class ComfyClient:
             loop, session = self._ensure_open()
             nodes: dict[str, NodeSpec] = {}
             for class_type in class_types:
-                text = self._call(loop, session, class_type)
+                text = self._raw_node_info(loop, session, class_type)
                 spec = _parse_exact_entry(text, class_type)
                 if spec is not None:
                     nodes[class_type] = spec
         return NodeCatalog(nodes=nodes)
+
+    def raw_node_info(self, node_type: str) -> str:
+        """The server's verbatim text answer to a verbose `node_info` call for `node_type`."""
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._raw_node_info(loop, session, node_type)
+
+    def submit(self, graph: Mapping[str, Any]) -> str:
+        """Enqueue an API graph; the `prompt_id` the server assigned."""
+        arguments = {"action": "enqueue", "workflow": graph}
+        blocks, is_error = self._locked_result(_ENQUEUE_TOOL, arguments)
+        text = "".join(blocks)
+        if is_error:
+            raise _enqueue_failure(text)
+        payload = _json_object(text, "enqueue_workflow")
+        rejected = payload.get("rejected_outputs")
+        if rejected:
+            raise ComfyOptError(
+                "comfy_rejected",
+                f"ComfyUI rejected outputs of the submitted graph: {rejected}",
+                {"rejected_outputs": rejected},
+            )
+        prompt_id = payload.get("prompt_id")
+        if not isinstance(prompt_id, str) or not prompt_id:
+            raise ComfyOptError(
+                "comfy_response_unrecognized",
+                "enqueue_workflow answered without a prompt_id",
+                {"tool": "enqueue_workflow"},
+            )
+        return prompt_id
+
+    def await_completion(
+        self, prompt_id: str, *, timeout_s: float = DEFAULT_RUN_TIMEOUT_S, poll_s: float = 1.0
+    ) -> RunOutcome:
+        """Block until the run is done. A failed run is an outcome; `done` alone completes."""
+        deadline = time.monotonic() + timeout_s
+        arguments = {"action": "status", "prompt_id": prompt_id}
+        while True:
+            payload = _json_object(self._locked_call(_QUEUE_TOOL, arguments), "queue")
+            if payload.get("done") is True:
+                status = payload.get("status_str")
+                return RunOutcome(
+                    prompt_id,
+                    status if isinstance(status, str) else "unknown",
+                    _execution_error(payload.get("error")),
+                )
+            if time.monotonic() >= deadline:
+                raise ComfyOptError(
+                    "run_timeout",
+                    f"run {prompt_id!r} was not done within {timeout_s}s",
+                    {"prompt_id": prompt_id, "timeout_s": timeout_s},
+                )
+            time.sleep(poll_s)
+
+    def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]:
+        """Every media file `prompt_id` produced, in the history's node and file order.
+
+        A run the history does not know raises `comfy_response_unrecognized`; it is never an
+        empty result.
+        """
+        text = self._locked_call(_HISTORY_TOOL, {"action": "list", "prompt_id": prompt_id})
+        return _parse_history(text, prompt_id)
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        """Save `ref`'s file into `dest_dir` and return its path; a file the server did not save
+        there raises."""
+        save_dir = dest_dir.absolute()
+        arguments = {
+            "action": "get",
+            "filename": ref.filename,
+            "subfolder": ref.subfolder,
+            "type": ref.type,
+            "save_dir": str(save_dir),
+            "max_preview_dimension": _PREVIEW_DIMENSION,
+        }
+        text = self._locked_call(_IMAGE_TOOL, arguments)
+        saved = save_dir / ref.filename
+        if not saved.is_file():
+            raise ComfyOptError(
+                "comfy_response_unrecognized",
+                f"get_image did not save {ref.filename!r} into {save_dir}: {text[:200]!r}",
+                {"tool": _IMAGE_TOOL, "filename": ref.filename},
+            )
+        return saved
+
+    def upload_reference(self, source: Path, name: str) -> str:
+        """Upload `source` to ComfyUI's input directory as `name`; the name ComfyUI stored it
+        under, which a loader node must be given."""
+        arguments = {"action": "image", "source_path": str(source), "filename": name}
+        text = self._locked_call(_UPLOAD_TOOL, arguments)
+        found = _UPLOAD_NAME.search(text)
+        if found is None:
+            raise ComfyOptError(
+                "comfy_response_unrecognized",
+                "upload_image answered without a Filename line",
+                {"tool": _UPLOAD_TOOL},
+            )
+        return found["name"].strip()
+
+    def logs(self, max_lines: int = 2000) -> str | None:
+        """The last `max_lines` log lines, `""` when the server holds none, and `None` when the
+        server cannot provide logs."""
+        arguments = {"action": "logs", "max_lines": max_lines}
+        blocks, is_error = self._locked_result(_STATS_TOOL, arguments)
+        text = "".join(blocks)
+        if is_error:
+            if _LOGS_UNAVAILABLE in text:
+                return None
+            raise ComfyUnreachableError(
+                f"{_STATS_TOOL} reported an error: {text}", {"reason": text}
+            )
+        return "" if text.startswith(_NO_LOG_LINES) else text
+
+    def strip_workflow(self, ui_graph: Mapping[str, Any]) -> StrippedWorkflow:
+        """The server's `strip` conversion of a UI graph to API format."""
+        arguments = {"action": "strip", "graph": ui_graph, "format": "api"}
+        blocks = self._locked_blocks(_WORKFLOW_TOOL, arguments)
+        if len(blocks) < 2:
+            raise _strip_unrecognized("the answer has no graph block")
+        try:
+            graph = json.loads(blocks[-1])
+        except ValueError as exc:
+            raise _strip_unrecognized("the last block is not JSON") from exc
+        if not isinstance(graph, dict):
+            raise _strip_unrecognized("the last block is not a JSON object")
+        return StrippedWorkflow(graph=graph, notes=blocks[0])
+
+    def installed_models(self) -> InstalledModels:
+        """Every installed model file by type. A listing that is partial or undetermined raises."""
+        text = self._locked_call(_MODELS_TOOL, {"action": "list"})
+        return _parse_models(text)
+
+    def check_reachable(self) -> None:
+        """Return when ComfyUI answers a system-stats read; raise `ComfyUnreachableError` if not."""
+        _json_object(self._locked_call(_STATS_TOOL, {"action": "stats"}), _STATS_TOOL)
 
     def close(self) -> None:
         with self._lock:
@@ -149,43 +399,261 @@ class ComfyClient:
         with contextlib.suppress(BaseException):
             loop.run_until_complete(run())
 
-    def _call(self, loop: asyncio.AbstractEventLoop, session: McpSession, class_type: str) -> str:
-        future = asyncio.run_coroutine_threadsafe(
-            session.call_tool(_NODE_INFO_TOOL, {"node_type": class_type}), loop
-        )
+    def _raw_node_info(
+        self, loop: asyncio.AbstractEventLoop, session: McpSession, node_type: str
+    ) -> str:
+        arguments = {"action": "node_info", "node_type": node_type, "verbose": True}
+        return self._call(loop, session, _NODE_INFO_TOOL, arguments)
+
+    def _locked_blocks(self, tool: str, arguments: dict[str, Any]) -> list[str]:
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._call_blocks(loop, session, tool, arguments)
+
+    def _locked_result(self, tool: str, arguments: dict[str, Any]) -> tuple[list[str], bool]:
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._call_result(loop, session, tool, arguments)
+
+    def _locked_call(self, tool: str, arguments: dict[str, Any]) -> str:
+        return "".join(self._locked_blocks(tool, arguments))
+
+    def _call(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> str:
+        """Call one server tool; the joined text blocks of its result."""
+        return "".join(self._call_blocks(loop, session, tool, arguments))
+
+    def _call_blocks(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> list[str]:
+        """Call one server tool; the text blocks of its result. A tool error is unreachable."""
+        blocks, is_error = self._call_result(loop, session, tool, arguments)
+        if is_error:
+            text = "".join(blocks)
+            raise ComfyUnreachableError(f"{tool} reported an error: {text}", {"reason": text})
+        return blocks
+
+    def _call_result(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> tuple[list[str], bool]:
+        """Call one server tool; its text blocks and whether the server flagged an error."""
+        future = asyncio.run_coroutine_threadsafe(session.call_tool(tool, arguments), loop)
         try:
             result = future.result()
         except ComfyOptError:
             raise
         except Exception as exc:
             raise ComfyUnreachableError(
-                f"{_NODE_INFO_TOOL} call failed: {exc}",
+                f"{tool} call failed: {exc}",
                 {"reason": str(exc), "error_type": type(exc).__name__},
             ) from exc
-        text = "".join(c.text for c in result.content if isinstance(c, TextContent))
-        if result.isError:
-            raise ComfyUnreachableError(
-                f"{_NODE_INFO_TOOL} reported an error: {text}", {"reason": text}
+        blocks = [c.text for c in result.content if isinstance(c, TextContent)]
+        if result.isError and _WITHHELD_MARKER in "".join(blocks):
+            text = "".join(blocks)
+            raise ComfyOptError(
+                "comfy_action_withheld",
+                f"{tool} was attempted outside the actions the facade is launched with: {text}",
+                {"tool": tool, "arguments": sorted(arguments), "reason": text},
             )
-        return text
+        return blocks, bool(result.isError)
+
+
+def _enqueue_failure(text: str) -> ComfyOptError:
+    """The error for an `enqueue` tool error: a rejection by its envelope code, else a fault."""
+    try:
+        envelope = json.loads(text)
+    except ValueError:
+        envelope = None
+    if isinstance(envelope, dict) and envelope.get("error") == _REJECTED_CODE:
+        details = envelope.get("details")
+        details = details if isinstance(details, dict) else {}
+        return ComfyOptError(
+            "comfy_rejected",
+            str(envelope.get("message", "ComfyUI rejected the submitted graph")),
+            {"status": details.get("status"), "node_errors": details.get("node_errors")},
+        )
+    return ComfyUnreachableError(f"{_ENQUEUE_TOOL} reported an error: {text}", {"reason": text})
+
+
+def _execution_error(error: Any) -> ExecutionError | None:
+    """The failed node from a status `error` object; `current_inputs` and the traceback are
+    deliberately not read."""
+    if not isinstance(error, dict):
+        return None
+    node_id, node_type = error.get("node_id"), error.get("node_type")
+    if node_id is None or not isinstance(node_type, str):
+        return None
+    exception_type = error.get("exception_type")
+    return ExecutionError(
+        node_id=str(node_id),
+        node_type=node_type,
+        message=str(error.get("exception_message", "")),
+        exception_type=exception_type if isinstance(exception_type, str) else None,
+        is_oom=error.get("is_oom") is True,
+    )
+
+
+def _history_unrecognized(prompt_id: str, why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "comfy_response_unrecognized",
+        f"get_history answer for {prompt_id!r} is not an execution record: {why}",
+        {"tool": _HISTORY_TOOL, "prompt_id": prompt_id, "reason": why},
+    )
+
+
+def _file_refs(node_id: str, key: str, files: str) -> list[OutputRef]:
+    refs: list[OutputRef] = []
+    position = 0
+    while position < len(files):
+        entry = _FILE_ENTRY.match(files, position)
+        if entry is None:
+            raise ValueError(f"unreadable file list {files[:80]!r}")
+        subfolder, _, filename = entry["file"].rpartition("/")
+        refs.append(OutputRef(node_id, key, subfolder, filename, entry["type"]))
+        position = entry.end()
+    return refs
+
+
+def _parse_history(text: str, prompt_id: str) -> tuple[OutputRef, ...]:
+    """The one place that interprets the `get_history` `list` markdown."""
+    lines = text.splitlines()
+    if not lines or lines[0] != f"{_EXECUTION_HEADING}{prompt_id}":
+        raise _history_unrecognized(prompt_id, f"unexpected answer {text[:80]!r}")
+    refs: list[OutputRef] = []
+    in_outputs = False
+    node_id: str | None = None
+    try:
+        for line in lines[1:]:
+            if line.startswith("#"):
+                in_outputs = _OUTPUTS_HEADING.match(line) is not None
+                node_id = None
+                continue
+            if not in_outputs:
+                continue
+            node = _NODE_LINE.match(line)
+            if node is not None:
+                node_id = node["id"]
+                inline = _INLINE_KEY.match(node["rest"])
+                if inline is not None and inline["key"] in _MEDIA_KEYS:
+                    refs.extend(_file_refs(node_id, inline["key"], inline["files"]))
+                continue
+            key_line = _KEY_LINE.match(line)
+            if key_line is not None and node_id is not None and key_line["key"] in _MEDIA_KEYS:
+                refs.extend(_file_refs(node_id, key_line["key"], key_line["files"]))
+    except ValueError as exc:
+        raise _history_unrecognized(prompt_id, str(exc)) from exc
+    return tuple(refs)
+
+
+def _json_object(text: str, tool: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
+        raise ComfyOptError(
+            "comfy_response_unrecognized", f"{tool} answered with text that is not JSON",
+            {"tool": tool},
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ComfyOptError(
+            "comfy_response_unrecognized", f"{tool} answered with JSON that is not an object",
+            {"tool": tool},
+        )
+    return payload
+
+
+def _models_unrecognized(why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "comfy_response_unrecognized",
+        f"list_local_models answer is not a complete listing: {why}",
+        {"tool": _MODELS_TOOL, "reason": why},
+    )
+
+
+def _parse_models(text: str) -> InstalledModels:
+    """The one place that interprets the `list` answer; anything unverifiable raises."""
+    if text.strip() == _EMPTY_INSTALL:
+        return InstalledModels(by_type={})
+    by_type: dict[str, list[str]] = {}
+    counts: dict[str, int] = {}
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if not line.strip() or line[0].isspace():
+            continue
+        heading = _HEADING.match(line)
+        if heading is not None:
+            model_type = heading["type"]
+            if model_type in by_type:
+                raise _models_unrecognized(f"type {model_type!r} is listed twice")
+            current = by_type[model_type] = []
+            counts[model_type] = int(heading["count"])
+        elif line.startswith("- ") and current is not None:
+            current.append(_SCAN_DETAIL.sub("", line[2:]))
+        else:
+            raise _models_unrecognized(f"unexpected line {line[:80]!r}")
+    if not by_type:
+        raise _models_unrecognized("no model types and not the empty-install answer")
+    for model_type, files in by_type.items():
+        if len(files) != counts[model_type]:
+            raise _models_unrecognized(
+                f"{model_type!r} declares {counts[model_type]} files but lists {len(files)}"
+            )
+    return InstalledModels(by_type={t: tuple(f) for t, f in by_type.items()})
+
+
+def _strip_unrecognized(why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "comfy_response_unrecognized",
+        f"get_workflow strip answer is not a summary and a graph: {why}",
+        {"tool": "get_workflow", "reason": why},
+    )
 
 
 def _unrecognized(node_type: str, why: str) -> ComfyOptError:
     return ComfyOptError(
         "catalog_unrecognized",
-        f"{_NODE_INFO_TOOL} output for {node_type!r} is not a node definition: {why}",
+        f"node_info output for {node_type!r} is not a node definition: {why}",
         {"node_type": node_type, "reason": why},
     )
 
 
+def _check_listing(nodes: Any, node_type: str) -> None:
+    """An over-cap listing never resolves a type; fail when it lists the exact name."""
+    if not isinstance(nodes, list) or not all(isinstance(n, dict) for n in nodes):
+        raise _unrecognized(node_type, "malformed over-cap listing")
+    if any(n.get("name") == node_type for n in nodes):
+        raise ComfyOptError(
+            "catalog_unresolved",
+            f"node type {node_type!r} is listed but the server's match cap hides its definition",
+            {"node_type": node_type},
+        )
+
+
 def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
-    """The one place that interprets `get_node_info` output (ComfyUI `/object_info` entries)."""
+    """The one place that interprets `node_info` output; `None` means the type is absent."""
+    if text.startswith(_ABSENT_PREFIX):
+        return None
     try:
         payload = json.loads(text)
     except ValueError as exc:
         raise _unrecognized(node_type, "not JSON") from exc
     if not isinstance(payload, dict):
         raise _unrecognized(node_type, "not a JSON object")
+    if "count" in payload and "nodes" in payload:
+        _check_listing(payload["nodes"], node_type)
+        return None
     entry = payload.get(node_type)
     if entry is None:
         return None

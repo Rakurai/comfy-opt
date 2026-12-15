@@ -1,6 +1,6 @@
 # comfy-opt
 
-An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the optimization loop; comfy-opt owns the ComfyUI-specific behavior behind the adapter seams: UI↔API translation, mechanical decomposition into surfaces, the runner and evaluator scripts, prompt content, trust partitioning, and ComfyUI-specific proposer checks. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
+An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the optimization loop; comfy-opt owns the ComfyUI-specific behavior behind the adapter seams: UI↔API translation, mechanical decomposition into surfaces, the plugin runner and plugin evaluator, prompt content, trust partitioning, and ComfyUI-specific proposer checks. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
 
 ## Language
 
@@ -49,11 +49,20 @@ Relative weights on the **Goal axes** declared in the same `goal.yaml`. Normaliz
 **Results manifest**:
 The per-run file under the output directory that lists every expected output of an evaluation run with its stable identity, retained file, per-axis scores, check results, evaluator version and status, plus aggregates. Numbers and statuses are kept apart from free-text evaluator prose. A consumer interface, additive-only after first release.
 
+**Run id**:
+The name of one standalone evaluation, 1 to 64 characters of letters, digits, `.`, `_` and `-`. A consumer supplies it in `COMFY_OPT_RUN_ID` or comfy-opt mints it; it is claimed by creating the run directory, and a reused id is refused. Not optimus's chain run id, which optimus generates for `clo optimize`.
+
+**Output root**:
+The directory comfy-opt writes run directories under: `platform_config.output_root`, defaulting to the target's gitignored `output/`. A standalone run lives in `<output root>/evaluations/<run id>/`. Distinct from optimus's `ExecutionConfig.output_dir`, which optimus chooses for an optimization iteration; that directory is itself the iteration's run directory and the output root does not apply to it.
+
+**Status file**:
+`status.json` in a run directory: the run's state (`running`, `complete` or `failed`), replaced atomically as the run moves on. A consumer that restarts reads it and does not relaunch a run that is not `running`. A consumer interface, additive-only after first release.
+
 **Reference binding**:
 The mapping, in a bindings file in the **Experiment target**, from a named input slot declared in the **Goal spec** to a reference image and its operator-supplied purpose. Written by the consumer before a run; the manifest records which reference fed which slot.
 
 **Experiment target**:
-A git-managed directory containing one optimization experiment: `goal.yaml`, an optional gitignored `goal.trusted.yaml` sidecar, `bindings.yaml`, `source.json`, `template.json`, `surfaces/`, `input/`, `output/` (gitignored), the setup brief `AGENTS.md`, plus optimus's `clo/manifest.json` + `clo/policy.yaml` + `clo/runner.py` + `clo/evaluator.py`. Distinct from comfy-opt itself, which is the goal-agnostic adapter.
+A git-managed directory containing one optimization experiment: `goal.yaml`, an optional gitignored `goal.trusted.yaml` sidecar, `bindings.yaml`, `source.json`, `template.json`, `surfaces/`, `input/`, `output/` (gitignored), the setup brief `AGENTS.md`, plus optimus's `clo/manifest.json` + `clo/policy.yaml`. The target carries no scripts; the **Plugin runner** and **Plugin evaluator** are adapter modules. Distinct from comfy-opt itself, which is the goal-agnostic adapter.
 
 **Import finding**:
 A problem the import-time checks report about an **Experiment target**'s files: a severity, a code-owned rule, a message and the file, node or key it concerns. Never carries a trusted value, never rolls back or fails the import, and distinct from **ComfyObjection**, which is the proposer precheck's structure.
@@ -68,7 +77,7 @@ Optimus's no-op-defaults base class for the [[PlatformAdapter]] Protocol. Lives 
 Optimus's built-in concrete `PlatformAdapter` for the two-script (`clo/runner.py` + `clo/evaluator.py`) plugin contract. The thing `clo scaffold` generates plugins for; the thing `examples/invoice-extractor/` runs against. Comfy-opt does **not** use this — comfy-opt is a *separate* concrete adapter with its own plugin layout (`template.json` + `surfaces/` + `goal.yaml` + `clo/`) and its own scaffolder (`comfy-opt import`). The two adapters coexist via the registry, distinguished by `manifest.platform`.
 
 **Plugin runner / Plugin evaluator**:
-The two scripts comfy-opt ships under `clo/` in every imported workflow: `runner.py` submits to **Live ComfyUI** and collects artifacts, emitting a `RunnerOutput` (raw artifacts + exit info); `evaluator.py` reads the runner output and emits an `EvaluationResult` (metric + structured insight). The evaluator runs the **Evaluator pipeline** (objective metrics → VisualAnalyst → cross-segment → aggregation). The **Output transform** is downstream of both scripts — see its own entry. Note: although these scripts share filenames with [[CLISubprocessAdapter]]'s plugin contract, they are comfy-opt's own — comfy-opt does not use `CLISubprocessAdapter`.
+The two stages comfy-opt's adapter runs for every iteration, as adapter modules (`comfy_opt.runner`, `comfy_opt.evaluator`), not scripts in the target; other documents write them as `runner.py` and `evaluator.py`. The runner submits to **Live ComfyUI** and collects artifacts, emitting a `RunnerOutput` (raw artifacts + exit info); the evaluator reads the runner output and emits an `EvaluationResult` (metric + structured insight). The evaluator runs the **Evaluator pipeline** (objective metrics → VisualAnalyst → cross-segment → aggregation). The **Output transform** is downstream of both stages — see its own entry. Note: although they share names with [[CLISubprocessAdapter]]'s plugin contract, they are comfy-opt's own — comfy-opt does not use `CLISubprocessAdapter`, and the manifest declares no runner or evaluator script.
 _Avoid_: "evaluator" alone — always disambiguate "plugin evaluator" vs "agent evaluator" in prose.
 
 **Agent evaluator**:
@@ -143,7 +152,7 @@ The mechanical pre-check layer of the **Proposer check**. Pure Python, no LLM. R
 The advisory LLM-prose layer of the **Proposer check**. One LLM call per check attempt, made via `typed_call`. Reads diff + the **Proposer precheck**'s objections + freeze list + commit message + `comfy_workflow_inspector` + the **ComfyUI graph-shape check**. Emits free prose objections; **no structured-output schema, no own retry, no own burnout reason** — its retry budget is the patch_proposer Role's loop budget per ADR-0011. Invoked via `adapter.proposer_check(diff, ctx, plan, prior)`; output is appended to the precheck objections to form one **Feedback** block.
 
 **Scaffold check**:
-The plugin-shape check that confirms a plugin can run at all: live ComfyUI reachable, MCP launchable, `template.json` round-trips against `source.json`, surface files coherent, freeze-list refs are real node/key pairs, declared model files exist. Static, one-shot. Called by `clo scaffold-check` and at chain-start; comfy-opt also runs it at `comfy-opt import` time as a fail-fast (scaffold-then-warn — the `clo/` directory is written even on failure so the user can fix piecewise). Adapter hook: `scaffold_check(plugin_dir, manifest)`. comfy-opt module: `core/scaffold_check.py`. Distinct from every other use of "validate" in the system.
+The plugin-shape check that confirms a plugin can run at all: live ComfyUI reachable, MCP launchable, `template.json` round-trips against `source.json`, surface files coherent, freeze-list refs are real node/key pairs, declared model files exist. A declared model file is a string value the template gives to a model-file input name (a checkpoint, LoRA, VAE or similar loader input), and it exists when ComfyUI lists it under any model type. Reachability is probed first: with ComfyUI unreachable the check returns the one unreachable error and checks nothing else. Only error findings are scaffold errors; warnings are not. It never writes to the target. Static, one-shot. Called by `clo scaffold-check` and at chain-start; comfy-opt also runs it at `comfy-opt import` time as a fail-fast (scaffold-then-warn — the `clo/` directory is written even on failure so the user can fix piecewise). Adapter hook: `scaffold_check(plugin_dir, manifest)`. comfy-opt modules: `core/scaffold_check.py` for the findings and `adapter.py` for the hook. Distinct from every other use of "validate" in the system.
 
 **ComfyUI graph-shape check**:
 The MCP server's structural check of an assembled API workflow against live ComfyUI's node catalog. Used by **Scaffold check** (template round-trip), by the **Proposer critic** (legality probe on the proposed diff), and at runner submission time. Not ours; the facade owns the tool and action name. It reports in prose and does not check numeric ranges or value types, which ComfyUI's own submission check does. In comfy-opt prose, always called "the ComfyUI graph-shape check" — never "validation" alone — to avoid colliding with the four other "validate" uses.
@@ -195,7 +204,7 @@ The `{{name}}` handle a frontier role sees in place of a trusted value (or a str
 The static, role-identity-keyed assignment of each LLM call to one of two endpoint tiers. **Frontier tier** (hosted, untrusted-content-forbidden): the planner and proposer only. **Local tier** (trusted-content-safe): success evaluator, failure evaluator, VisualAnalyst, proposer critic. comfy-opt's **RoleRunner** selects the framework roles' deployment by role (optimus's `DefaultRoleRunner` uses one deployment for all); adapter-internal `typed_call` sites pick their own. This per-role endpoint selection is the only surviving piece of the original endpoint topology; the trust *flag/wire-check/halt* machinery was dropped. Config: `platform_config.role_endpoints`.
 
 **Trust audit log**:
-A jsonl record at `output_dir/<run-id>/<iter-id>/trust_audit.jsonl`, one line per LLM call across all Roles and adapter-internal `typed_call` sites. Fields: role, endpoint, `endpoint_tier` (`frontier | local`), `scrubbed` (whether the Output transform ran on this call's output), schema_retries, burnout_reason, outcome. Always-on; the forensic surface confirming frontier roles only ran on the frontier tier and that evaluator outflow was scrubbed, plus the lightweight signal for which roles burn out. Distinct from **Debug capture** (opt-in, captures content).
+A jsonl record at `trust_audit.jsonl` in the iteration's output directory (`<target>/clo/output/<chain run id>/<iteration id>/`), one line per LLM call across all Roles and adapter-internal `typed_call` sites. Fields: role, endpoint (the base URL), `endpoint_tier` (`frontier | local`), `scrubbed` (whether the Output transform ran on this call's output), schema_retries, burnout_reason, outcome. Always-on; the forensic surface confirming frontier roles only ran on the frontier tier and that evaluator outflow was scrubbed, plus the lightweight signal for which roles burn out. Distinct from **Debug capture** (opt-in, captures content).
 
 **Debug capture**:
 An opt-in facility that captures full prompt + raw pre-`post_process` model output per LLM call for model-fit investigation. Enabled per-role via `policy.platform_policy.debug.capture_role_calls: list[role]` — empty list (default) = none, `["*"]` = all, named roles = those only. Applies to framework-side Roles via comfy-opt's **RoleRunner** and to adapter-internal `typed_call` sites (VLM analyzer, proposer critic). Storage: `output_dir/<run-id>/<iter-id>/role_calls/<role>-<call-n>.json`. Capture content is always trusted; files are sinks — never re-readable by any role's context provider.
@@ -271,7 +280,7 @@ The npm-distributed `comfyui-mcp` package (MIT, by artokun), pinned to an exact 
 
 - "candidate" — do not use. A **Surface configuration** is what the proposer produces; a **Seed replica** is what ComfyUI executes.
 - "generation" / "population" / "evolutionary" — do not use. Optimus is a single linear chain, not a population-based search. Cross-chain exploration, if any, is done by an external system running multiple optimus chains and is outside comfy-opt.
-- "evaluator" — always disambiguate. The plugin's `evaluator.py` script is the **Plugin evaluator**; the agent roles are **Success evaluator** / **Failure evaluator**.
+- "evaluator" — always disambiguate. The adapter's evaluator stage (`comfy_opt.evaluator`) is the **Plugin evaluator**; the agent roles are **Success evaluator** / **Failure evaluator**.
 - "passed" — do not use. The comparable/non-comparable signal lives in `has_comparable_output`.
 - "analyst" — do not use as a role name. The agent roles are **Success evaluator** / **Failure evaluator**. The **VisualAnalyst** is the deterministic stage inside the plugin evaluator.
 - "burnout" vs "halt" — distinct. **Halt** is the transient outcome (chain-level, no commit); **Burnout** is the output-shape outcome (iteration-level, abandoned commit).
