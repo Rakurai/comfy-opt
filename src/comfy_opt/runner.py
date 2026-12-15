@@ -21,6 +21,7 @@ from comfy_opt.core.assembler import (
     wire_references,
 )
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.log_window import log_window
 from comfy_opt.core.media import probe_image
 from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 from comfy_opt.core.references import ReferencePlan, plan_references
@@ -64,6 +65,8 @@ def run_evaluation(
     run: RunDirectory,
     *,
     timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
+    trusted_dir: Path | None = None,
+    raise_when_unreachable: bool = True,
 ) -> RunEvidence:
     """Run `target`'s current state once on ComfyUI and return what happened.
 
@@ -73,11 +76,16 @@ def run_evaluation(
     wait, read the history, fetch and probe each expected output, then capture the log tail.
     From the probe on, a ComfyUI-side fault is returned as evidence with its phase and status
     `failed`; the status stays `running` on a clean run until the evaluator completes it.
+
+    The sidecar is read from `trusted_dir` when given (a worktree has none). With
+    `raise_when_unreachable` false, an unreachable probe is returned as evidence with phase
+    `unreachable` instead of raised; the status is marked failed either way. The log capture is
+    the window between a tail read just before submission and one after the run.
     """
     started = time.monotonic()
     _LOG.info("run %s started", run.run_id)
     try:
-        graph, plans = _prepare(target)
+        graph, plans = _prepare(target, trusted_dir)
     except ComfyOptError as error:
         run.write_status("failed", Failure(code=error.code, message=error.message))
         _LOG.warning("run %s failed locally (%s), %.1fs", run.run_id, error.code, _since(started))
@@ -87,7 +95,13 @@ def run_evaluation(
     except ComfyOptError as error:
         run.write_status("failed", _fault(error))
         _LOG.warning("run %s failed to start (%s), %.1fs", run.run_id, error.code, _since(started))
-        raise
+        if raise_when_unreachable:
+            raise
+        return _evidence(
+            run, graph, digest=None, prompt_id=None, references=[],
+            outputs=_missing_slots(list(expected_outputs(graph))),
+            failure=_fault(error), logs=None,
+        )  # fmt: skip
     evidence = _execute(source, run, graph, plans, timeout_s)
     if evidence.failure is not None:
         run.write_status("failed", evidence.failure)
@@ -102,9 +116,11 @@ def _since(started: float) -> float:
     return time.monotonic() - started
 
 
-def _prepare(target: Path) -> tuple[ApiWorkflow, tuple[ReferencePlan, ...]]:
+def _prepare(
+    target: Path, trusted_dir: Path | None
+) -> tuple[ApiWorkflow, tuple[ReferencePlan, ...]]:
     """Assemble the graph and plan reference uploads; every fault here is local."""
-    return assemble_target(target), plan_references(target)
+    return assemble_target(target, trusted_dir), plan_references(target, trusted_dir)
 
 
 def _fault(error: ComfyOptError) -> Failure:
@@ -171,6 +187,7 @@ def _execute(
         )  # fmt: skip
     graph = wire_references(graph, uploaded)
     digest = graph_sha256(graph)
+    before = _read_tail(source)
     try:
         prompt_id = source.submit(graph)
     except ComfyOptError as error:
@@ -197,7 +214,7 @@ def _execute(
             outputs, failure = _collect(source, run, prompt_id, expected)
     logs = None
     if failure is None or failure.phase != "unreachable":
-        logs = _capture_logs(source, run)
+        logs = _capture_logs(source, run, before)
     return _evidence(
         run, graph, digest=digest, prompt_id=prompt_id, references=references,
         outputs=outputs, failure=failure, logs=logs,
@@ -218,11 +235,15 @@ def _outcome_failure(outcome: RunOutcome) -> Failure | None:
     return None
 
 
-def _capture_logs(source: RunSource, run: RunDirectory) -> str | None:
+def _read_tail(source: RunSource) -> str | None:
     try:
-        logs = source.logs(LOG_TAIL_LINES)
+        return source.logs(LOG_TAIL_LINES)
     except ComfyOptError:
         return None
+
+
+def _capture_logs(source: RunSource, run: RunDirectory, before: str | None) -> str | None:
+    logs = log_window(before, _read_tail(source))
     if logs is not None:
         run.write_logs(logs)
     return logs
