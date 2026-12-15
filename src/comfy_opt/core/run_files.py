@@ -98,6 +98,25 @@ class RunDirectory:
         return run
 
     @classmethod
+    def claim(cls, path: Path) -> RunDirectory:
+        """Claim the supplied directory by creating `status.json` exclusively. The directory may
+        already hold other files and is created when absent. A directory whose run was started
+        raises `run_id_reused`; a name that is not a run id raises `invalid_run_id` before
+        anything is written."""
+        run_id = validate_run_id(path.name)
+        path.mkdir(parents=True, exist_ok=True)
+        now = _now()
+        status = RunStatus(run_id=run_id, state="running", started_at=now, updated_at=now)
+        try:
+            with (path / STATUS_FILE).open("x", encoding="utf-8") as file:
+                file.write(status.model_dump_json(indent=2))
+        except FileExistsError as error:
+            raise ComfyOptError(
+                "run_id_reused", f"Run id {run_id!r} is already in use.", {"run_id": run_id}
+            ) from error
+        return cls(path)
+
+    @classmethod
     def open(cls, path: Path) -> RunDirectory:
         return cls(path)
 
