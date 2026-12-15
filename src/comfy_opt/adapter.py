@@ -11,22 +11,27 @@ iteration is lost.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 from clo.adapters.base_adapter import BasePlatformAdapter
+from clo.llm import StructuredOutputError, TransientCallError
+from clo.messages import IterationContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
+from clo.role_runner import Endpoint, RoleRunner, SkillSpec, typed_call
+from pydantic import BaseModel
 
 from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
 from comfy_opt.core.chain_start import check_chain_start
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
-from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy
+from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
 from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
@@ -52,6 +57,83 @@ def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
     return ComfyClient.connect(url)
 
 
+AUDIT_FILE = "trust_audit.jsonl"
+ROLE_TIERS = {
+    "experiment_planner": "frontier",
+    "patch_proposer": "frontier",
+    "success_evaluator": "local",
+    "failure_evaluator": "local",
+}
+
+
+class ComfyRoleRunner:
+    """Optimus's call machinery, addressed at the endpoint of the role's tier.
+
+    Retry, transient classification and the halt mapping stay in optimus's `typed_call`. Each
+    call appends role, endpoint, tier and outcome to the iteration's trust audit; nothing from
+    a prompt or an output, and no key.
+    """
+
+    supported_harness_aliases: ClassVar[set[str]] = set()
+
+    def __init__(self, role: str, tier: str) -> None:
+        self._role = role
+        self._tier = tier
+
+    async def run_role[T: BaseModel](
+        self,
+        instructions: str,
+        dynamic_prompt: str,
+        skills: Sequence[SkillSpec],
+        response_format: type[T],
+        ctx: IterationContext,
+    ) -> T:
+        config = PlatformConfig.model_validate(ctx.manifest.platform_config or {})
+        if config.role_endpoints is None:
+            raise ComfyOptError("internal_error", "the manifest has no role_endpoints block")
+        tier: RoleEndpoint = getattr(config.role_endpoints, self._tier)
+        key = os.environ.get(tier.api_key_env)
+        if key is None:
+            raise ComfyOptError(
+                "internal_error", f"environment variable {tier.api_key_env} is not set"
+            )
+        stop = ctx.policy.stop_conditions
+        outcome = "ok"
+        try:
+            return await typed_call(
+                instructions=instructions,
+                prompt=dynamic_prompt,
+                response_format=response_format,
+                deployment=tier.model,
+                schema_retry_cap=stop.schema_retry_cap,
+                transient_retry_cap=stop.transient_retry_cap,
+                skills=skills,
+                agent_name=self._role.replace("_", "-"),
+                endpoint=Endpoint(base_url=tier.base_url, api_key=key),
+            )
+        except TransientCallError:
+            outcome = "transient"
+            raise
+        except StructuredOutputError:
+            outcome = "schema"
+            raise
+        finally:
+            self._audit(ctx, tier.base_url, outcome)
+
+    def _audit(self, ctx: IterationContext, base_url: str, outcome: str) -> None:
+        if ctx.output_dir is None:
+            return
+        record = {
+            "role": self._role,
+            "endpoint": base_url,
+            "endpoint_tier": self._tier,
+            "outcome": outcome,
+        }
+        ctx.output_dir.mkdir(parents=True, exist_ok=True)
+        with (ctx.output_dir / AUDIT_FILE).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
+
+
 class ComfyOptPlatformAdapter(BasePlatformAdapter):
     platform_config_schema = PlatformConfig
     platform_policy_schema = PlatformPolicy
@@ -60,6 +142,12 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         super().__init__()
         self._connect: Connect = connect if connect is not None else connect_comfy
         self._chain_started = False
+
+    def role_runner(self, role: str) -> RoleRunner:
+        tier = ROLE_TIERS.get(role)
+        if tier is None:
+            raise ComfyOptError("internal_error", f"role {role!r} has no endpoint tier")
+        return ComfyRoleRunner(role, tier)
 
     def _url(self, config: PlatformConfig) -> str:
         return config.comfyui_url or os.environ.get("COMFYUI_URL") or DEFAULT_COMFYUI_URL
