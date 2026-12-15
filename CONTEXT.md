@@ -280,7 +280,7 @@ The npm-distributed `comfyui-mcp` package (MIT, by artokun), pinned to an exact 
 
 - "candidate" — do not use. A **Surface configuration** is what the proposer produces; a **Seed replica** is what ComfyUI executes.
 - "generation" / "population" / "evolutionary" — do not use. Optimus is a single linear chain, not a population-based search. Cross-chain exploration, if any, is done by an external system running multiple optimus chains and is outside comfy-opt.
-- "evaluator" — always disambiguate. The plugin's `evaluator.py` script is the **Plugin evaluator**; the agent roles are **Success evaluator** / **Failure evaluator**.
+- "evaluator" — always disambiguate. The adapter's evaluator stage (`comfy_opt.evaluator`) is the **Plugin evaluator**; the agent roles are **Success evaluator** / **Failure evaluator**.
 - "passed" — do not use. The comparable/non-comparable signal lives in `has_comparable_output`.
 - "analyst" — do not use as a role name. The agent roles are **Success evaluator** / **Failure evaluator**. The **VisualAnalyst** is the deterministic stage inside the plugin evaluator.
 - "burnout" vs "halt" — distinct. **Halt** is the transient outcome (chain-level, no commit); **Burnout** is the output-shape outcome (iteration-level, abandoned commit).

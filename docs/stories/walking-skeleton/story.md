@@ -22,7 +22,7 @@ An imported experiment target runs end to end on a live ComfyUI. The comfy-opt a
 - The facade's calls name only tools and actions on the pinned surface, and the catalog fixture is recorded from that release. The engineer's live smoke import succeeds against it.
 - A fixed-seed submission through the server runs with exactly the supplied seed.
 - The adapter is discovered by optimus under its name, the generated manifest and policy load in a real optimus install, and an imported target passes the scaffold check.
-- With ComfyUI unreachable, `clo optimize` and `clo evaluate` fail before any iteration with a clear error, and nothing is committed.
+- With ComfyUI unreachable, `clo optimize` and `clo evaluate` fail before any iteration with a clear error. No iteration commit is made and the original branch is untouched; optimus's own empty start commit and experiment branch may remain.
 - On the live smoke test, one `clo optimize` iteration with a cap of one completes with a committed result whose commit carries only evaluator output and numeric metrics, and whose raw media and logs live in the gitignored output directory.
 - Rerunning the same assembled graph with a recorded seed submits that seed unchanged.
 - A trusted reference in the template is substituted at submission and never appears in committed files.
@@ -44,11 +44,7 @@ An imported experiment target runs end to end on a live ComfyUI. The comfy-opt a
 
 ## Open questions
 
-None blocking. Decided during the feature:
-
-- **Experiment target sharing a consumer's repository.** Decided when `clo optimize` first runs against such a target.
-- **Attach-mode log window.** How logs are bounded to an iteration and what absence means. The first runner records the raw lines when available and records absence as distinct from empty.
-
-Deferred beyond this feature:
+None blocking. Deferred beyond this feature:
 
 - **Slot-bound inputs.** Whether the image input of a slot-bound node is held against its bound reference. Decided with the proposer check; the skeleton only records which reference fed which slot.
+- **Local faults mid-iteration.** Whether a fault in comfy-opt's own preparation of an iteration (an unresolved trusted reference, an invalid template, a missing bound reference file) should route to the failure evaluator instead of halting the chain. Decided with the proposer check, which is the intended guard.
