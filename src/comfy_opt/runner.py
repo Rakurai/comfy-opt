@@ -6,25 +6,24 @@ Emits raw evidence and interprets nothing. It never imports optimus; the adapter
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef, RunOutcome
 from comfy_opt.core.assembler import (
-    IMAGE_OUTPUT_CLASSES,
     assemble_target,
+    expected_outputs,
     graph_sha256,
     seed_inputs,
+    wire_references,
 )
-from comfy_opt.core.bindings import image_exists, load_bindings
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.media import probe_image
+from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
+from comfy_opt.core.references import ReferencePlan, plan_references
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import (
     Failure,
@@ -36,7 +35,6 @@ from comfy_opt.core.run_record import (
 )
 from comfy_opt.core.workflow_format import ApiWorkflow
 
-DEFAULT_RUN_TIMEOUT_S = 900.0
 LOG_TAIL_LINES = 2000
 
 _LOG = logging.getLogger(__name__)
@@ -58,16 +56,6 @@ class RunSource(Protocol):
     def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path: ...
 
     def logs(self, max_lines: int = ...) -> str | None: ...
-
-
-@dataclass(frozen=True)
-class _ReferencePlan:
-    slot: str
-    node_id: str
-    image: str
-    path: Path
-    sha256: str
-    name: str
 
 
 def run_evaluation(
@@ -114,30 +102,9 @@ def _since(started: float) -> float:
     return time.monotonic() - started
 
 
-def _prepare(target: Path) -> tuple[ApiWorkflow, tuple[_ReferencePlan, ...]]:
+def _prepare(target: Path) -> tuple[ApiWorkflow, tuple[ReferencePlan, ...]]:
     """Assemble the graph and plan reference uploads; every fault here is local."""
-    graph = assemble_target(target)
-    slots = {slot.name: slot.node_id for slot in load_goal(target).goal.input_slots}
-    plans: list[_ReferencePlan] = []
-    for binding in load_bindings(target).entries:
-        node_id = slots.get(binding.slot)
-        if node_id is None or node_id not in graph:
-            raise ComfyOptError(
-                "invalid_bindings",
-                f"bindings.yaml: slot {binding.slot!r} is not declared in the goal",
-                {"slot": binding.slot},
-            )
-        if not image_exists(target, binding.image):
-            raise ComfyOptError(
-                "invalid_bindings",
-                f"bindings.yaml: {binding.image} does not exist",
-                {"slot": binding.slot, "image": binding.image},
-            )
-        path = target / binding.image
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        name = f"comfy-opt-{digest[:16]}{path.suffix}"
-        plans.append(_ReferencePlan(binding.slot, node_id, binding.image, path, digest, name))
-    return graph, tuple(plans)
+    return assemble_target(target), plan_references(target)
 
 
 def _fault(error: ComfyOptError) -> Failure:
@@ -176,16 +143,18 @@ def _execute(
     source: RunSource,
     run: RunDirectory,
     graph: ApiWorkflow,
-    plans: tuple[_ReferencePlan, ...],
+    plans: tuple[ReferencePlan, ...],
     timeout_s: float,
 ) -> RunEvidence:
-    expected = [n for n, node in graph.items() if node.get("class_type") in IMAGE_OUTPUT_CLASSES]
+    expected = list(expected_outputs(graph))
     nothing = _missing_slots(expected)
     references: list[ReferenceRecord] = []
+    uploaded: dict[str, str] = {}
     try:
         for plan in plans:
-            stored = source.upload_reference(plan.path, plan.name)
-            graph[plan.node_id]["inputs"]["image"] = stored
+            name = f"comfy-opt-{plan.sha256[:16]}{plan.path.suffix}"
+            stored = source.upload_reference(plan.path, name)
+            uploaded[plan.node_id] = stored
             references.append(
                 ReferenceRecord(
                     slot=plan.slot,
@@ -200,6 +169,7 @@ def _execute(
             run, graph, digest=None, prompt_id=None, references=references,
             outputs=nothing, failure=_fault(error), logs=None,
         )  # fmt: skip
+    graph = wire_references(graph, uploaded)
     digest = graph_sha256(graph)
     try:
         prompt_id = source.submit(graph)
@@ -274,6 +244,9 @@ def _collect(
             try:
                 outputs.append(_retain(source, run, ref, index))
             except ComfyUnreachableError as error:
+                reached = {o.node_id for o in outputs}
+                pending = [n for n in expected if n not in reached]
+                outputs.extend(_missing_slots(pending))
                 return tuple(outputs), _fault(error)
             except ComfyOptError as error:
                 outputs.append(

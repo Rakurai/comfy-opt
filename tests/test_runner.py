@@ -282,6 +282,29 @@ def test_an_unreachable_comfyui_at_the_start_raises_before_anything_is_submitted
     assert status.failure.phase == "unreachable"
 
 
+def test_an_unreachable_comfyui_while_collecting_keeps_a_missing_slot_for_every_unreached_node(
+    tmp_path: Path,
+) -> None:
+    class DropsOnSecondFetch(FakeRunSource):
+        def fetch_output(self, ref: Any, dest_dir: Path) -> Path:
+            if self.count("fetch_output") == 1:
+                self._enter("fetch_output")
+                raise ComfyUnreachableError("connection lost")
+            return super().fetch_output(ref, dest_dir)
+
+    target = fresh_target(tmp_path)
+    add_node(target, "20", "SaveImage", {"filename_prefix": "B"})
+    add_node(target, "21", "SaveImage", {"filename_prefix": "C"})
+    source = DropsOnSecondFetch(outputs={"9": ("a.png",), "20": ("b.png",), "21": ("c.png",)})
+
+    evidence, run, _ = go(tmp_path, source, target)
+
+    assert evidence.failure is not None and evidence.failure.phase == "unreachable"
+    outputs = evidence.replicas[0].outputs
+    assert [(o.node_id, o.missing) for o in outputs] == [("9", False), ("20", True), ("21", True)]
+    assert run.read_status().state == "failed"
+
+
 def test_logs_are_recorded_when_given_and_their_absence_is_not_an_empty_capture(
     tmp_path: Path,
 ) -> None:
