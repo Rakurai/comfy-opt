@@ -25,6 +25,7 @@ from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
 """The server release the facade drives (ADR-0008)."""
 
+_WITHHELD_MARKER = "is withheld by COMFYUI_MCP_TOOL_ACTION_ALLOW"
 _NODE_INFO_TOOL = "create_workflow"
 _ENQUEUE_TOOL = "enqueue_workflow"
 _QUEUE_TOOL = "queue"
@@ -52,6 +53,42 @@ _SCAN_DETAIL = re.compile(r" \(\d+(?:\.\d+)? MB\) — modified .*$")
 _ABSENT_PREFIX = "No nodes found matching"
 _WIDGET_TYPES = frozenset({"COMBO", "INT", "FLOAT", "STRING", "BOOLEAN"})
 _SECTIONS = ("required", "optional")
+
+
+@dataclass(frozen=True)
+class Operation:
+    """One public facade method, the server tool and action it calls, and what it does to the
+    machine (`read`, `write` or `queue`)."""
+
+    method: str
+    tool: str
+    action: str
+    effect: str
+
+
+OPERATIONS: tuple[Operation, ...] = (
+    Operation("node_catalog", _NODE_INFO_TOOL, "node_info", "read"),
+    Operation("raw_node_info", _NODE_INFO_TOOL, "node_info", "read"),
+    Operation("submit", _ENQUEUE_TOOL, "enqueue", "queue"),
+    Operation("await_completion", _QUEUE_TOOL, "status", "read"),
+    Operation("run_outputs", _HISTORY_TOOL, "list", "read"),
+    Operation("fetch_output", _IMAGE_TOOL, "get", "write"),
+    Operation("upload_reference", _UPLOAD_TOOL, "image", "write"),
+    Operation("logs", _STATS_TOOL, "logs", "read"),
+    Operation("strip_workflow", _WORKFLOW_TOOL, "strip", "read"),
+    Operation("installed_models", _MODELS_TOOL, "list", "read"),
+    Operation("check_reachable", _STATS_TOOL, "stats", "read"),
+)
+"""Every facade method, classified; the server is launched allowing exactly their tools and
+actions (R4)."""
+
+
+def _allowed_tools() -> str:
+    return ",".join(dict.fromkeys(op.tool for op in OPERATIONS))
+
+
+def _allowed_actions() -> str:
+    return ",".join(dict.fromkeys(f"{op.tool}:{op.action}" for op in OPERATIONS))
 
 
 class ComfyUnreachableError(ComfyOptError):
@@ -114,7 +151,11 @@ def _stdio_session_factory(comfyui_url: str) -> SessionFactory:
     params = StdioServerParameters(
         command="npx",
         args=["-y", PINNED_MCP_PACKAGE],
-        env={"COMFYUI_URL": comfyui_url},
+        env={
+            "COMFYUI_URL": comfyui_url,
+            "COMFYUI_MCP_TOOL_ALLOW": _allowed_tools(),
+            "COMFYUI_MCP_TOOL_ACTION_ALLOW": _allowed_actions(),
+        },
     )
 
     @asynccontextmanager
@@ -420,6 +461,13 @@ class ComfyClient:
                 {"reason": str(exc), "error_type": type(exc).__name__},
             ) from exc
         blocks = [c.text for c in result.content if isinstance(c, TextContent)]
+        if result.isError and _WITHHELD_MARKER in "".join(blocks):
+            text = "".join(blocks)
+            raise ComfyOptError(
+                "comfy_action_withheld",
+                f"{tool} was attempted outside the actions the facade is launched with: {text}",
+                {"tool": tool, "arguments": sorted(arguments), "reason": text},
+            )
         return blocks, bool(result.isError)
 
 
