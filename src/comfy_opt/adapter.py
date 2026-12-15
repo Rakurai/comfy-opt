@@ -71,7 +71,8 @@ class ComfyRoleRunner:
 
     Retry, transient classification and the halt mapping stay in optimus's `typed_call`. Each
     call appends role, endpoint, tier and outcome to the iteration's trust audit; nothing from
-    a prompt or an output, and no key.
+    a prompt or an output, and no key. The outcome is `ok`, `transient`, `schema`, or `other` for
+    any other exit, including a cancellation; the line is written before the exception propagates.
     """
 
     supported_harness_aliases: ClassVar[set[str]] = set()
@@ -98,9 +99,9 @@ class ComfyRoleRunner:
                 "internal_error", f"environment variable {tier.api_key_env} is not set"
             )
         stop = ctx.policy.stop_conditions
-        outcome = "ok"
+        outcome = "other"
         try:
-            return await typed_call(
+            result = await typed_call(
                 instructions=instructions,
                 prompt=dynamic_prompt,
                 response_format=response_format,
@@ -111,6 +112,8 @@ class ComfyRoleRunner:
                 agent_name=self._role.replace("_", "-"),
                 endpoint=Endpoint(base_url=tier.base_url, api_key=key),
             )
+            outcome = "ok"
+            return result
         except TransientCallError:
             outcome = "transient"
             raise

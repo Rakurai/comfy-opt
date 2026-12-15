@@ -6,7 +6,9 @@ freeze rules live in `core.policy`, shared with `parse_policy`.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator
 
 from comfy_opt.core.policy import TuningPolicy
 
@@ -21,6 +23,15 @@ class RoleEndpoint(BaseModel):
     base_url: str = Field(min_length=1)
     model: str = Field(min_length=1)
     api_key_env: str = Field(min_length=1)
+
+    @field_validator("base_url")
+    @classmethod
+    def _no_credentials_in_url(cls, value: str) -> str:
+        """The URL reaches the trust audit, so it must not carry userinfo."""
+        parts = urlsplit(value)
+        if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+            raise ValueError("base_url must not contain credentials; use api_key_env")
+        return value
 
 
 class RoleEndpoints(BaseModel):

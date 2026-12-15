@@ -78,3 +78,18 @@ def test_a_role_with_no_tier_is_refused_rather_than_defaulted() -> None:
 
     assert raised.value.code == "internal_error"
     assert "proposer_critic" in raised.value.message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://user:secret@host.example/v1",
+        "http://user@host.example/v1",
+        "http://:secret@host.example/v1",
+    ],
+)
+def test_a_base_url_with_userinfo_fails_the_config_load(url: str) -> None:
+    block = {**role_endpoints(), "local": {**role_endpoints()["local"], "base_url": url}}
+
+    with pytest.raises(ValidationError):
+        PlatformConfig.model_validate({"role_endpoints": block})
