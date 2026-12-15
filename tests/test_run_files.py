@@ -174,3 +174,54 @@ def test_logs_are_retained_and_named_relative_to_the_run(tmp_path: Path) -> None
 
     assert (run.path / name).read_text() == "one\ntwo\n"
     assert not Path(name).is_absolute()
+
+
+# An iteration's run directory is the output directory optimus supplies. The role runner may have
+# written `trust_audit.jsonl` into it before the run starts, so the claim is the exclusive
+# creation of `status.json`, not of the directory.
+
+
+def test_claiming_a_directory_that_holds_only_other_files_writes_a_running_status(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "clo" / "output" / "r1" / "exp-001"
+    directory.mkdir(parents=True)
+    (directory / "trust_audit.jsonl").write_text("{}\n")
+
+    run = RunDirectory.claim(directory)
+
+    assert (run.path, run.run_id) == (directory, "exp-001")
+    assert run.read_status().state == "running"
+    assert (directory / "trust_audit.jsonl").read_text() == "{}\n"
+
+
+def test_claiming_a_directory_that_does_not_exist_creates_it_and_its_parents(
+    tmp_path: Path,
+) -> None:
+    run = RunDirectory.claim(tmp_path / "a" / "b" / "baseline")
+
+    assert run.read_status().run_id == "baseline"
+
+
+def test_claiming_a_directory_whose_run_was_started_is_refused_and_leaves_it_alone(
+    tmp_path: Path,
+) -> None:
+    first = RunDirectory.claim(tmp_path / "exp-001")
+    first.write_status("complete")
+    before = (first.path / STATUS_FILE).read_text()
+
+    with pytest.raises(ComfyOptError) as raised:
+        RunDirectory.claim(tmp_path / "exp-001")
+
+    assert raised.value.code == "run_id_reused"
+    assert (first.path / STATUS_FILE).read_text() == before
+
+
+def test_a_directory_whose_name_is_not_a_run_id_is_refused_before_anything_is_written(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ComfyOptError) as raised:
+        RunDirectory.claim(tmp_path / "-bad name")
+
+    assert raised.value.code == "invalid_run_id"
+    assert not (tmp_path / "-bad name").exists()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ pytestmark = pytest.mark.usefixtures("isolated_git")
 
 FULL_RUN = [
     "check_reachable",
+    "logs",
     "submit",
     "await_completion",
     "run_outputs",
@@ -216,7 +218,9 @@ def test_a_graph_comfyui_rejects_is_a_submit_fault_with_its_slot_kept(tmp_path: 
     assert evidence.prompt_id is None
     assert [(o.node_id, o.missing) for o in evidence.replicas[0].outputs] == [("9", True)]
     assert evidence.comparable is False
-    assert source.count("await_completion") == 0 and source.count("logs") == 0
+    assert source.count("await_completion") == 0
+    assert source.count("logs") == 1
+    assert evidence.logs is None
     status = run.read_status()
     assert status.state == "failed" and status.failure is not None
     assert status.failure.phase == "submit"
@@ -262,7 +266,8 @@ def test_comfyui_going_away_after_the_start_is_recorded_not_raised(tmp_path: Pat
     evidence, run, _ = go(tmp_path, source)
 
     assert evidence.failure is not None and evidence.failure.phase == "unreachable"
-    assert source.count("logs") == 0
+    assert source.count("logs") == 1
+    assert evidence.logs is None
     assert run.read_status().state == "failed"
 
 
@@ -389,3 +394,55 @@ def test_the_failure_the_runner_records_never_carries_inputs_of_the_failed_node(
 
     blobs: list[Any] = [evidence.model_dump_json(), (run.path / "status.json").read_text()]
     assert all(SECRET not in blob for blob in blobs)
+
+
+# An iteration runs in a worktree, which holds tracked files only, and records an unreachable
+# start as evidence so the iteration takes the failure path instead of ending the chain.
+
+
+def test_an_unreachable_start_can_be_recorded_as_evidence_instead_of_raised(
+    tmp_path: Path,
+) -> None:
+    source = FakeRunSource(faults={"check_reachable": ComfyUnreachableError("refused")})
+    target = fresh_target(tmp_path)
+    run = RunDirectory.create(tmp_path / "root", "r1")
+
+    evidence = run_evaluation(target, source, run, raise_when_unreachable=False)
+
+    assert source.calls == ["check_reachable"]
+    assert evidence.failure is not None and evidence.failure.phase == "unreachable"
+    assert evidence.comparable is False
+    assert evidence.logs is None and evidence.prompt_id is None
+    assert [(o.node_id, o.missing) for o in evidence.replicas[0].outputs] == [("9", True)]
+    status = run.read_status()
+    assert status.state == "failed" and status.failure is not None
+    assert status.failure.phase == "unreachable"
+
+
+def test_a_local_fault_still_raises_when_an_unreachable_start_is_recorded(tmp_path: Path) -> None:
+    target = fresh_target(tmp_path)
+    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
+    run = RunDirectory.create(tmp_path / "root", "r1")
+
+    with pytest.raises(ComfyOptError) as raised:
+        run_evaluation(target, FakeRunSource(), run, raise_when_unreachable=False)
+
+    assert raised.value.code == "unresolved_reference"
+
+
+def test_the_sidecar_is_read_from_the_chains_checkout_when_the_worktree_lacks_it(
+    tmp_path: Path,
+) -> None:
+    checkout = fresh_target(tmp_path)
+    edit_surface(checkout, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
+    write_sidecar(checkout, trusted_variables={"hero": SECRET})
+    worktree = tmp_path / "worktree"
+    shutil.copytree(checkout, worktree, ignore=shutil.ignore_patterns("goal.trusted.yaml", ".git"))
+    source = FakeRunSource()
+    run = RunDirectory.create(tmp_path / "root", "r1")
+
+    evidence = run_evaluation(worktree, source, run, trusted_dir=checkout)
+
+    assert source.submitted[0]["6"]["inputs"]["text"] == f"a {SECRET}"
+    assert evidence.failure is None
+    assert not (worktree / "goal.trusted.yaml").exists()

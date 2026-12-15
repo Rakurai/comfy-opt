@@ -1,27 +1,37 @@
 """The optimus `PlatformAdapter` for ComfyUI targets; the only module that imports optimus.
 
 Optimus finds this class through the `clo.platforms` entry point. The scaffold check and the
-standalone evaluation (`clo evaluate`, which passes no output directory) are implemented; a run
-with an output directory is the iteration path and fails with `run_not_available`. The adapter
-is thin wiring over the plugin runner and evaluator.
+standalone evaluation (`clo evaluate`, which passes no output directory) and the iteration path
+(a run with an output directory, `clo optimize`) are implemented. The adapter is thin wiring
+over the plugin runner and evaluator. The first iteration-path run of an instance is the chain
+start: it makes the chain-start checks and raises when ComfyUI is unreachable. Optimus deep-copies
+the adapter before each iteration, so state set in the baseline persists and state set in an
+iteration is lost.
 """
 
 from __future__ import annotations
 
+import json
 import os
-from collections.abc import Callable
+import subprocess
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import NoReturn, Protocol
+from typing import ClassVar, Protocol
 
 from clo.adapters.base_adapter import BasePlatformAdapter
+from clo.llm import StructuredOutputError, TransientCallError
+from clo.messages import IterationContext
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
+from clo.role_runner import Endpoint, RoleRunner, SkillSpec, typed_call
+from pydantic import BaseModel
 
-from comfy_opt.comfy_client import ComfyClient
+from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
+from comfy_opt.core.chain_start import check_chain_start
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
-from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy
+from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
 from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
@@ -47,8 +57,84 @@ def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
     return ComfyClient.connect(url)
 
 
-def _run_not_available() -> NoReturn:
-    raise ComfyOptError("run_not_available", "running a target is not available yet")
+AUDIT_FILE = "trust_audit.jsonl"
+ROLE_TIERS = {
+    "experiment_planner": "frontier",
+    "patch_proposer": "frontier",
+    "success_evaluator": "local",
+    "failure_evaluator": "local",
+}
+
+
+class ComfyRoleRunner:
+    """Optimus's call machinery, addressed at the endpoint of the role's tier.
+
+    Retry, transient classification and the halt mapping stay in optimus's `typed_call`. Each
+    call appends role, endpoint, tier and outcome to the iteration's trust audit; nothing from
+    a prompt or an output, and no key. The outcome is `ok`, `transient`, `schema`, or `other` for
+    any other exit, including a cancellation; the line is written before the exception propagates.
+    """
+
+    supported_harness_aliases: ClassVar[set[str]] = set()
+
+    def __init__(self, role: str, tier: str) -> None:
+        self._role = role
+        self._tier = tier
+
+    async def run_role[T: BaseModel](
+        self,
+        instructions: str,
+        dynamic_prompt: str,
+        skills: Sequence[SkillSpec],
+        response_format: type[T],
+        ctx: IterationContext,
+    ) -> T:
+        config = PlatformConfig.model_validate(ctx.manifest.platform_config or {})
+        if config.role_endpoints is None:
+            raise ComfyOptError("internal_error", "the manifest has no role_endpoints block")
+        tier: RoleEndpoint = getattr(config.role_endpoints, self._tier)
+        key = os.environ.get(tier.api_key_env)
+        if key is None:
+            raise ComfyOptError(
+                "internal_error", f"environment variable {tier.api_key_env} is not set"
+            )
+        stop = ctx.policy.stop_conditions
+        outcome = "other"
+        try:
+            result = await typed_call(
+                instructions=instructions,
+                prompt=dynamic_prompt,
+                response_format=response_format,
+                deployment=tier.model,
+                schema_retry_cap=stop.schema_retry_cap,
+                transient_retry_cap=stop.transient_retry_cap,
+                skills=skills,
+                agent_name=self._role.replace("_", "-"),
+                endpoint=Endpoint(base_url=tier.base_url, api_key=key),
+            )
+            outcome = "ok"
+            return result
+        except TransientCallError:
+            outcome = "transient"
+            raise
+        except StructuredOutputError:
+            outcome = "schema"
+            raise
+        finally:
+            self._audit(ctx, tier.base_url, outcome)
+
+    def _audit(self, ctx: IterationContext, base_url: str, outcome: str) -> None:
+        if ctx.output_dir is None:
+            return
+        record = {
+            "role": self._role,
+            "endpoint": base_url,
+            "endpoint_tier": self._tier,
+            "outcome": outcome,
+        }
+        ctx.output_dir.mkdir(parents=True, exist_ok=True)
+        with (ctx.output_dir / AUDIT_FILE).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
 
 
 class ComfyOptPlatformAdapter(BasePlatformAdapter):
@@ -58,6 +144,13 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def __init__(self, connect: Connect | None = None) -> None:
         super().__init__()
         self._connect: Connect = connect if connect is not None else connect_comfy
+        self._chain_started = False
+
+    def role_runner(self, role: str) -> RoleRunner:
+        tier = ROLE_TIERS.get(role)
+        if tier is None:
+            raise ComfyOptError("internal_error", f"role {role!r} has no endpoint tier")
+        return ComfyRoleRunner(role, tier)
 
     def _url(self, config: PlatformConfig) -> str:
         return config.comfyui_url or os.environ.get("COMFYUI_URL") or DEFAULT_COMFYUI_URL
@@ -85,16 +178,50 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         ]
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
-        if config.output_dir is not None:
-            _run_not_available()
         platform = PlatformConfig.model_validate(manifest.platform_config or {})
-        run_id = validate_run_id(os.environ.get(RUN_ID_ENV) or mint_run_id())
-        root = plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
-        run_dir = RunDirectory.create(root, run_id)
-        with self._connect(self._url(platform)) as source:
-            evidence = run_evaluation(
-                plugin_dir, source, run_dir, timeout_s=float(platform.run_timeout_s)
+        if config.output_dir is None:
+            run_id = validate_run_id(os.environ.get(RUN_ID_ENV) or mint_run_id())
+            root = plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
+            run_dir = RunDirectory.create(root, run_id)
+            return self._run(
+                plugin_dir, platform, run_dir, trusted_dir=None, raise_unreachable=True
             )
+        chain_start = not self._chain_started
+        self._chain_started = True
+        if chain_start:
+            check_chain_start(plugin_dir, platform, config.output_dir, os.environ)
+        run_dir = RunDirectory.claim(config.output_dir)
+        return self._run(
+            plugin_dir, platform, run_dir, trusted_dir=_checkout_of(plugin_dir),
+            raise_unreachable=chain_start,
+        )  # fmt: skip
+
+    def _run(
+        self,
+        plugin_dir: Path,
+        platform: PlatformConfig,
+        run_dir: RunDirectory,
+        *,
+        trusted_dir: Path | None,
+        raise_unreachable: bool,
+    ) -> RunnerOutput:
+        url = self._url(platform)
+        with self._connect(url) as source:
+            try:
+                evidence = run_evaluation(
+                    plugin_dir,
+                    source,
+                    run_dir,
+                    timeout_s=float(platform.run_timeout_s),
+                    trusted_dir=trusted_dir,
+                    raise_when_unreachable=raise_unreachable,
+                )
+            except ComfyUnreachableError as error:
+                if not raise_unreachable:
+                    raise
+                raise ComfyUnreachableError(
+                    f"ComfyUI is unreachable at {url}: {error.message}", error.details
+                ) from error
         return RunnerOutput(
             exit_code=0 if evidence.failure is None else 1,
             stdout=evidence.logs,
@@ -108,12 +235,49 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult:
-        result = evaluate_run(plugin_dir, _evidence(output))
+        result = evaluate_run(
+            plugin_dir, _evidence(output), trusted_dir=_checkout_of(plugin_dir)
+        )
         return EvaluationResult(
             aggregate_metrics=result.aggregate_metrics,
             evaluator_version=result.manifest.evaluator.version,
             details=dict(result.details),
         )
+
+    def describe_runner_output(self, output: RunnerOutput) -> str:
+        """The failed run as phase, code, message and failed node, then the log capture."""
+        evidence = _evidence(output)
+        failure = evidence.failure
+        lines = ["  failure: none recorded"]
+        if failure is not None:
+            lines = [
+                f"  phase: {failure.phase or '(none: a local fault)'}",
+                f"  code: {failure.code or '(none)'}",
+                f"  message: {failure.message}",
+                f"  failed node: {failure.node_id or '(none)'}",
+            ]
+        logs = evidence.logs
+        lines.append(f"  logs:\n{logs}" if logs else "  logs: none captured for this run")
+        return "\n".join(lines)
+
+
+def _checkout_of(plugin_dir: Path) -> Path | None:
+    """The chain's own checkout when `plugin_dir` is a linked worktree, else None.
+
+    The checkout is the parent of the worktree's common git directory; the gitignored sidecar
+    lives there, and a worktree holds only tracked files.
+    """
+    if not (plugin_dir / ".git").is_file():
+        return None
+    try:
+        command = ["git", "-C", str(plugin_dir), "rev-parse"]
+        command += ["--path-format=absolute", "--git-common-dir"]
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise ComfyOptError("git_failed", f"git rev-parse failed: {error}") from error
+    if done.returncode != 0:
+        raise ComfyOptError("git_failed", f"git rev-parse failed: {done.stderr.strip()}")
+    return Path(done.stdout.strip()).parent
 
 
 def _evidence(output: RunnerOutput) -> RunEvidence:

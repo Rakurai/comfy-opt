@@ -6,22 +6,52 @@ freeze rules live in `core.policy`, shared with `parse_policy`.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator
 
 from comfy_opt.core.policy import TuningPolicy
 
 DEFAULT_RUN_TIMEOUT_S = 900.0
 
 
+class RoleEndpoint(BaseModel):
+    """One model endpoint. The key is read from the named environment variable, never stored."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    base_url: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    api_key_env: str = Field(min_length=1)
+
+    @field_validator("base_url")
+    @classmethod
+    def _no_credentials_in_url(cls, value: str) -> str:
+        """The URL reaches the trust audit, so it must not carry userinfo."""
+        parts = urlsplit(value)
+        if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+            raise ValueError("base_url must not contain credentials; use api_key_env")
+        return value
+
+
+class RoleEndpoints(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    frontier: RoleEndpoint
+    local: RoleEndpoint
+
+
 class PlatformConfig(BaseModel):
     """`output_root` is resolved against the target when relative and defaults to `output/`;
-    `run_timeout_s` bounds the wait for one run, in seconds."""
+    `run_timeout_s` bounds the wait for one run, in seconds.
+    `role_endpoints` is optional here and required only by `clo optimize` at chain start."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     comfyui_url: str | None = None
     output_root: str | None = None
     run_timeout_s: StrictInt | StrictFloat = Field(default=DEFAULT_RUN_TIMEOUT_S, gt=0)
+    role_endpoints: RoleEndpoints | None = None
 
 
 class PlatformPolicy(BaseModel):

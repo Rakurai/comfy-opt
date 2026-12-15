@@ -56,15 +56,22 @@ class Evaluation:
     manifest: ResultsManifest
 
 
-def evaluate_run(target: Path, evidence: RunEvidence, scorer: Scorer | None = None) -> Evaluation:
+def evaluate_run(
+    target: Path,
+    evidence: RunEvidence,
+    scorer: Scorer | None = None,
+    *,
+    trusted_dir: Path | None = None,
+) -> Evaluation:
     """Write the run's manifest, then its final status, and return the optimus-facing result.
 
     Comparable evidence is scored per decoded output with `scorer` (default `StubScorer`);
     aggregates are the per-axis median across scored outputs plus `weighted_blend` under the
     goal's normalized axis weights. Evidence that is not comparable yields no scores and empty
-    aggregates, and its manifest and status read `failed`.
+    aggregates, and its manifest and status read `failed`. The sidecar is read from
+    `trusted_dir` when given.
     """
-    axes = load_goal(target).goal.axes
+    axes = load_goal(target, trusted_dir).goal.axes
     names = [axis.name for axis in axes]
     run = RunDirectory.open(Path(evidence.run_dir))
     comparable = evidence.comparable

@@ -6,8 +6,6 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from comfy_opt.core.errors import ComfyOptError
-
 
 def make_adapter(connect: Any = None) -> Any:
     from comfy_opt.adapter import ComfyOptPlatformAdapter
@@ -29,8 +27,3 @@ def tree_snapshot(target: Path) -> dict[str, str]:
         for path in sorted(target.rglob("*"))
         if path.is_file()
     }
-
-
-def assert_run_not_available(error: BaseException | None) -> None:
-    assert isinstance(error, ComfyOptError), error
-    assert error.code == "run_not_available"

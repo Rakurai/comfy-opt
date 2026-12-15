@@ -106,7 +106,7 @@ def _substitute(graph: ApiWorkflow, variables: Mapping[str, str]) -> None:
             inputs[key] = _REFERENCE.sub(replace, value)
 
 
-def assemble_target(target: Path) -> ApiWorkflow:
+def assemble_target(target: Path, trusted_dir: Path | None = None) -> ApiWorkflow:
     """The API graph for `target`'s current files.
 
     Merges every `surfaces/*.yaml` value into `template.json` by node ID, then applies each goal
@@ -118,7 +118,7 @@ def assemble_target(target: Path) -> ApiWorkflow:
     """
     graph = _read_template(target)
     _merge_surfaces(target, graph)
-    partition = load_goal(target)
+    partition = load_goal(target, trusted_dir)
     trusted = partition.trusted
     _apply_pins(
         graph,
