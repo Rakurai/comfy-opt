@@ -232,7 +232,6 @@ def test_the_classified_operations_name_exactly_the_pairs_the_server_is_launched
 
 def test_the_agent_skill_registry_wraps_only_read_operations() -> None:
     from comfy_opt.agent_skills import AGENT_SKILLS, skill_violations
-
     from comfy_opt.comfy_client import OPERATIONS
 
     assert skill_violations(AGENT_SKILLS, OPERATIONS) == []
@@ -243,7 +242,6 @@ def test_a_skill_wrapping_an_operation_that_queues_or_writes_is_a_violation(
     operation: str,
 ) -> None:
     from comfy_opt.agent_skills import AgentSkill, skill_violations
-
     from comfy_opt.comfy_client import OPERATIONS
 
     skill = AgentSkill(name="looks-harmless", operations=("logs", operation))
@@ -255,7 +253,6 @@ def test_a_skill_wrapping_an_operation_that_queues_or_writes_is_a_violation(
 
 def test_a_skill_wrapping_an_operation_the_facade_does_not_have_is_a_violation() -> None:
     from comfy_opt.agent_skills import AgentSkill, skill_violations
-
     from comfy_opt.comfy_client import OPERATIONS
 
     [violation] = skill_violations([AgentSkill("odd", ("restart",))], OPERATIONS)
@@ -265,7 +262,6 @@ def test_a_skill_wrapping_an_operation_the_facade_does_not_have_is_a_violation()
 
 def test_a_skill_wrapping_read_operations_passes() -> None:
     from comfy_opt.agent_skills import AgentSkill, skill_violations
-
     from comfy_opt.comfy_client import OPERATIONS
 
     assert skill_violations([AgentSkill("reader", ("logs", "installed_models"))], OPERATIONS) == []
