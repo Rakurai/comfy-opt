@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
 from mcp.types import CallToolResult, TextContent
 
 from comfy_opt.comfy_client import ComfyClient, McpSession
@@ -180,3 +181,86 @@ def connection_error(message: str) -> Reply:
     """A tool error the server raises for a connection fault (`CONNECTION_ERROR`)."""
     envelope = {"error": "CONNECTION_ERROR", "message": message}
     return reply(json.dumps(envelope), is_error=True)
+
+
+class RestrictedServer:
+    """The pinned server's tool-surface restriction, as its source applies it, in front of a
+    scripted session.
+
+    `COMFYUI_MCP_TOOL_ALLOW`, when set, registers only the tools named; any other name is an
+    unknown tool. `COMFYUI_MCP_TOOL_ACTION_ALLOW`, when set, admits a call that carries an
+    `action` only if its exact `tool:action` pair is listed, and refuses it with the server's
+    own message; a call with no `action` is not looked at. Every refusal is recorded and never
+    reaches the scripted session.
+    """
+
+    def __init__(self, env: Mapping[str, str], inner: ScriptedSession) -> None:
+        tools = env.get("COMFYUI_MCP_TOOL_ALLOW")
+        pairs = env.get("COMFYUI_MCP_TOOL_ACTION_ALLOW")
+        self.tools = set(tools.split(",")) if tools else None
+        self.pairs = set(pairs.split(",")) if pairs else None
+        self.inner = inner
+        self.refused: list[tuple[str, dict[str, Any]]] = []
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+        withheld = self._withheld(name, arguments)
+        if withheld is not None:
+            self.refused.append((name, arguments))
+            return CallToolResult(content=[TextContent(type="text", text=withheld)], isError=True)
+        return await self.inner.call_tool(name, arguments)
+
+    def _withheld(self, name: str, arguments: dict[str, Any]) -> str | None:
+        if self.tools is not None and name not in self.tools:
+            return f"Unknown tool: {name}"
+        action = arguments.get("action")
+        listed = isinstance(action, str) and f"{name}:{action}" in (self.pairs or ())
+        if self.pairs is not None and action is not None and not listed:
+            return f'Action "{name}:{action}" is withheld by COMFYUI_MCP_TOOL_ACTION_ALLOW.'
+        return None
+
+
+@dataclass
+class Launch:
+    """What the facade launched: the stdio parameters it asked for and the server it reached."""
+
+    params: Any = None
+    server: RestrictedServer | None = None
+
+
+def launch_under_restriction(
+    monkeypatch: pytest.MonkeyPatch, handlers: Mapping[tuple[str, str], Handler]
+) -> Launch:
+    """Make `ComfyClient.connect` start a `RestrictedServer` configured from the environment the
+    facade puts in its stdio parameters, so what the facade really launches decides what is
+    refused. No process is started."""
+    import comfy_opt.comfy_client as facade
+
+    launch = Launch()
+    inner = ScriptedSession(handlers)
+
+    @asynccontextmanager
+    async def stdio(params: Any) -> AsyncIterator[tuple[None, None]]:
+        launch.params = params
+        launch.server = RestrictedServer(params.env or {}, inner)
+        yield None, None
+
+    class Session:
+        def __init__(self, _read: Any, _write: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> Session:
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> None:
+            return None
+
+        async def initialize(self) -> None:
+            return None
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            assert launch.server is not None
+            return await launch.server.call_tool(name, arguments)
+
+    monkeypatch.setattr(facade, "stdio_client", stdio)
+    monkeypatch.setattr(facade, "ClientSession", Session)
+    return launch

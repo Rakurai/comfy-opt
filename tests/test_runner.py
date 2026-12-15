@@ -39,6 +39,7 @@ pytestmark = pytest.mark.usefixtures("isolated_git")
 
 FULL_RUN = [
     "check_reachable",
+    "logs",
     "submit",
     "await_completion",
     "run_outputs",
@@ -216,7 +217,9 @@ def test_a_graph_comfyui_rejects_is_a_submit_fault_with_its_slot_kept(tmp_path: 
     assert evidence.prompt_id is None
     assert [(o.node_id, o.missing) for o in evidence.replicas[0].outputs] == [("9", True)]
     assert evidence.comparable is False
-    assert source.count("await_completion") == 0 and source.count("logs") == 0
+    assert source.count("await_completion") == 0
+    assert source.count("logs") == 1
+    assert evidence.logs is None
     status = run.read_status()
     assert status.state == "failed" and status.failure is not None
     assert status.failure.phase == "submit"
@@ -262,7 +265,8 @@ def test_comfyui_going_away_after_the_start_is_recorded_not_raised(tmp_path: Pat
     evidence, run, _ = go(tmp_path, source)
 
     assert evidence.failure is not None and evidence.failure.phase == "unreachable"
-    assert source.count("logs") == 0
+    assert source.count("logs") == 1
+    assert evidence.logs is None
     assert run.read_status().state == "failed"
 
 

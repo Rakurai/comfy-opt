@@ -1,20 +1,14 @@
 """R1: optimus finds platform `comfy-opt` through the `clo.platforms` entry-point group.
 
-The adapter subclasses optimus's base adapter and overrides the four execution methods. A run
-inside an optimization iteration fails with the typed error `run_not_available` until the
-iteration slice, instead of returning something that looks like a result. Only the adapter
-module imports optimus, so the rest of the package stays testable without it.
+The adapter subclasses optimus's base adapter and overrides the four execution methods. Only the
+adapter module imports optimus, so the rest of the package stays testable without it.
 """
 
 from __future__ import annotations
 
 from importlib.metadata import entry_points
-from pathlib import Path
 
-import pytest
-
-from comfy_opt.core.errors import ERROR_CODES
-from tests.support.adapter import assert_run_not_available, make_adapter
+from tests.support.adapter import make_adapter
 from tests.test_package import PYPROJECT, SRC, imported_modules
 
 ADAPTER_PATH = "comfy_opt.adapter:ComfyOptPlatformAdapter"
@@ -53,30 +47,6 @@ def test_the_four_execution_methods_are_the_adapters_own() -> None:
     for method in ("scaffold_check", "run", "has_comparable_output", "evaluate"):
         assert method in vars(cls), method
     assert not getattr(cls, "__abstractmethods__", frozenset())
-
-
-def test_an_optimization_iteration_run_is_not_available_until_the_iteration_slice(
-    tmp_path: Path,
-) -> None:
-    from clo.models.evaluation import ExecutionConfig
-    from clo.models.manifest import Manifest
-
-    adapter = make_adapter()
-    manifest = Manifest(id="t", name="t", platform="comfy-opt")
-    config = ExecutionConfig(
-        policy_path=tmp_path / "p.yaml",
-        trace_dir=tmp_path / "traces",
-        output_dir=tmp_path / "output" / "run" / "baseline",
-    )
-
-    with pytest.raises(Exception) as raised:  # noqa: B017 - the type is asserted below
-        adapter.run(tmp_path, manifest, config)
-
-    assert_run_not_available(raised.value)
-
-
-def test_the_not_available_code_belongs_to_the_closed_error_set() -> None:
-    assert "run_not_available" in ERROR_CODES
 
 
 def test_only_the_adapter_module_imports_optimus() -> None:

@@ -2,6 +2,11 @@
 
 It answers from memory, records what it was asked in order, and writes real image bytes where
 a fetch asks. Faults are injected as exceptions on the named call.
+
+The log it holds is a buffer that starts as `log_before` and gains `logs`, the lines a run
+writes, at each submission, so a runner that windows the capture sees exactly `logs`.
+`logs=None` models a server that cannot give the log once a run has been submitted, and
+`log_before=None` one that cannot give it before.
 """
 
 from __future__ import annotations
@@ -13,6 +18,11 @@ from typing import Any
 from comfy_opt.comfy_client import OutputRef, RunOutcome
 from tests.support.png import png_bytes
 
+LOG_BEFORE = (
+    "2026-12-14T09:00:00.000001 - got prompt\n"
+    "2026-12-14T09:00:00.000002 - Prompt executed in 0.4 seconds"
+)
+
 
 class FakeRunSource:
     def __init__(
@@ -22,6 +32,7 @@ class FakeRunSource:
         file_bytes: Mapping[str, bytes] | None = None,
         outcome: RunOutcome | None = None,
         logs: str | None = "got prompt\nPrompt executed in 1.2 seconds",
+        log_before: str | None = LOG_BEFORE,
         prompt_id: str = "prompt-1",
         faults: Mapping[str, Exception] | None = None,
     ) -> None:
@@ -29,6 +40,7 @@ class FakeRunSource:
         self.file_bytes = dict(file_bytes or {})
         self.outcome = outcome or RunOutcome(prompt_id, "success")
         self.log_text = logs
+        self._buffer = log_before
         self.prompt_id = prompt_id
         self.faults = dict(faults or {})
         self.calls: list[str] = []
@@ -53,6 +65,8 @@ class FakeRunSource:
     def submit(self, graph: Mapping[str, Any]) -> str:
         self._enter("submit")
         self.submitted.append(dict(graph))
+        if self.log_text and self._buffer is not None:
+            self._buffer = "\n".join(part for part in (self._buffer, self.log_text) if part)
         return self.prompt_id
 
     def await_completion(self, prompt_id: str, *, timeout_s: float = 600.0) -> RunOutcome:
@@ -77,7 +91,7 @@ class FakeRunSource:
 
     def logs(self, max_lines: int = 2000) -> str | None:
         self._enter("logs")
-        return self.log_text
+        return None if self.submitted and self.log_text is None else self._buffer
 
     def count(self, call: str) -> int:
         return self.calls.count(call)
