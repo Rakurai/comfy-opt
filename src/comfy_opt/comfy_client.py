@@ -20,6 +20,7 @@ from mcp.types import CallToolResult, TextContent
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
+from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 
 PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
 """The server release the facade drives (ADR-0008)."""
@@ -187,7 +188,7 @@ class ComfyClient:
         return prompt_id
 
     def await_completion(
-        self, prompt_id: str, *, timeout_s: float = 600.0, poll_s: float = 1.0
+        self, prompt_id: str, *, timeout_s: float = DEFAULT_RUN_TIMEOUT_S, poll_s: float = 1.0
     ) -> RunOutcome:
         """Block until the run is done. A failed run is an outcome; `done` alone completes."""
         deadline = time.monotonic() + timeout_s
