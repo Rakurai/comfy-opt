@@ -278,3 +278,29 @@ def test_the_result_names_the_run_for_a_consumer_that_minted_nothing(
     assert result.details["run_dir"] == str(run.path)
     assert result.details["evaluator"] == {"version": STUB_EVALUATOR_VERSION, "kind": "stub"}
     json.dumps(result.details)
+
+
+def test_axes_whose_descriptions_the_sidecar_holds_are_read_from_the_chains_checkout(
+    tmp_path: Path,
+) -> None:
+    from comfy_opt.core.errors import ComfyOptError
+    from tests.support.checks import write_sidecar
+
+    checkout = fresh_target(tmp_path)
+    write_goal(
+        checkout,
+        axes=[{"name": "adherence", "weight": 1}, {"name": "realism", "weight": 1}],
+    )
+    write_sidecar(
+        checkout, axis_descriptions={"adherence": "hidden one", "realism": "hidden two"}
+    )
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "goal.yaml").write_bytes((checkout / "goal.yaml").read_bytes())
+    evidence, _ = build_run(tmp_path / "root")
+
+    with pytest.raises(ComfyOptError):
+        evaluate_run(worktree, evidence)
+    result = evaluate_run(worktree, evidence, trusted_dir=checkout)
+
+    assert result.aggregate_metrics == {"adherence": 0.0, "realism": 0.0, "weighted_blend": 0.0}
