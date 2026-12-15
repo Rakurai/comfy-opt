@@ -6,15 +6,22 @@ freeze rules live in `core.policy`, shared with `parse_policy`.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from comfy_opt.core.policy import TuningPolicy
 
+DEFAULT_RUN_TIMEOUT_S = 900.0
+
 
 class PlatformConfig(BaseModel):
+    """`output_root` is resolved against the target when relative and defaults to `output/`;
+    `run_timeout_s` bounds the wait for one run, in seconds."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     comfyui_url: str | None = None
+    output_root: str | None = None
+    run_timeout_s: StrictInt | StrictFloat = Field(default=DEFAULT_RUN_TIMEOUT_S, gt=0)
 
 
 class PlatformPolicy(BaseModel):
