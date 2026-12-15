@@ -26,7 +26,6 @@ ERROR_CODES = frozenset(
         "output_not_ignored",
         "role_endpoints_missing",
         "run_id_reused",
-        "run_not_available",
         "run_timeout",
         "source_not_found",
         "target_exists",
