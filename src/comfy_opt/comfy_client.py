@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol, Self
 
@@ -19,6 +20,7 @@ from mcp.types import CallToolResult, TextContent
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
+from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 
 PINNED_MCP_PACKAGE = "comfyui-mcp@0.52.208"
 """The server release the facade drives (ADR-0008)."""
@@ -29,6 +31,21 @@ _QUEUE_TOOL = "queue"
 _WORKFLOW_TOOL = "get_workflow"
 _MODELS_TOOL = "list_local_models"
 _STATS_TOOL = "get_system_stats"
+_HISTORY_TOOL = "get_history"
+_IMAGE_TOOL = "get_image"
+_UPLOAD_TOOL = "upload_image"
+_REJECTED_CODE = "WORKFLOW_EXECUTION_ERROR"
+_PREVIEW_DIMENSION = 16
+_MEDIA_KEYS = frozenset({"images", "videos", "video", "gifs"})
+_EXECUTION_HEADING = "## Execution: "
+_OUTPUTS_HEADING = re.compile(r"^### Outputs\b")
+_NODE_LINE = re.compile(r"^- Node (?P<id>[^:\s]+):(?P<rest>.*)$")
+_KEY_LINE = re.compile(r"^  - (?P<key>[^:→\s]+) → \*\*(?P<files>.*)\*\*\s*$")
+_INLINE_KEY = re.compile(r"^\s*(?P<key>[^:→\s]+) → \*\*(?P<files>.*)\*\*\s*$")
+_FILE_ENTRY = re.compile(r"(?P<file>.+?) \(type=(?P<type>[^)]*)\)(?:, |$)")
+_UPLOAD_NAME = re.compile(r"^Filename: (?P<name>.+)$", re.MULTILINE)
+_NO_LOG_LINES = "No log lines found"
+_LOGS_UNAVAILABLE = "Failed to fetch ComfyUI logs"
 _EMPTY_INSTALL = "No local models found."
 _HEADING = re.compile(r"^## (?P<type>.+) \((?P<count>\d+)\)$")
 _SCAN_DETAIL = re.compile(r" \(\d+(?:\.\d+)? MB\) — modified .*$")
@@ -45,11 +62,37 @@ class ComfyUnreachableError(ComfyOptError):
 
 
 @dataclass(frozen=True)
+class ExecutionError:
+    """The failed node of a run that ended in error, as the server's job status reports it."""
+
+    node_id: str
+    node_type: str
+    message: str
+    exception_type: str | None = None
+    is_oom: bool = False
+
+
+@dataclass(frozen=True)
 class RunOutcome:
-    """How a submitted run ended; `status` is the server's `status_str`, `"unknown"` if absent."""
+    """How a submitted run ended; `status` is the server's `status_str`, `"unknown"` if absent.
+
+    `error` is set when the server reported the failed node.
+    """
 
     prompt_id: str
     status: str
+    error: ExecutionError | None = None
+
+
+@dataclass(frozen=True)
+class OutputRef:
+    """One media file a run produced, as the history lists it."""
+
+    node_id: str
+    kind: str
+    subfolder: str
+    filename: str
+    type: str
 
 
 @dataclass(frozen=True)
@@ -123,7 +166,11 @@ class ComfyClient:
     def submit(self, graph: Mapping[str, Any]) -> str:
         """Enqueue an API graph; the `prompt_id` the server assigned."""
         arguments = {"action": "enqueue", "workflow": graph}
-        payload = _json_object(self._locked_call(_ENQUEUE_TOOL, arguments), "enqueue_workflow")
+        blocks, is_error = self._locked_result(_ENQUEUE_TOOL, arguments)
+        text = "".join(blocks)
+        if is_error:
+            raise _enqueue_failure(text)
+        payload = _json_object(text, "enqueue_workflow")
         rejected = payload.get("rejected_outputs")
         if rejected:
             raise ComfyOptError(
@@ -141,7 +188,7 @@ class ComfyClient:
         return prompt_id
 
     def await_completion(
-        self, prompt_id: str, *, timeout_s: float = 600.0, poll_s: float = 1.0
+        self, prompt_id: str, *, timeout_s: float = DEFAULT_RUN_TIMEOUT_S, poll_s: float = 1.0
     ) -> RunOutcome:
         """Block until the run is done. A failed run is an outcome; `done` alone completes."""
         deadline = time.monotonic() + timeout_s
@@ -150,7 +197,11 @@ class ComfyClient:
             payload = _json_object(self._locked_call(_QUEUE_TOOL, arguments), "queue")
             if payload.get("done") is True:
                 status = payload.get("status_str")
-                return RunOutcome(prompt_id, status if isinstance(status, str) else "unknown")
+                return RunOutcome(
+                    prompt_id,
+                    status if isinstance(status, str) else "unknown",
+                    _execution_error(payload.get("error")),
+                )
             if time.monotonic() >= deadline:
                 raise ComfyOptError(
                     "run_timeout",
@@ -158,6 +209,65 @@ class ComfyClient:
                     {"prompt_id": prompt_id, "timeout_s": timeout_s},
                 )
             time.sleep(poll_s)
+
+    def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]:
+        """Every media file `prompt_id` produced, in the history's node and file order.
+
+        A run the history does not know raises `comfy_response_unrecognized`; it is never an
+        empty result.
+        """
+        text = self._locked_call(_HISTORY_TOOL, {"action": "list", "prompt_id": prompt_id})
+        return _parse_history(text, prompt_id)
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        """Save `ref`'s file into `dest_dir` and return its path; a file the server did not save
+        there raises."""
+        save_dir = dest_dir.absolute()
+        arguments = {
+            "action": "get",
+            "filename": ref.filename,
+            "subfolder": ref.subfolder,
+            "type": ref.type,
+            "save_dir": str(save_dir),
+            "max_preview_dimension": _PREVIEW_DIMENSION,
+        }
+        text = self._locked_call(_IMAGE_TOOL, arguments)
+        saved = save_dir / ref.filename
+        if not saved.is_file():
+            raise ComfyOptError(
+                "comfy_response_unrecognized",
+                f"get_image did not save {ref.filename!r} into {save_dir}: {text[:200]!r}",
+                {"tool": _IMAGE_TOOL, "filename": ref.filename},
+            )
+        return saved
+
+    def upload_reference(self, source: Path, name: str) -> str:
+        """Upload `source` to ComfyUI's input directory as `name`; the name ComfyUI stored it
+        under, which a loader node must be given."""
+        arguments = {"action": "image", "source_path": str(source), "filename": name}
+        text = self._locked_call(_UPLOAD_TOOL, arguments)
+        found = _UPLOAD_NAME.search(text)
+        if found is None:
+            raise ComfyOptError(
+                "comfy_response_unrecognized",
+                "upload_image answered without a Filename line",
+                {"tool": _UPLOAD_TOOL},
+            )
+        return found["name"].strip()
+
+    def logs(self, max_lines: int = 2000) -> str | None:
+        """The last `max_lines` log lines, `""` when the server holds none, and `None` when the
+        server cannot provide logs."""
+        arguments = {"action": "logs", "max_lines": max_lines}
+        blocks, is_error = self._locked_result(_STATS_TOOL, arguments)
+        text = "".join(blocks)
+        if is_error:
+            if _LOGS_UNAVAILABLE in text:
+                return None
+            raise ComfyUnreachableError(
+                f"{_STATS_TOOL} reported an error: {text}", {"reason": text}
+            )
+        return "" if text.startswith(_NO_LOG_LINES) else text
 
     def strip_workflow(self, ui_graph: Mapping[str, Any]) -> StrippedWorkflow:
         """The server's `strip` conversion of a UI graph to API format."""
@@ -259,6 +369,11 @@ class ComfyClient:
             loop, session = self._ensure_open()
             return self._call_blocks(loop, session, tool, arguments)
 
+    def _locked_result(self, tool: str, arguments: dict[str, Any]) -> tuple[list[str], bool]:
+        with self._lock:
+            loop, session = self._ensure_open()
+            return self._call_result(loop, session, tool, arguments)
+
     def _locked_call(self, tool: str, arguments: dict[str, Any]) -> str:
         return "".join(self._locked_blocks(tool, arguments))
 
@@ -279,7 +394,21 @@ class ComfyClient:
         tool: str,
         arguments: dict[str, Any],
     ) -> list[str]:
-        """Call one server tool; the text blocks of its result."""
+        """Call one server tool; the text blocks of its result. A tool error is unreachable."""
+        blocks, is_error = self._call_result(loop, session, tool, arguments)
+        if is_error:
+            text = "".join(blocks)
+            raise ComfyUnreachableError(f"{tool} reported an error: {text}", {"reason": text})
+        return blocks
+
+    def _call_result(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        session: McpSession,
+        tool: str,
+        arguments: dict[str, Any],
+    ) -> tuple[list[str], bool]:
+        """Call one server tool; its text blocks and whether the server flagged an error."""
         future = asyncio.run_coroutine_threadsafe(session.call_tool(tool, arguments), loop)
         try:
             result = future.result()
@@ -291,10 +420,94 @@ class ComfyClient:
                 {"reason": str(exc), "error_type": type(exc).__name__},
             ) from exc
         blocks = [c.text for c in result.content if isinstance(c, TextContent)]
-        if result.isError:
-            text = "".join(blocks)
-            raise ComfyUnreachableError(f"{tool} reported an error: {text}", {"reason": text})
-        return blocks
+        return blocks, bool(result.isError)
+
+
+def _enqueue_failure(text: str) -> ComfyOptError:
+    """The error for an `enqueue` tool error: a rejection by its envelope code, else a fault."""
+    try:
+        envelope = json.loads(text)
+    except ValueError:
+        envelope = None
+    if isinstance(envelope, dict) and envelope.get("error") == _REJECTED_CODE:
+        details = envelope.get("details")
+        details = details if isinstance(details, dict) else {}
+        return ComfyOptError(
+            "comfy_rejected",
+            str(envelope.get("message", "ComfyUI rejected the submitted graph")),
+            {"status": details.get("status"), "node_errors": details.get("node_errors")},
+        )
+    return ComfyUnreachableError(f"{_ENQUEUE_TOOL} reported an error: {text}", {"reason": text})
+
+
+def _execution_error(error: Any) -> ExecutionError | None:
+    """The failed node from a status `error` object; `current_inputs` and the traceback are
+    deliberately not read."""
+    if not isinstance(error, dict):
+        return None
+    node_id, node_type = error.get("node_id"), error.get("node_type")
+    if node_id is None or not isinstance(node_type, str):
+        return None
+    exception_type = error.get("exception_type")
+    return ExecutionError(
+        node_id=str(node_id),
+        node_type=node_type,
+        message=str(error.get("exception_message", "")),
+        exception_type=exception_type if isinstance(exception_type, str) else None,
+        is_oom=error.get("is_oom") is True,
+    )
+
+
+def _history_unrecognized(prompt_id: str, why: str) -> ComfyOptError:
+    return ComfyOptError(
+        "comfy_response_unrecognized",
+        f"get_history answer for {prompt_id!r} is not an execution record: {why}",
+        {"tool": _HISTORY_TOOL, "prompt_id": prompt_id, "reason": why},
+    )
+
+
+def _file_refs(node_id: str, key: str, files: str) -> list[OutputRef]:
+    refs: list[OutputRef] = []
+    position = 0
+    while position < len(files):
+        entry = _FILE_ENTRY.match(files, position)
+        if entry is None:
+            raise ValueError(f"unreadable file list {files[:80]!r}")
+        subfolder, _, filename = entry["file"].rpartition("/")
+        refs.append(OutputRef(node_id, key, subfolder, filename, entry["type"]))
+        position = entry.end()
+    return refs
+
+
+def _parse_history(text: str, prompt_id: str) -> tuple[OutputRef, ...]:
+    """The one place that interprets the `get_history` `list` markdown."""
+    lines = text.splitlines()
+    if not lines or lines[0] != f"{_EXECUTION_HEADING}{prompt_id}":
+        raise _history_unrecognized(prompt_id, f"unexpected answer {text[:80]!r}")
+    refs: list[OutputRef] = []
+    in_outputs = False
+    node_id: str | None = None
+    try:
+        for line in lines[1:]:
+            if line.startswith("#"):
+                in_outputs = _OUTPUTS_HEADING.match(line) is not None
+                node_id = None
+                continue
+            if not in_outputs:
+                continue
+            node = _NODE_LINE.match(line)
+            if node is not None:
+                node_id = node["id"]
+                inline = _INLINE_KEY.match(node["rest"])
+                if inline is not None and inline["key"] in _MEDIA_KEYS:
+                    refs.extend(_file_refs(node_id, inline["key"], inline["files"]))
+                continue
+            key_line = _KEY_LINE.match(line)
+            if key_line is not None and node_id is not None and key_line["key"] in _MEDIA_KEYS:
+                refs.extend(_file_refs(node_id, key_line["key"], key_line["files"]))
+    except ValueError as exc:
+        raise _history_unrecognized(prompt_id, str(exc)) from exc
+    return tuple(refs)
 
 
 def _json_object(text: str, tool: str) -> dict[str, Any]:

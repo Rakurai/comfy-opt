@@ -133,3 +133,50 @@ def statuses_in_turn(*texts: str) -> Handler:
 def stripped(summary: str, graph: Mapping[str, Any]) -> Reply:
     """`get_workflow` `strip`: a summary block, then the API graph as JSON in a second block."""
     return reply(summary, json.dumps(graph, indent=2))
+
+
+HISTORY = ("get_history", "list")
+GET_IMAGE = ("get_image", "get")
+UPLOAD = ("upload_image", "image")
+LOGS = ("get_system_stats", "logs")
+
+
+def history_entry(prompt_id: str, outputs: Mapping[str, list[str]]) -> str:
+    """`get_history` `list` for a finished run, in the pinned server's markdown.
+
+    `outputs` maps a node ID to its image references (`subfolder/filename` or a bare filename);
+    each is listed with `type=output`, as the server renders a node holding one `images` key.
+    """
+    lines = [f"## Execution: {prompt_id}", "**Status**: success | Completed: true", ""]
+    lines.append(f"### Outputs ({len(outputs)} nodes)")
+    for node_id, refs in outputs.items():
+        listed = ", ".join(f"{ref} (type=output)" for ref in refs)
+        lines.append(f"- Node {node_id}: images → **{listed}**")
+    return "\n".join(lines)
+
+
+def saved_image(path: str) -> Reply:
+    """`get_image` `get`: the text block naming the saved file, then the inline preview."""
+    return reply(f"Saved to: {path}")
+
+
+def uploaded(reference: str) -> str:
+    """`upload_image` `image` for a local file uploaded over HTTP."""
+    return f'Uploaded via HTTP.\n\nFilename: {reference}\n\nUse "{reference}" in a LoadImage node.'
+
+
+def enqueue_rejection(message: str, node_errors: Mapping[str, Any]) -> Reply:
+    """What `enqueue_workflow` answers when ComfyUI rejects the graph: a tool error whose text is
+    the server's JSON error envelope with code `WORKFLOW_EXECUTION_ERROR`."""
+    envelope = {
+        "error": "WORKFLOW_EXECUTION_ERROR",
+        "message": message,
+        "details": {"status": 400, "node_errors": dict(node_errors)},
+    }
+    return reply(json.dumps(envelope), is_error=True)
+
+
+def connection_error(message: str) -> Reply:
+    """A tool error the server raises for a connection fault (`CONNECTION_ERROR`)."""
+    envelope = {"error": "CONNECTION_ERROR", "message": message}
+    return reply(json.dumps(envelope), is_error=True)

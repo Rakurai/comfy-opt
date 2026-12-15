@@ -2,8 +2,9 @@
 
 These are the facade operations the live checks drive. Responses are shaped from the pinned
 server's source (`enqueue_workflow` `enqueue`, `queue` `status`, `get_workflow` `strip`). The
-facade deliberately has no history read: the live seed check reads ComfyUI's own `/history`
-record as its independent oracle, and the runner's use of history is a later slice's.
+history read, output retrieval, upload and logs the runner needs are in
+`test_comfy_client_run_records.py`; the live seed check still reads ComfyUI's own `/history`
+record as its independent oracle.
 """
 
 from __future__ import annotations

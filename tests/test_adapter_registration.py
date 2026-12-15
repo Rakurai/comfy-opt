@@ -1,8 +1,8 @@
 """R1: optimus finds platform `comfy-opt` through the `clo.platforms` entry-point group.
 
-The adapter subclasses optimus's base adapter and overrides the four execution methods. Until
-the run path exists, `run`, `evaluate` and `has_comparable_output` fail with the typed error
-`run_not_available` instead of returning something that looks like a result. Only the adapter
+The adapter subclasses optimus's base adapter and overrides the four execution methods. A run
+inside an optimization iteration fails with the typed error `run_not_available` until the
+iteration slice, instead of returning something that looks like a result. Only the adapter
 module imports optimus, so the rest of the package stays testable without it.
 """
 
@@ -10,17 +10,12 @@ from __future__ import annotations
 
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import Any
 
 import pytest
-from typer.testing import CliRunner
 
 from comfy_opt.core.errors import ERROR_CODES
 from tests.support.adapter import assert_run_not_available, make_adapter
-from tests.support.targets import import_t2i
 from tests.test_package import PYPROJECT, SRC, imported_modules
-
-runner = CliRunner()
 
 ADAPTER_PATH = "comfy_opt.adapter:ComfyOptPlatformAdapter"
 
@@ -60,40 +55,28 @@ def test_the_four_execution_methods_are_the_adapters_own() -> None:
     assert not getattr(cls, "__abstractmethods__", frozenset())
 
 
-def test_the_run_path_fails_with_the_typed_error_until_it_exists(tmp_path: Path) -> None:
-    from clo.models.evaluation import ExecutionConfig, RunnerOutput
+def test_an_optimization_iteration_run_is_not_available_until_the_iteration_slice(
+    tmp_path: Path,
+) -> None:
+    from clo.models.evaluation import ExecutionConfig
     from clo.models.manifest import Manifest
 
     adapter = make_adapter()
     manifest = Manifest(id="t", name="t", platform="comfy-opt")
-    config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
-    calls: list[Any] = [
-        lambda: adapter.run(tmp_path, manifest, config),
-        lambda: adapter.evaluate(RunnerOutput(), tmp_path, manifest),
-        lambda: adapter.has_comparable_output(RunnerOutput()),
-    ]
+    config = ExecutionConfig(
+        policy_path=tmp_path / "p.yaml",
+        trace_dir=tmp_path / "traces",
+        output_dir=tmp_path / "output" / "run" / "baseline",
+    )
 
-    for call in calls:
-        with pytest.raises(Exception) as raised:  # noqa: B017 - the type is asserted below
-            call()
-        assert_run_not_available(raised.value)
+    with pytest.raises(Exception) as raised:  # noqa: B017 - the type is asserted below
+        adapter.run(tmp_path, manifest, config)
+
+    assert_run_not_available(raised.value)
 
 
 def test_the_not_available_code_belongs_to_the_closed_error_set() -> None:
     assert "run_not_available" in ERROR_CODES
-
-
-def test_clo_evaluate_on_an_imported_target_fails_loudly_with_the_typed_error(
-    tmp_path: Path, isolated_git: None
-) -> None:
-    from clo.cli import app as clo_app
-
-    target, _ = import_t2i(tmp_path)
-
-    result = runner.invoke(clo_app, ["evaluate", "--plugin-dir", str(target)])
-
-    assert result.exit_code != 0
-    assert_run_not_available(result.exception)
 
 
 def test_only_the_adapter_module_imports_optimus() -> None:
