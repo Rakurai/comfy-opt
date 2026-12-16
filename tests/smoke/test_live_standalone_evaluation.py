@@ -115,6 +115,11 @@ def test_live_standalone_evaluation_of_an_imported_target(
     node_id, key = declared[0]
     broken[node_id]["inputs"][key] = "comfy-opt-smoke-no-such-model.safetensors"
     (target / "template.json").write_text(json.dumps(broken, indent=2) + "\n")
+    for path in (target / "surfaces").glob("*.yaml"):
+        document = yaml.safe_load(path.read_text())
+        if node_id in document and key in document[node_id]:
+            document[node_id][key] = "comfy-opt-smoke-no-such-model.safetensors"
+            path.write_text(yaml.safe_dump(document, sort_keys=False))
     rejected = f"smoke-{uuid.uuid4().hex[:8]}"
     result = evaluate(target, rejected, monkeypatch)
     assert result.exit_code == 0, result.output
