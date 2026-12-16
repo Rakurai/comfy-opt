@@ -1,6 +1,6 @@
 # Test standards
 
-These standards govern test design and validation for comfy-opt. They apply alongside `docs/CODE_STANDARDS.md`. Repository validation commands are named in `docs/agents/workflow.md`; until `pyproject.toml` exists they are not yet defined, and this document's tooling statements are *provisional*. Stack: pytest, with a `smoke` marker for tests that need real LLMs or a live ComfyUI.
+These standards govern test design and validation for comfy-opt. They apply alongside `docs/CODE_STANDARDS.md`. Repository validation commands, the validation policy and the live-run limits are recorded in `docs/agents/workflow.md`. Stack: pytest, with a `smoke` marker for tests that need real LLMs or a live ComfyUI.
 
 ## Judging a test
 
@@ -34,6 +34,6 @@ Skill and prompt prose is validated through the smoke test and design iteration,
 
 ## Running and reporting
 
-Routine runs are offline and need no secrets. A `smoke` test runs only when the engineer has authorized the live environment. When a test fails, diagnose across code, expectation and environment before touching it; skipping, quarantining or loosening a failing test can hide an unmet requirement. When an expectation was wrong, say why and how the requirement stays protected. Report which checks ran and which evidence was unavailable, separating "not run" from "failed".
+Routine runs are offline and need no secrets. A `smoke` test runs only within the live-run limits in `docs/agents/workflow.md`. When a test fails, diagnose across code, expectation and environment before touching it; skipping, quarantining or loosening a failing test can hide an unmet requirement. When an expectation was wrong, say why and how the requirement stays protected. Report which checks ran and which evidence was unavailable, separating "not run" from "failed".
 
-Slice work follows the plugin's model: the designer writes red tests for the slice's behavioral requirements and implementation turns them green. A green suite is the baseline for merging a slice.
+Slice work follows the plugin's model: the designer writes red tests for the slice's behavioral requirements and implementation turns them green. A worker who disputes a designer's expectation preserves the failing test and takes the plugin's disputed-expectation route instead of editing it. Workers may add regression coverage and repair fixtures within their scope. Which checks must be green before a task, a slice or a feature PR merges is set by the validation policy in `docs/agents/workflow.md`.
