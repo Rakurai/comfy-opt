@@ -96,6 +96,24 @@ def test_duplicate_axis_names_fail_naming_the_axis() -> None:
     assert error.details["file"] == "goal.yaml"
 
 
+@pytest.mark.parametrize(
+    "name", ["weighted_blend", "weighted_blend_std", "checks.required_failed", "checks."]
+)
+def test_an_axis_named_like_an_evaluator_aggregate_is_rejected_naming_it(name: str) -> None:
+    error = failure(goal_document(axes=[axis("adherence", 1), axis(name, 1)]))
+
+    assert error.code == "invalid_goal"
+    assert repr(name) in error.message
+    assert error.details["file"] == "goal.yaml"
+
+
+@pytest.mark.parametrize("name", ["weighted_blend_2", "weighted", "checks", "my_checks.x"])
+def test_an_axis_that_only_resembles_a_reserved_name_loads(name: str) -> None:
+    goal = load(goal_document(axes=[axis("adherence", 1), axis(name, 1)])).goal
+
+    assert [a.name for a in goal.axes] == ["adherence", name]
+
+
 @pytest.mark.parametrize("changes", [{"axes": []}, {"axes": None}, {"drop": "axes"}])
 def test_a_goal_without_axes_fails(changes: dict[str, Any]) -> None:
     document = goal_document(**{k: v for k, v in changes.items() if k != "drop"})

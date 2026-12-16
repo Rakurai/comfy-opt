@@ -111,7 +111,7 @@ def test_committed_and_ignored_consumer_files_are_tolerated_and_left_alone(
     result, source, _ = run_chain(target, monkeypatch)
 
     assert result.exit_code == 0, result.output
-    assert len(source.submitted) == 2
+    assert len(source.submitted) == 2 * 4  # baseline and one iteration, four replicas each
     assert {p: (target / p).read_text() for p in before} == before
     committed = git(target, "ls-tree", "-r", "--name-only", experiment_branch()).splitlines()
     assert "app/main.py" in committed

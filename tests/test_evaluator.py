@@ -7,7 +7,6 @@ Expected numbers are worked by hand from the goal's weights (3, 1, 1 normalize t
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -19,15 +18,11 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ResultsManifest,
 )
-from comfy_opt.evaluator import (
-    STUB_EVALUATOR_VERSION,
-    ScoringError,
-    StubScorer,
-    evaluate_run,
-)
+from comfy_opt.evaluator import STUB_EVALUATOR_VERSION, StubScorer, evaluate_run
 from tests.support.checks import fresh_target, write_goal
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_run
 from tests.support.goals import axis
+from tests.support.scoring import ScriptedScorer
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -39,21 +34,6 @@ def target(tmp_path: Path) -> Path:
     target = fresh_target(tmp_path)
     write_goal(target, axes=[axis("adherence", 3), axis("realism", 1), axis("composition", 1)])
     return target
-
-
-class ScriptedScorer:
-    """Scores the n-th image it is shown with the n-th row; a row of None raises."""
-
-    def __init__(self, *rows: Mapping[str, float] | None) -> None:
-        self._rows = list(rows)
-        self.seen: list[Path] = []
-
-    def score(self, image: Path, axes: Sequence[str]) -> Mapping[str, float]:
-        self.seen.append(image)
-        row = self._rows.pop(0)
-        if row is None:
-            raise ScoringError("could not score")
-        return row
 
 
 def manifest_on_disk(run: RunDirectory) -> ResultsManifest:
@@ -72,6 +52,7 @@ def test_the_stub_scores_every_declared_axis_and_claims_no_assessment(
         "realism": 0.0,
         "composition": 0.0,
         "weighted_blend": 0.0,
+        "weighted_blend_std": 0.0,
     }
     [output] = result.manifest.replicas[0].outputs
     assert output.status == "scored"
@@ -88,7 +69,7 @@ def test_the_stub_scorer_gives_each_requested_axis_one_score_in_range() -> None:
     assert all(0.0 <= value <= 1.0 for value in scores.values())
 
 
-def test_aggregates_are_per_axis_medians_and_the_weighted_blend_of_them(
+def test_aggregates_are_per_axis_medians_and_the_median_and_spread_of_the_output_blends(
     target: Path, tmp_path: Path
 ) -> None:
     evidence, _ = build_run(tmp_path / "root", (("9", DECODED), ("20", DECODED)))
@@ -100,7 +81,13 @@ def test_aggregates_are_per_axis_medians_and_the_weighted_blend_of_them(
     result = evaluate_run(target, evidence, scorer)
 
     assert result.aggregate_metrics == pytest.approx(
-        {"adherence": 0.5, "realism": 0.4, "composition": 0.4, "weighted_blend": 0.46}
+        {
+            "adherence": 0.5,
+            "realism": 0.4,
+            "composition": 0.4,
+            "weighted_blend": 0.46,
+            "weighted_blend_std": 0.14,
+        }
     )
     scores = [o.scores for o in result.manifest.replicas[0].outputs]
     assert scores == [
@@ -303,4 +290,9 @@ def test_axes_whose_descriptions_the_sidecar_holds_are_read_from_the_chains_chec
         evaluate_run(worktree, evidence)
     result = evaluate_run(worktree, evidence, trusted_dir=checkout)
 
-    assert result.aggregate_metrics == {"adherence": 0.0, "realism": 0.0, "weighted_blend": 0.0}
+    assert result.aggregate_metrics == {
+        "adherence": 0.0,
+        "realism": 0.0,
+        "weighted_blend": 0.0,
+        "weighted_blend_std": 0.0,
+    }

@@ -48,6 +48,8 @@ from tests.support.optimize import (
 )
 from tests.support.run_source import FakeRunSource
 
+DEFAULT_REPLICAS = 4
+
 pytestmark = pytest.mark.usefixtures("chain_environment")
 
 
@@ -83,7 +85,24 @@ def test_one_iteration_commits_evaluator_prose_and_metrics_and_nothing_else(
     assert "CLO-Primary-Metric: weighted_blend" in message
     assert "CLO-Primary-After: 0.0" in message
     assert git(target, "show", "--stat", "--format=", sha) == ""
-    assert len(source.submitted) == 2
+    assert len(source.submitted) == 2 * DEFAULT_REPLICAS
+
+
+def test_the_baseline_and_the_iteration_draw_their_own_seeds_from_their_run_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, source, _, result = run_chain(tmp_path, monkeypatch)
+
+    assert result.exit_code == 0, result.output
+
+    def drawn(name: str) -> list[int]:
+        manifest = json.loads((output_dir(target, name) / "manifest.json").read_text())
+        return [r["seeds"]["3.seed"] for r in manifest["replicas"]]
+
+    baseline, iteration = drawn("baseline"), drawn("exp-001")
+    assert len(set(baseline)) == len(set(iteration)) == DEFAULT_REPLICAS
+    assert not set(baseline) & set(iteration)
+    assert [g["3"]["inputs"]["seed"] for g in source.submitted] == baseline + iteration
 
 
 def test_raw_media_and_logs_stay_in_the_ignored_output_directory(
@@ -94,7 +113,8 @@ def test_raw_media_and_logs_stay_in_the_ignored_output_directory(
     assert result.exit_code == 0, result.output
     iteration = output_dir(target, "exp-001")
     assert (iteration / "outputs" / "replica-0" / "9-0" / "ComfyUI_00001_.png").is_file()
-    assert (iteration / "logs.txt").read_text() == "got prompt\nPrompt executed in 1.2 seconds"
+    expected_log = "\n".join(["got prompt\nPrompt executed in 1.2 seconds"] * DEFAULT_REPLICAS)
+    assert (iteration / "logs.txt").read_text() == expected_log
     assert (iteration / "manifest.json").is_file()
     assert (status_of(target, "exp-001")["run_id"], status_of(target, "exp-001")["state"]) == (
         "exp-001",
@@ -120,7 +140,8 @@ def test_the_iteration_runs_the_worktree_the_proposer_edited(
     result = optimize(target)
 
     assert result.exit_code == 0, result.output
-    assert [graph["3"]["inputs"]["steps"] for graph in source.submitted] == [20, 7]
+    steps = [graph["3"]["inputs"]["steps"] for graph in source.submitted]
+    assert steps == [20] * DEFAULT_REPLICAS + [7] * DEFAULT_REPLICAS
 
 
 def test_a_trusted_value_reaches_comfyui_and_no_commit_file_or_prompt(
@@ -140,7 +161,9 @@ def test_a_trusted_value_reaches_comfyui_and_no_commit_file_or_prompt(
     result = optimize(target)
 
     assert result.exit_code == 0, result.output
-    assert [g["6"]["inputs"]["text"] for g in source.submitted] == [f"a {SECRET} in a field"] * 2
+    assert [g["6"]["inputs"]["text"] for g in source.submitted] == [
+        f"a {SECRET} in a field"
+    ] * (2 * DEFAULT_REPLICAS)
     assert SECRET not in git(target, "log", "--all", "--format=%B", "-p")
     for path in (target / "clo" / "output").rglob("*"):
         if path.is_file():
@@ -211,7 +234,7 @@ def test_an_unreachable_comfyui_during_an_iteration_is_recorded_and_takes_the_fa
     assert result.exit_code == 0, result.output
     status = status_of(target, "exp-001")
     assert (status["state"], status["failure"]["phase"]) == ("failed", "unreachable")
-    assert len(source.submitted) == 1
+    assert len(source.submitted) == DEFAULT_REPLICAS
     assert FAILURE in models.agents() and SUCCESS not in models.agents()
     assert models.endpoint_of(FAILURE).base_url == LOCAL_URL
     message = head_message(target, experiment_branch())

@@ -15,10 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.cli.app import app as clo_app
-from typer.testing import CliRunner
 
-import comfy_opt.adapter
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from comfy_opt.core.platform_schemas import PlatformConfig
@@ -26,8 +23,9 @@ from tests.support.adapter import make_adapter, optimus_context
 from tests.support.checks import SECRET, edit_surface, fresh_target, write_sidecar
 from tests.support.models import ModelConnector
 from tests.support.run_source import FakeRunSource
+from tests.support.standalone import evaluate, set_platform_config, use
 
-runner = CliRunner()
+DEFAULT_REPLICAS = 4
 
 
 @pytest.fixture
@@ -37,26 +35,9 @@ def target(tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch) 
     return fresh_target(tmp_path)
 
 
-def use(monkeypatch: pytest.MonkeyPatch, source: FakeRunSource) -> ModelConnector:
-    connector = ModelConnector(source)
-    monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", connector)
-    return connector
-
-
-def evaluate(target: Path) -> Any:
-    return runner.invoke(clo_app, ["evaluate", "-d", str(target), "-o", "json"])
-
-
 def runs(root: Path) -> list[Path]:
     directory = root / "evaluations"
     return sorted(directory.iterdir()) if directory.exists() else []
-
-
-def set_platform_config(target: Path, **config: Any) -> None:
-    path = target / "clo" / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["platform_config"] = config
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 def test_clo_evaluate_scores_the_target_once_and_leaves_status_and_manifest(
@@ -70,7 +51,11 @@ def test_clo_evaluate_scores_the_target_once_and_leaves_status_and_manifest(
 
     assert result.exit_code == 0, result.output
     evaluation = json.loads(result.stdout)
-    assert evaluation["aggregate_metrics"] == {"placeholder_axis": 0.0, "weighted_blend": 0.0}
+    assert evaluation["aggregate_metrics"] == {
+        "placeholder_axis": 0.0,
+        "weighted_blend": 0.0,
+        "weighted_blend_std": 0.0,
+    }
     assert evaluation["evaluator_version"] == "stub-1"
     assert evaluation["details"]["run_id"] == "consumer-1"
     run_dir = target / "output" / "evaluations" / "consumer-1"
@@ -86,7 +71,7 @@ def test_clo_evaluate_scores_the_target_once_and_leaves_status_and_manifest(
     [output] = manifest["replicas"][0]["outputs"]
     assert output["status"] == "scored"
     assert (run_dir / output["file"]).is_file()
-    assert len(source.submitted) == 1
+    assert len(source.submitted) == DEFAULT_REPLICAS
 
 
 def test_a_run_with_no_supplied_id_mints_one_and_names_it_in_the_result(
@@ -118,7 +103,7 @@ def test_a_reused_id_is_refused_the_second_time_and_the_first_run_is_untouched(
     assert again.exception.code == "run_id_reused"
     assert "run_id_reused" in ERROR_CODES
     assert {p.name: p.read_bytes() for p in run_dir.iterdir() if p.is_file()} == before
-    assert len(source.submitted) == 1
+    assert len(source.submitted) == DEFAULT_REPLICAS
 
 
 def test_a_malformed_supplied_id_is_refused_before_anything_is_written(
