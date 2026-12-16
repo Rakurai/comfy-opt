@@ -23,7 +23,7 @@ comfy-opt = "comfy_opt.cli:app"
 comfy-opt = "comfy_opt.adapter:ComfyOptPlatformAdapter"
 
 [tool.uv.sources]
-clo = { git = "https://bmw.ghe.com/TechOfficeUSA/BMW.TOUS.Agent.Optimizer.git", rev = "3e068cc14efd8db13ba055ae8f325d2498087e5f" }
+clo = { git = "https://github.com/Rakurai/optimus.git", rev = "3e068cc14efd8db13ba055ae8f325d2498087e5f" }
 
 [dependency-groups]
 dev = [
