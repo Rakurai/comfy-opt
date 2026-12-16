@@ -38,7 +38,7 @@ The operator defines the objective upstream, in the goal spec and bindings that 
 - A bimodal batch raises the bimodality warning; a tight batch does not.
 - A required element detected on three outputs and absent on one has an aggregate check `failed`, and the result reports one failed required check; a forbidden element the analyst could not judge on any output is `unverified`.
 - An unreachable or malformed analyst leaves the affected outputs `evaluator_failed_with_image`, records the missing evidence by kind, and the run fails with `evaluator_failed` only when nothing was scored.
-- A run with no analyst endpoint configured is refused before anything is rendered, with a structured error.
+- A run with no analyst endpoint configured still renders and stays comparable. Its outputs carry objective metrics and no scores, every check is unverified with the reason `analyst_not_configured`, and no blend or axis aggregate is reported.
 - `comfy-opt rescore` on a completed run under a goal with a changed axis writes a new run whose manifest names the source, scores the changed axis, keeps the original output identities and seeds, and makes no ComfyUI call.
 - Each analyst call writes one trust audit line naming role, endpoint, tier and outcome, and no content.
 
