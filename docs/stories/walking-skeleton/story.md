@@ -1,5 +1,7 @@
 # Walking skeleton
 
+_Delivered in PR #68. Statements here about who runs live tests describe the workflow at the time; the current rules are in `docs/agents/workflow.md`._
+
 ## Outcome
 
 An imported experiment target runs end to end on a live ComfyUI. The comfy-opt adapter registers with optimus, the target passes optimus's scaffold check, and one real `clo optimize` iteration completes: a planned change is made, the workflow is assembled and run, the output is collected and routed, a stub plugin evaluator scores it, and the result is committed. A consumer can also score a workflow once with `clo evaluate` and read the result from a status file and a results manifest. The skeleton exercises every optimus seam with minimal behavior in each; later features deepen them.

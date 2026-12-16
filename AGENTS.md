@@ -51,4 +51,4 @@ A slice PR merges into its feature branch under the lead's authorization, or und
 
 ## Sibling repositories
 
-comfy-opt is one of three repositories in the Trellis system, with optimus (the `clo` optimizer it plugs into) and trellis (the studio that drives it). Do not edit a sibling checkout. When an optimus contract gap or another sibling problem blocks a slice, record it right away in a `For the project planner:` comment on the active slice or spike issue and return it to your caller; the cross-repository coordinator files the sibling issue.
+comfy-opt is developed alongside sibling repositories, including optimus, the `clo` optimizer it plugs into. Do not edit a sibling checkout. When an optimus contract gap or another sibling problem blocks a slice, record it right away in a `For the project planner:` comment on the active slice or spike issue and return it to your caller; the cross-repository coordinator files the sibling issue.

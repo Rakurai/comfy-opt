@@ -1,5 +1,7 @@
 # Feasibility spike
 
+_Historical: spent planning notes from the feasibility spike (2026-12-08), kept as provenance. Not current rules; superseded by the workflow in `docs/agents/workflow.md` as of commit 5faa073._
+
 Working brief for roadmap feature 1. It answers go/no-go questions against the engineer's real environment before feature 2 is specced. Findings go to `spike-results/feasibility.md`; settled consequences go to the roadmap and the owning documents. This file is deleted when the findings are recorded.
 
 ## Environment
