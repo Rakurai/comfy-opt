@@ -46,6 +46,7 @@ pnpm-debug.log*
 # comfy-opt runtime artifacts (from PRD storage layout)
 output/
 workflows/
+!.github/workflows/
 .clo-worktrees/
 
 # Generated memory files in experiment targets

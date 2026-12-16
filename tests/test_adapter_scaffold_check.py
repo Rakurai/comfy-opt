@@ -174,7 +174,7 @@ def test_the_check_changes_nothing_in_the_target_when_it_passes_fails_or_cannot_
 def test_clo_scaffold_check_reports_the_finding_through_optimus(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from clo.cli import app as clo_app
+    from clo.cli.app import app as clo_app
 
     import comfy_opt.adapter
 
@@ -191,7 +191,7 @@ def test_clo_scaffold_check_reports_the_finding_through_optimus(
 def test_clo_scaffold_check_passes_a_sound_target_and_names_unreachable_comfyui(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from clo.cli import app as clo_app
+    from clo.cli.app import app as clo_app
 
     import comfy_opt.adapter
 

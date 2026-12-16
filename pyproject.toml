@@ -56,6 +56,6 @@ strict = true
 plugins = ["pydantic.mypy"]
 python_version = "3.12"
 mypy_path = "src"
-packages = ["comfy_opt"]
+files = ["src", "tests"]
 warn_return_any = true
 warn_unused_configs = true
