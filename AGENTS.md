@@ -42,8 +42,13 @@ When a capability change alters which coding or testing conventions apply, use `
 Ordinary bounded maintenance may proceed under project standards and existing authorization. For active slice work, publish only what your assignment authorizes:
 
 - A feature planner pushes planning and spike branches, including `plans/<feature>/`, but publishes no PR from a planning invocation.
+- The project planner publishes agreed planning edits through a PR into `main`, never by pushing to `main`, and merges it under the primer's planning PR delegation.
 - A designer publishes the in-scope task breakdown.
 - An implementor pushes the slice branch and opens the slice PR into the feature branch.
 - A worker pushes its task branch only when the assignment says so.
 
-A slice PR merges into its feature branch under the lead's authorization, or under the primer's slice merge policy when the lead delegates end-to-end feature delivery. A feature PR into the default branch always needs the lead's authorization.
+A slice PR merges into its feature branch under the lead's authorization, or under the primer's slice merge policy when the lead delegates end-to-end feature delivery. A feature PR into the default branch merges under the lead's authorization, or under the primer's feature PR delegation to the project planner.
+
+## Sibling repositories
+
+comfy-opt is one of three repositories in the Trellis system, with optimus (the `clo` optimizer it plugs into) and trellis (the studio that drives it). Do not edit a sibling checkout. When an optimus contract gap or another sibling problem blocks a slice, record it right away in a `For the project planner:` comment on the active slice or spike issue and return it to your caller; the cross-repository coordinator files the sibling issue.
