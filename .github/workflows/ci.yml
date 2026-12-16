@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  pull_request:
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          optimus-token: ${{ secrets.OPTIMUS_READ_TOKEN }}
+      - run: make check-fast
+
+  full:
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          optimus-token: ${{ secrets.OPTIMUS_READ_TOKEN }}
+      - run: make check-full

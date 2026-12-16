@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from click.testing import Result
+from typer.testing import Result
 
 from comfy_opt.importer import ImportResult, import_workflow
 from tests.support.catalogs import t2i_catalog

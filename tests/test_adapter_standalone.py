@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.cli import app as clo_app
+from clo.cli.app import app as clo_app
 from typer.testing import CliRunner
 
 import comfy_opt.adapter

@@ -176,8 +176,8 @@ def test_a_failed_run_has_no_scores_a_failed_manifest_and_a_failed_status(
     [output] = result.manifest.replicas[0].outputs
     assert (output.status, output.scores, output.file) == ("missing", None, None)
     assert run.read_status().state == "failed"
-    assert result.details["failure"]["phase"] == failure.phase  # type: ignore[index]
-    assert result.details["failure"]["message"] == failure.message  # type: ignore[index]
+    assert result.details["failure"]["phase"] == failure.phase
+    assert result.details["failure"]["message"] == failure.message
 
 
 def test_a_failed_run_never_calls_the_scorer(target: Path, tmp_path: Path) -> None:

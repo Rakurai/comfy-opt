@@ -236,7 +236,7 @@ def edit_the_worktree_surface(target: Path, steps: int) -> Callable[[], None]:
 
 
 def optimize(target: Path, run_id: str = "r1") -> Any:
-    from clo.cli import app as clo_app
+    from clo.cli.app import app as clo_app
 
     return CliRunner().invoke(
         clo_app, ["optimize", "-d", str(target), "-o", "json", "--run-id", run_id]
