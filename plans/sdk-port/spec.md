@@ -4,7 +4,7 @@ Approved scope from [roadmap P](../../docs/roadmap.md) and the [story](../../doc
 
 ## Supported installation
 
-Pin clo to [f7dcb8c76754a15cf2e920c0ed8e7ee23804b328](https://github.com/Rakurai/optimus/blob/f7dcb8c76754a15cf2e920c0ed8e7ee23804b328/docs/architecture.md#adapters). Exercise the installed `clo.platforms` entry named `comfy-opt` in an isolated engine environment on Python 3.12 or 3.13. Check hook behavior through the actual loader. Remove retired role interfaces, fixtures, configuration and current instructions. No compatibility branch, shim or previous pin. Preserve historical records. Coordinate any replacement pin with the upstream cleanup before integration.
+Pin clo to [f7dcb8c76754a15cf2e920c0ed8e7ee23804b328](https://github.com/Rakurai/optimus/blob/f7dcb8c76754a15cf2e920c0ed8e7ee23804b328/docs/architecture.md#adapters). Exercise the installed `clo.platforms` entry named `comfy-opt` in an isolated engine environment on Python 3.12 or 3.13. Check hook behavior through the actual loader. Remove retired role interfaces, fixtures, configuration and current instructions. No compatibility branch, shim or previous pin. Preserve historical records. Design for the Claude Agent SDK as the sole optimizer. Each retained behavior, test and active instruction must serve a current ComfyUI requirement or SDK call. Remove translators, compatibility wrappers and renamed recreations of retired mechanisms. Keep platform integration direct. Coordinate any replacement pin with the upstream cleanup before integration.
 
 ## Standalone evaluation
 
