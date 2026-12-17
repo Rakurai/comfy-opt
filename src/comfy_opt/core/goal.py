@@ -12,6 +12,12 @@ from comfy_opt.core.errors import ComfyOptError
 GOAL_FILE = "goal.yaml"
 SIDECAR_FILE = "goal.trusted.yaml"
 TASK_TYPES = ("text_to_image",)
+RESERVED_AXIS_NAMES = frozenset({"weighted_blend", "weighted_blend_std"})
+RESERVED_AXIS_PREFIX = "checks."
+
+
+def _is_reserved_axis_name(name: str) -> bool:
+    return name in RESERVED_AXIS_NAMES or name.startswith(RESERVED_AXIS_PREFIX)
 
 
 class _Value(BaseModel):
@@ -254,6 +260,12 @@ def _parse_document(document: Mapping[str, Any]) -> _Parsed:
     axes = tuple(_parse_axis(i, raw) for i, raw in enumerate(raw_axes))
     seen_axes: set[str] = set()
     for item in axes:
+        if _is_reserved_axis_name(item.name):
+            raise _fail(
+                "invalid_goal",
+                GOAL_FILE,
+                f"axis {item.name!r} is reserved for the evaluator's aggregate details",
+            )
         if item.name in seen_axes:
             raise _fail("invalid_goal", GOAL_FILE, f"axis {item.name!r} is listed twice")
         seen_axes.add(item.name)
