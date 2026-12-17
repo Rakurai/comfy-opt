@@ -1,3 +1,7 @@
+# Current handoff after #96
+
+The feature planner owns delivery through #97 and retained-output rescoring. Use plan.md and BLOCKED.md for the current scope and release gate. The original session and its slice 3 assignments below are historical.
+
 # Supervisor handoff: evaluator-pipeline (comfy-opt feature 5)
 
 Written 2026-12-17 ~02:20Z by the claude.ai feature planner, handing supervision to a Bedrock session because the lead (Jason) is near his account limit. You are the feature planner and supervisor. Deliver the feature end to end under `/poc:deliver-feature` and the repository primer (`docs/agents/workflow.md`). Read `CLAUDE.md`, the primer, `plans/evaluator-pipeline/spec.md`, `plan.md` and this file first. Delete this file and `BLOCKED.md` at feature completion.
