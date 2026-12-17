@@ -9,8 +9,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-        with:
-          optimus-token: ${{ secrets.OPTIMUS_READ_TOKEN }}
       - run: make check-fast
 
   full:
@@ -19,6 +17,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-        with:
-          optimus-token: ${{ secrets.OPTIMUS_READ_TOKEN }}
       - run: make check-full
