@@ -18,7 +18,7 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ResultsManifest,
 )
-from comfy_opt.evaluator import STUB_EVALUATOR_VERSION, StubScorer, evaluate_run
+from comfy_opt.evaluator import StubScorer, evaluate_run
 from tests.support.checks import fresh_target, write_goal
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_run
 from tests.support.goals import axis
@@ -57,7 +57,7 @@ def test_the_stub_scores_every_declared_axis_and_claims_no_assessment(
     [output] = result.manifest.replicas[0].outputs
     assert output.status == "scored"
     assert output.scores == {"adherence": 0.0, "realism": 0.0, "composition": 0.0}
-    assert result.manifest.evaluator.version == STUB_EVALUATOR_VERSION
+    assert result.manifest.evaluator.version == "pipeline-1"
     assert result.manifest.evaluator.kind == "stub"
     assert manifest_on_disk(run) == result.manifest
 
@@ -263,7 +263,10 @@ def test_the_result_names_the_run_for_a_consumer_that_minted_nothing(
 
     assert result.details["run_id"] == "r1"
     assert result.details["run_dir"] == str(run.path)
-    assert result.details["evaluator"] == {"version": STUB_EVALUATOR_VERSION, "kind": "stub"}
+    assert (result.details["evaluator"]["version"], result.details["evaluator"]["kind"]) == (
+        "pipeline-1",
+        "stub",
+    )
     json.dumps(result.details)
 
 

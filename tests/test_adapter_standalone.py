@@ -56,7 +56,7 @@ def test_clo_evaluate_scores_the_target_once_and_leaves_status_and_manifest(
         "weighted_blend": 0.0,
         "weighted_blend_std": 0.0,
     }
-    assert evaluation["evaluator_version"] == "stub-1"
+    assert evaluation["evaluator_version"] == "pipeline-1"
     assert evaluation["details"]["run_id"] == "consumer-1"
     run_dir = target / "output" / "evaluations" / "consumer-1"
     assert evaluation["details"]["run_dir"] == str(run_dir)
