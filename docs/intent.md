@@ -27,7 +27,7 @@ The following requirements include planned capabilities. Image evaluation is ava
 ## Boundaries
 
 - comfy-opt is an adapter. Optimus owns the optimization loop, role wire schemas, routing, scoring, commit format and halt and abandon behavior. comfy-opt does not orchestrate multiple chains, schedule resources or supervise long runs; those belong to whatever drives it.
-- A live ComfyUI is required for import and rendering, reached through the `comfyui-mcp` server. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
+- A live ComfyUI is required for import, scaffold checks and rendering, reached through the `comfyui-mcp` server. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
 - A vision-capable model endpoint is required for the shipped analyst. Standalone evaluation can report unjudged results without it. Re-scoring retained outputs requires the endpoint and no live ComfyUI.
 - One linear chain per experiment. No population search, pairwise tournaments, advanced motion metrics, model-compatibility solving, cost tracking or quality threshold gates.
 - Re-decomposing a workflow that already has chain history has undefined behavior.
