@@ -17,6 +17,7 @@ from comfy_opt.core.catalog import CatalogSource, NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.decomposer import decompose_target
 from comfy_opt.importer import import_workflow
+from comfy_opt.rescore import rescore_run
 
 app = typer.Typer(name="comfy-opt", no_args_is_help=True)
 
@@ -103,6 +104,17 @@ def decompose_command(
     """Regenerate the surface files from the target's current template.json."""
     with structured_errors():
         result = decompose_target(target)
+    typer.echo(result.model_dump_json())
+
+
+@app.command("rescore")
+def rescore_command(
+    target: Annotated[Path, typer.Argument(help="Experiment target whose current goal scores.")],
+    source_run: Annotated[Path, typer.Argument(help="Completed run directory to score again.")],
+) -> None:
+    """Score a run's retained images under the current goal, without rendering again."""
+    with structured_errors():
+        result = rescore_run(target, source_run)
     typer.echo(result.model_dump_json())
 
 
