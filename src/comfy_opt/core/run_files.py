@@ -5,11 +5,14 @@ Layout version 1:
     <output_root>/evaluations/<run_id>/status.json
                                       /manifest.json
                                       /logs.txt
+                                      /trust_audit.jsonl   (analyst calls)
+                                      /analysis/<group>.json
                                       /outputs/replica-<r>/<node_id>-<output_index>/<file>
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -26,6 +29,8 @@ EVALUATIONS_DIR = "evaluations"
 STATUS_FILE = "status.json"
 MANIFEST_FILE = "manifest.json"
 LOGS_FILE = "logs.txt"
+AUDIT_FILE = "trust_audit.jsonl"
+ANALYSIS_DIR = "analysis"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -44,6 +49,23 @@ def _replace_atomically(target: Path, record: BaseModel) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def append_audit(directory: Path, *, role: str, endpoint: str, tier: str, outcome: str) -> None:
+    """Append one model call's line to the directory's trust audit: role, endpoint, tier and
+    outcome, nothing from a prompt or an output, and no key."""
+    record = {"role": role, "endpoint": endpoint, "endpoint_tier": tier, "outcome": outcome}
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / AUDIT_FILE).open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+def evidence_ref(run_dir: Path, output_root: Path | None) -> str:
+    """`evaluations/<run_id>` when `run_dir` is `<output_root>/evaluations/<run_id>`, else its
+    absolute path."""
+    if output_root is not None and run_dir.parent == output_root / EVALUATIONS_DIR:
+        return f"{EVALUATIONS_DIR}/{run_dir.name}"
+    return str(run_dir.absolute())
 
 
 def validate_run_id(candidate: str) -> str:
@@ -145,6 +167,13 @@ class RunDirectory:
         """Retain the captured log lines; the file name relative to the run directory."""
         (self.path / LOGS_FILE).write_text(text, encoding="utf-8")
         return LOGS_FILE
+
+    def write_analysis(self, group: int, critique: BaseModel) -> str:
+        """Retain one dedupe group's critique; the file name relative to the run directory."""
+        name = f"{ANALYSIS_DIR}/{group}.json"
+        (self.path / ANALYSIS_DIR).mkdir(exist_ok=True)
+        _replace_atomically(self.path / name, critique)
+        return name
 
     def write_manifest(self, manifest: ResultsManifest) -> None:
         """Atomically replace `manifest.json`."""

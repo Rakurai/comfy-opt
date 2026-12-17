@@ -15,6 +15,7 @@ import pytest
 
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.run_record import LAYOUT_VERSION, ResultsManifest, RunStatus
+from tests.support.analyst_endpoint import ANALYST_TEXTS, configure_analyst
 from tests.support.checks import add_node, fresh_target, write_goal
 from tests.support.goals import axis
 from tests.support.png import png_bytes
@@ -75,6 +76,7 @@ def full_run(
         file_bytes={"truncated.png": png_bytes()[:24]},
     )
     use(monkeypatch, source)
+    configure_analyst(target, monkeypatch)
     return evaluated(target)
 
 
@@ -101,6 +103,10 @@ def test_the_numeric_part_of_a_full_manifest_holds_no_free_text(
     numeric = {key: value for key, value in manifest.items() if key != "prose"}
     assert RUNTIME_TEXT not in json.dumps(numeric)
     assert RUNTIME_TEXT not in json.dumps(evaluation)
+    assert manifest["evaluator"]["kind"] == "pipeline"
+    for text in ANALYST_TEXTS:
+        assert text not in json.dumps(numeric)
+        assert text not in json.dumps(evaluation)
 
 
 def test_metrics_and_missing_evidence_are_numbers_in_the_numeric_part(

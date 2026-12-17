@@ -11,7 +11,6 @@ iteration is lost.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from collections.abc import Callable, Sequence
@@ -19,6 +18,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import ClassVar, Protocol
 
+import httpx
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.llm import StructuredOutputError, TransientCallError
 from clo.messages import IterationContext
@@ -32,12 +32,13 @@ from comfy_opt.core.chain_start import check_chain_start
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
-from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
-from comfy_opt.core.run_record import RunEvidence
+from comfy_opt.core.run_files import RunDirectory, append_audit, mint_run_id, validate_run_id
+from comfy_opt.core.run_record import AnalystSkipped, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
-from comfy_opt.evaluator import evaluate_run
+from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
+from comfy_opt.vision_analyst import ChatVisionAnalyst
 
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
 DEFAULT_OUTPUT_ROOT = "output"
@@ -58,13 +59,19 @@ def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
     return ComfyClient.connect(url)
 
 
-AUDIT_FILE = "trust_audit.jsonl"
 ROLE_TIERS = {
     "experiment_planner": "frontier",
     "patch_proposer": "frontier",
     "success_evaluator": "local",
     "failure_evaluator": "local",
+    "visual_analyst": "local",
 }
+
+
+def open_analyst_http(timeout_s: float) -> httpx.Client:
+    """The HTTP client the visual analyst calls its endpoint with; each request waits at most
+    `timeout_s` seconds."""
+    return httpx.Client(timeout=timeout_s)
 
 
 class ComfyRoleRunner:
@@ -127,15 +134,9 @@ class ComfyRoleRunner:
     def _audit(self, ctx: IterationContext, base_url: str, outcome: str) -> None:
         if ctx.output_dir is None:
             return
-        record = {
-            "role": self._role,
-            "endpoint": base_url,
-            "endpoint_tier": self._tier,
-            "outcome": outcome,
-        }
-        ctx.output_dir.mkdir(parents=True, exist_ok=True)
-        with (ctx.output_dir / AUDIT_FILE).open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record) + "\n")
+        append_audit(
+            ctx.output_dir, role=self._role, endpoint=base_url, tier=self._tier, outcome=outcome
+        )
 
 
 class ComfyOptPlatformAdapter(BasePlatformAdapter):
@@ -245,17 +246,47 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult:
         platform = PlatformConfig.model_validate(manifest.platform_config or {})
-        result = evaluate_run(
-            plugin_dir,
-            _evidence(output),
-            trusted_dir=_checkout_of(plugin_dir),
-            bimodality_threshold=platform.bimodality_threshold,
-        )
+        evidence = _evidence(output)
+        client: httpx.Client | None = None
+        try:
+            analyst: MediaCritic | AnalystSkipped
+            analyst, client = self._analyst(platform, Path(evidence.run_dir))
+            result = evaluate_run(
+                plugin_dir,
+                evidence,
+                analyst,
+                trusted_dir=_checkout_of(plugin_dir),
+                bimodality_threshold=platform.bimodality_threshold,
+                output_root=plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT),
+            )
+        finally:
+            if client is not None:
+                client.close()
         return EvaluationResult(
             aggregate_metrics=result.aggregate_metrics,
-            evaluator_version=result.manifest.evaluator.version,
-            details=dict(result.details),
+            evaluator_version=result.evaluator_version,
+            details={
+                **result.details,
+                "evidence_ref": result.evidence_ref,
+                "evaluator_version": result.evaluator_version,
+            },
         )
+
+    def _analyst(
+        self, platform: PlatformConfig, run_dir: Path
+    ) -> tuple[MediaCritic | AnalystSkipped, httpx.Client | None]:
+        """The analyst the configuration selects, with the HTTP client it owns, or the record of
+        why none runs: no `role_endpoints`, or an unset or empty key variable on the tier."""
+        if platform.role_endpoints is None:
+            return AnalystSkipped(reason="analyst_not_configured"), None
+        tier = ROLE_TIERS["visual_analyst"]
+        endpoint: RoleEndpoint = getattr(platform.role_endpoints, tier)
+        key = os.environ.get(endpoint.api_key_env)
+        if not key:
+            return AnalystSkipped(reason="analyst_key_missing", variable=endpoint.api_key_env), None
+        client = open_analyst_http(float(platform.analyst_timeout_s))
+        analyst = ChatVisionAnalyst(endpoint, key, tier=tier, client=client, audit_dir=run_dir)
+        return analyst, client
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
         """The failed run as phase, code, message and failed node, then the log capture."""

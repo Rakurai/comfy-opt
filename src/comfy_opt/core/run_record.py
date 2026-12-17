@@ -19,6 +19,8 @@ EVALUATOR_FAILED = "evaluator_failed"
 type Phase = Literal["submit", "runtime", "unreachable", "decode", "mcp"]
 type EvaluatorKind = Literal["stub", "pipeline"]
 type RunState = Literal["running", "complete", "failed"]
+type Detection = Literal["present", "absent", "not_judged"]
+DETECTIONS: tuple[Detection, ...] = get_args(Detection.__value__)
 type OutputStatus = Literal[
     "scored",
     "render_failed",
@@ -204,6 +206,7 @@ class OutputResult(_Record):
     width: int | None = None
     height: int | None = None
     scores: dict[str, float] | None = None
+    detections: dict[str, Detection] | None = None
     checks: tuple[CheckResult, ...] = ()
     dedupe_group: int | None = None
     metrics: ObjectiveMetrics | None = None
@@ -225,6 +228,14 @@ class EvaluatorInfo(_Record):
     version: str
     kind: EvaluatorKind
     components: EvaluatorComponents | None = None
+
+
+class AnalystSkipped(_Record):
+    """Why no analyst ran: it was not configured, or the variable holding its key was unset or
+    empty (`variable` names it, never its value)."""
+
+    reason: Literal["analyst_not_configured", "analyst_key_missing"]
+    variable: str | None = None
 
 
 class ManifestFailure(_Record):
@@ -260,3 +271,4 @@ class ResultsManifest(_Record):
     seed_detection: SeedDetection | None = None
     metrics: ObjectiveMetrics | None = None
     missing_evidence: dict[MissingEvidenceKind, int] = Field(default_factory=dict)
+    analyst_skipped: AnalystSkipped | None = None

@@ -189,7 +189,12 @@ def fake_models(**overrides: Any) -> FakeModels:
 
 
 def use_models(monkeypatch: pytest.MonkeyPatch, models: FakeModels) -> FakeModels:
+    """Mock the roles' client, and answer the visual analyst from a fake endpoint that scores
+    every axis 0.0, so the committed metrics read the same as before the analyst existed."""
+    from tests.support.analyst_endpoint import FakeAnalystEndpoint, use_analyst
+
     monkeypatch.setattr("clo.role_runner.get_openai_client", models.client)
+    use_analyst(monkeypatch, FakeAnalystEndpoint(score=0.0))
     return models
 
 
