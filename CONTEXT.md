@@ -179,7 +179,7 @@ The five deterministic image measures the **Plugin evaluator** takes from each d
 _Avoid_: "metric" alone for these — the primary metric and the aggregate metrics optimus reads are different things.
 
 **Evaluator identity**:
-The manifest's `evaluator` record `{version, kind, components}`: the pipeline version (`pipeline-1`), the kind (`stub` while the analyst is the stub scorer, `pipeline` once a real analyst scores) and the components that produced the scores (analyst implementation, its model and prompt version, metrics version). Identifiers only: never a base URL, a key or free text.
+The manifest's `evaluator` record `{version, kind, components}`: the pipeline version (`pipeline-1`), the kind (`stub` for the stub critic, `pipeline` otherwise, including a run no analyst judged; the historical `stub-1` version is the pre-identity stub) and the components that produced the scores (analyst implementation, its model and prompt version, metrics version). Identifiers only: never a base URL, a key or free text.
 
 **Missing evidence**:
 A per-output list of `{kind, target}` records naming evidence an output lacks. Kinds are closed: `replica_failed`, `analyst_not_configured`, `analyst_unavailable`, `analyst_malformed`, `not_judged`; `target` names the goal axis or element, or is null for the whole output. The manifest counts entries by kind. An unset local-tier key is reported as `analyst_not_configured`; `analyst_key_missing` is a run-level reason, not a kind.
