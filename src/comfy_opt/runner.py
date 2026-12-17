@@ -6,9 +6,11 @@ Emits raw evidence and interprets nothing. It never imports optimus; the adapter
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -17,10 +19,13 @@ from comfy_opt.core.assembler import (
     assemble_target,
     expected_outputs,
     graph_sha256,
-    seed_inputs,
+    read_template,
     wire_references,
 )
+from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.goal import PinnedInput
+from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.log_window import log_window
 from comfy_opt.core.media import probe_image
 from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
@@ -33,7 +38,9 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ReplicaEvidence,
     RunEvidence,
+    SeedStrategy,
 )
+from comfy_opt.core.seeds import SeedPlan, plan_seeds
 from comfy_opt.core.workflow_format import ApiWorkflow
 
 LOG_TAIL_LINES = 2000
@@ -45,6 +52,8 @@ class RunSource(Protocol):
     """What the runner asks of the ComfyUI facade."""
 
     def check_reachable(self) -> None: ...
+
+    def node_catalog(self, class_types: Collection[str]) -> NodeCatalog: ...
 
     def upload_reference(self, source: Path, name: str) -> str: ...
 
@@ -59,33 +68,48 @@ class RunSource(Protocol):
     def logs(self, max_lines: int = ...) -> str | None: ...
 
 
+@dataclass(frozen=True)
+class ReplicaSettings:
+    """What a run needs to render its seed replicas: how many, the chain seed (already resolved
+    from the override or the target's first commit) and the run identity the draws depend on."""
+
+    count: int
+    chain_seed: int
+    run_identity: str
+
+
 def run_evaluation(
     target: Path,
     source: RunSource,
     run: RunDirectory,
+    settings: ReplicaSettings,
     *,
     timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
     trusted_dir: Path | None = None,
     raise_when_unreachable: bool = True,
 ) -> RunEvidence:
-    """Run `target`'s current state once on ComfyUI and return what happened.
+    """Run `target`'s current state as seed replicas, one after another, and return what happened.
 
     Order: assemble and plan references from the files (a local fault raises and marks the run
-    failed), probe reachability (an unreachable ComfyUI raises `comfy_unreachable` before
-    anything is submitted, status `failed`), upload references and wire them, hash and submit,
-    wait, read the history, fetch and probe each expected output, then capture the log tail.
-    From the probe on, a ComfyUI-side fault is returned as evidence with its phase and status
-    `failed`; the status stays `running` on a clean run until the evaluator completes it.
+    failed), probe reachability once (an unreachable ComfyUI raises `comfy_unreachable` before
+    anything is submitted, status `failed`), read the node catalog (any fault falls back to seed
+    names), upload references once and wire them, then per replica write its seeds into a copy of
+    the graph, hash, submit, wait, read the history, fetch and probe each expected output. A
+    replica-level fault (runtime error, decode failure, missing output) stays on its replica and
+    the next one runs; a run-level fault (rejection, unreachability, a wait that runs out, an
+    upload failure, an unreadable answer) stops the run and is its failure. When no replica
+    decoded, the run's failure is the first replica's. The status stays `running` on a clean run
+    until the evaluator completes it.
 
     The sidecar is read from `trusted_dir` when given (a worktree has none). With
     `raise_when_unreachable` false, an unreachable probe is returned as evidence with phase
     `unreachable` instead of raised; the status is marked failed either way. The log capture is
-    the window between a tail read just before submission and one after the run.
+    the window between a tail read just before the first submission and one after the last run.
     """
     started = time.monotonic()
     _LOG.info("run %s started", run.run_id)
     try:
-        graph, plans = _prepare(target, trusted_dir)
+        graph, template, pins, plans = _prepare(target, trusted_dir)
     except ComfyOptError as error:
         run.write_status("failed", Failure(code=error.code, message=error.message))
         _LOG.warning("run %s failed locally (%s), %.1fs", run.run_id, error.code, _since(started))
@@ -98,11 +122,19 @@ def run_evaluation(
         if raise_when_unreachable:
             raise
         return _evidence(
-            run, graph, digest=None, prompt_id=None, references=[],
-            outputs=_missing_slots(list(expected_outputs(graph))),
-            failure=_fault(error), logs=None,
+            run, references=[], failure=_fault(error), logs=None,
+            replicas=[_unrun_replica(0, graph, {})],
         )  # fmt: skip
-    evidence = _execute(source, run, graph, plans, timeout_s)
+    plan = plan_seeds(
+        graph,
+        template,
+        _read_catalog(source, template),
+        pins,
+        settings.chain_seed,
+        settings.run_identity,
+        settings.count,
+    )
+    evidence = _execute(source, run, graph, plans, plan, timeout_s)
     if evidence.failure is not None:
         run.write_status("failed", evidence.failure)
         phase = evidence.failure.phase
@@ -118,9 +150,22 @@ def _since(started: float) -> float:
 
 def _prepare(
     target: Path, trusted_dir: Path | None
-) -> tuple[ApiWorkflow, tuple[ReferencePlan, ...]]:
-    """Assemble the graph and plan reference uploads; every fault here is local."""
-    return assemble_target(target, trusted_dir), plan_references(target, trusted_dir)
+) -> tuple[ApiWorkflow, ApiWorkflow, tuple[PinnedInput, ...], tuple[ReferencePlan, ...]]:
+    """Assemble the graph, read the template and pins, plan reference uploads; every fault here
+    is local."""
+    graph = assemble_target(target, trusted_dir)
+    pins = load_goal(target, trusted_dir).goal.pinned_inputs
+    return graph, read_template(target), pins, plan_references(target, trusted_dir)
+
+
+def _read_catalog(source: RunSource, template: ApiWorkflow) -> NodeCatalog | None:
+    """The catalog for the template's class types, or none when it cannot be read."""
+    class_types = {node.get("class_type", "") for node in template.values()}
+    try:
+        return source.node_catalog(class_types)
+    except ComfyOptError as error:
+        _LOG.warning("node catalog unreadable (%s); detecting seeds by name", error.code)
+        return None
 
 
 def _fault(error: ComfyOptError) -> Failure:
@@ -132,26 +177,44 @@ def _missing_slots(nodes: list[str]) -> tuple[OutputEvidence, ...]:
     return tuple(OutputEvidence(node_id=n, output_index=0, missing=True) for n in nodes)
 
 
+def _unrun_replica(
+    index: int,
+    graph: ApiWorkflow,
+    seeds: Mapping[str, int],
+    *,
+    digest: str | None = None,
+) -> ReplicaEvidence:
+    """A replica that produced nothing: every expected slot missing."""
+    return ReplicaEvidence(
+        index=index,
+        seeds=dict(seeds),
+        outputs=_missing_slots(list(expected_outputs(graph))),
+        graph_sha256=digest,
+    )
+
+
 def _evidence(
     run: RunDirectory,
-    graph: ApiWorkflow,
     *,
-    digest: str | None,
-    prompt_id: str | None,
     references: list[ReferenceRecord],
-    outputs: tuple[OutputEvidence, ...],
     failure: Failure | None,
     logs: str | None,
+    replicas: list[ReplicaEvidence],
+    prompt_id: str | None = None,
+    plan: SeedPlan | None = None,
 ) -> RunEvidence:
+    first = replicas[0]
     return RunEvidence(
         run_id=run.run_id,
         run_dir=str(run.path),
-        graph_sha256=digest,
+        graph_sha256=first.graph_sha256,
         prompt_id=prompt_id,
-        replicas=(ReplicaEvidence(index=0, seeds=seed_inputs(graph), outputs=outputs),),
+        replicas=tuple(replicas),
         references=tuple(references),
         failure=failure,
         logs=logs,
+        seed_strategy=None if plan is None else SeedStrategy(**plan.strategy.as_mapping()),
+        seed_detection=None if plan is None else plan.detection,
     )
 
 
@@ -160,65 +223,92 @@ def _execute(
     run: RunDirectory,
     graph: ApiWorkflow,
     plans: tuple[ReferencePlan, ...],
+    plan: SeedPlan,
     timeout_s: float,
 ) -> RunEvidence:
     expected = list(expected_outputs(graph))
-    nothing = _missing_slots(expected)
     references: list[ReferenceRecord] = []
     uploaded: dict[str, str] = {}
     try:
-        for plan in plans:
-            name = f"comfy-opt-{plan.sha256[:16]}{plan.path.suffix}"
-            stored = source.upload_reference(plan.path, name)
-            uploaded[plan.node_id] = stored
+        for ref_plan in plans:
+            name = f"comfy-opt-{ref_plan.sha256[:16]}{ref_plan.path.suffix}"
+            stored = source.upload_reference(ref_plan.path, name)
+            uploaded[ref_plan.node_id] = stored
             references.append(
                 ReferenceRecord(
-                    slot=plan.slot,
-                    node_id=plan.node_id,
-                    image=plan.image,
-                    sha256=plan.sha256,
+                    slot=ref_plan.slot,
+                    node_id=ref_plan.node_id,
+                    image=ref_plan.image,
+                    sha256=ref_plan.sha256,
                     uploaded_as=stored,
                 )
             )
     except ComfyOptError as error:
         return _evidence(
-            run, graph, digest=None, prompt_id=None, references=references,
-            outputs=nothing, failure=_fault(error), logs=None,
+            run, references=references, failure=_fault(error), logs=None,
+            replicas=[_unrun_replica(0, graph, plan.replicas[0])], plan=plan,
         )  # fmt: skip
-    graph = wire_references(graph, uploaded)
-    digest = graph_sha256(graph)
+    wired = wire_references(graph, uploaded)
     before = _read_tail(source)
-    try:
-        prompt_id = source.submit(graph)
-    except ComfyOptError as error:
-        rejected = error.code == "comfy_rejected"
-        refusal = (
-            Failure(phase="submit", code=error.code, message=error.message)
-            if rejected
-            else _fault(error)
-        )
-        return _evidence(
-            run, graph, digest=digest, prompt_id=None, references=references,
-            outputs=nothing, failure=refusal, logs=None,
+    replicas: list[ReplicaEvidence] = []
+    first_prompt: str | None = None
+    submitted = False
+    fatal: Failure | None = None
+    for index, seeds in enumerate(plan.replicas):
+        replica_graph = _with_seeds(wired, seeds)
+        digest = graph_sha256(replica_graph)
+        try:
+            prompt_id = source.submit(replica_graph)
+        except ComfyOptError as error:
+            rejected = error.code == "comfy_rejected"
+            fatal = (
+                Failure(phase="submit", code=error.code, message=error.message)
+                if rejected
+                else _fault(error)
+            )
+            replicas.append(_unrun_replica(index, graph, seeds, digest=digest))
+            break
+        submitted = True
+        first_prompt = first_prompt or prompt_id
+        outputs = _missing_slots(expected)
+        failure: Failure | None
+        try:
+            outcome = source.await_completion(prompt_id, timeout_s=timeout_s)
+        except ComfyOptError as error:
+            failure, fatal_here = _fault(error), True
+        else:
+            failure, fatal_here = _outcome_failure(outcome), False
+            if failure is None:
+                outputs, failure, fatal_here = _collect(source, run, index, prompt_id, expected)
+        if fatal_here:
+            fatal = failure
+            failure = None
+        replicas.append(
+            ReplicaEvidence(
+                index=index, seeds=dict(seeds), outputs=outputs, graph_sha256=digest,
+                failure=failure,
+            )
         )  # fmt: skip
-
-    outputs = nothing
-    failure: Failure | None
-    try:
-        outcome = source.await_completion(prompt_id, timeout_s=timeout_s)
-    except ComfyOptError as error:
-        failure = _fault(error)
-    else:
-        failure = _outcome_failure(outcome)
-        if failure is None:
-            outputs, failure = _collect(source, run, prompt_id, expected)
+        if fatal is not None:
+            break
+    if fatal is None and not any(o.decoded for r in replicas for o in r.outputs):
+        fatal = replicas[0].failure
     logs = None
-    if failure is None or failure.phase != "unreachable":
+    if submitted and (fatal is None or fatal.phase != "unreachable"):
         logs = _capture_logs(source, run, before)
     return _evidence(
-        run, graph, digest=digest, prompt_id=prompt_id, references=references,
-        outputs=outputs, failure=failure, logs=logs,
+        run, references=references, failure=fatal, logs=logs, replicas=replicas,
+        prompt_id=first_prompt, plan=plan,
     )  # fmt: skip
+
+
+def _with_seeds(graph: ApiWorkflow, seeds: Mapping[str, int]) -> ApiWorkflow:
+    """A copy of `graph` with each `"<node_id>.<key>"` in `seeds` set to its value."""
+    seeded: ApiWorkflow = copy.deepcopy(graph)
+    for name, value in seeds.items():
+        node_id, key = name.split(".", 1)
+        seeded[node_id]["inputs"][key] = value
+    return seeded
 
 
 def _outcome_failure(outcome: RunOutcome) -> Failure | None:
@@ -250,12 +340,13 @@ def _capture_logs(source: RunSource, run: RunDirectory, before: str | None) -> s
 
 
 def _collect(
-    source: RunSource, run: RunDirectory, prompt_id: str, expected: list[str]
-) -> tuple[tuple[OutputEvidence, ...], Failure | None]:
+    source: RunSource, run: RunDirectory, replica: int, prompt_id: str, expected: list[str]
+) -> tuple[tuple[OutputEvidence, ...], Failure | None, bool]:
+    """The replica's outputs, its failure, and whether that failure is run-level."""
     try:
         refs = source.run_outputs(prompt_id)
     except ComfyOptError as error:
-        return _missing_slots(expected), _fault(error)
+        return _missing_slots(expected), _fault(error), True
     outputs: list[OutputEvidence] = []
     for node_id in expected:
         node_refs = [ref for ref in refs if ref.node_id == node_id]
@@ -263,12 +354,12 @@ def _collect(
             outputs.append(OutputEvidence(node_id=node_id, output_index=0, missing=True))
         for index, ref in enumerate(node_refs):
             try:
-                outputs.append(_retain(source, run, ref, index))
+                outputs.append(_retain(source, run, replica, ref, index))
             except ComfyUnreachableError as error:
                 reached = {o.node_id for o in outputs}
                 pending = [n for n in expected if n not in reached]
                 outputs.extend(_missing_slots(pending))
-                return tuple(outputs), _fault(error)
+                return tuple(outputs), _fault(error), True
             except ComfyOptError as error:
                 outputs.append(
                     OutputEvidence(
@@ -278,15 +369,17 @@ def _collect(
     retained = [o for o in outputs if not o.missing]
     if not retained:
         message = "the run succeeded but no expected output could be retrieved"
-        return tuple(outputs), Failure(phase="mcp", message=message)
+        return tuple(outputs), Failure(phase="mcp", message=message), False
     if not any(o.decoded for o in retained):
         message = f"no output decoded: {retained[0].error or 'unreadable image'}"
-        return tuple(outputs), Failure(phase="decode", message=message)
-    return tuple(outputs), None
+        return tuple(outputs), Failure(phase="decode", message=message), False
+    return tuple(outputs), None, False
 
 
-def _retain(source: RunSource, run: RunDirectory, ref: OutputRef, index: int) -> OutputEvidence:
-    saved = source.fetch_output(ref, run.output_dir(0, ref.node_id, index))
+def _retain(
+    source: RunSource, run: RunDirectory, replica: int, ref: OutputRef, index: int
+) -> OutputEvidence:
+    saved = source.fetch_output(ref, run.output_dir(replica, ref.node_id, index))
     probe = probe_image(saved)
     return OutputEvidence(
         node_id=ref.node_id,

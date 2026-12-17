@@ -250,7 +250,7 @@ def test_a_graph_comfyui_rejects_during_an_iteration_takes_the_same_path_with_ph
     def rejection() -> Exception:
         return ComfyOptError("comfy_rejected", "ComfyUI rejected the workflow")
 
-    use_comfyui(monkeypatch, SourceThatFailsFrom("submit", 2, rejection))
+    use_comfyui(monkeypatch, SourceThatFailsFrom("submit", 5, rejection))
     models = use_models(monkeypatch, fake_models())
 
     result = optimize(target)

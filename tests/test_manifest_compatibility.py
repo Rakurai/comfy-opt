@@ -15,7 +15,9 @@ import pytest
 
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.run_record import LAYOUT_VERSION, ResultsManifest, RunStatus
-from tests.support.checks import fresh_target
+from tests.support.checks import add_node, fresh_target, write_goal
+from tests.support.goals import axis
+from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluated, use
 
@@ -60,10 +62,18 @@ def full_run(
     monkeypatch.delenv("COMFYUI_URL", raising=False)
     monkeypatch.delenv("COMFY_OPT_RUN_ID", raising=False)
     target = fresh_target(tmp_path)
+    write_goal(target, axes=[axis("adherence", 1), axis("realism", 1)])
+    for node_id in ("20", "21"):
+        add_node(target, node_id, "SaveImage", {"filename_prefix": "x"})
     error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError", False)
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
-    use(monkeypatch, FakeRunSource(outcomes=outcomes))
+    source = FakeRunSource(
+        outcomes=outcomes,
+        outputs={"9": ("good.png",), "20": ("truncated.png",), "21": ()},
+        file_bytes={"truncated.png": png_bytes()[:24]},
+    )
+    use(monkeypatch, source)
     return evaluated(target)
 
 

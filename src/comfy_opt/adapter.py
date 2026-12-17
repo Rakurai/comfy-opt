@@ -35,8 +35,9 @@ from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, Role
 from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
+from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import evaluate_run
-from comfy_opt.runner import RunSource, run_evaluation
+from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
 
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
 DEFAULT_OUTPUT_ROOT = "output"
@@ -184,16 +185,17 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             root = plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
             run_dir = RunDirectory.create(root, run_id)
             return self._run(
-                plugin_dir, platform, run_dir, trusted_dir=None, raise_unreachable=True
-            )
+                plugin_dir, platform, run_dir, STANDALONE_RUN_IDENTITY,
+                trusted_dir=None, raise_unreachable=True,
+            )  # fmt: skip
         chain_start = not self._chain_started
         self._chain_started = True
         if chain_start:
             check_chain_start(plugin_dir, platform, config.output_dir, os.environ)
         run_dir = RunDirectory.claim(config.output_dir)
         return self._run(
-            plugin_dir, platform, run_dir, trusted_dir=_checkout_of(plugin_dir),
-            raise_unreachable=chain_start,
+            plugin_dir, platform, run_dir, config.output_dir.name,
+            trusted_dir=_checkout_of(plugin_dir), raise_unreachable=chain_start,
         )  # fmt: skip
 
     def _run(
@@ -201,17 +203,24 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         plugin_dir: Path,
         platform: PlatformConfig,
         run_dir: RunDirectory,
+        run_identity: str,
         *,
         trusted_dir: Path | None,
         raise_unreachable: bool,
     ) -> RunnerOutput:
         url = self._url(platform)
+        settings = ReplicaSettings(
+            count=platform.seed_replicas,
+            chain_seed=_chain_seed(plugin_dir, platform.chain_seed),
+            run_identity=run_identity,
+        )
         with self._connect(url) as source:
             try:
                 evidence = run_evaluation(
                     plugin_dir,
                     source,
                     run_dir,
+                    settings,
                     timeout_s=float(platform.run_timeout_s),
                     trusted_dir=trusted_dir,
                     raise_when_unreachable=raise_unreachable,
@@ -282,6 +291,23 @@ def _checkout_of(plugin_dir: Path) -> Path | None:
     if done.returncode != 0:
         raise ComfyOptError("git_failed", f"git rev-parse failed: {done.stderr.strip()}")
     return Path(done.stdout.strip()).parent
+
+
+def _chain_seed(plugin_dir: Path, override: int | None) -> int:
+    """The chain seed: the configured override, otherwise derived from the target's first commit."""
+    if override is not None:
+        return chain_seed("", override)
+    command = ["git", "-C", str(plugin_dir), "rev-list", "--max-parents=0", "HEAD"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise ComfyOptError("git_failed", f"git rev-list failed: {error}") from error
+    if done.returncode != 0:
+        raise ComfyOptError("git_failed", f"git rev-list failed: {done.stderr.strip()}")
+    roots = done.stdout.split()
+    if not roots:
+        raise ComfyOptError("git_failed", "git rev-list found no first commit")
+    return chain_seed(roots[-1])
 
 
 def _evidence(output: RunnerOutput) -> RunEvidence:

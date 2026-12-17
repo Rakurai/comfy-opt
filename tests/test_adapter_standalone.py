@@ -216,7 +216,7 @@ def test_the_run_timeout_comes_from_platform_config_with_a_default(
     assert evaluate(target).exit_code == 0
 
     assert source.timeouts[0] == 123.5
-    assert source.timeouts[1] == PlatformConfig().run_timeout_s
+    assert source.timeouts[-1] == PlatformConfig().run_timeout_s
     assert PlatformConfig().run_timeout_s > 0
 
 
@@ -281,7 +281,7 @@ def test_the_runner_output_is_strings_with_the_logs_on_stdout_and_exit_code_by_f
         outputs.append(adapter.run(target, manifest, config))
     ok, bad = outputs
 
-    assert (ok.exit_code, ok.stdout, ok.stderr) == (0, "line one", None)
+    assert (ok.exit_code, ok.stdout, ok.stderr) == (0, "\n".join(["line one"] * 4), None)
     assert (bad.exit_code, bad.stdout) == (1, None)
     assert all(isinstance(v, str) for v in ok.artifacts.values())
     assert {"run", "replicas"} <= set(ok.artifacts) and "comfy_error" not in ok.artifacts
