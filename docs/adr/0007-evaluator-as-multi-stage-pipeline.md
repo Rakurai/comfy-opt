@@ -1,5 +1,7 @@
 # Evaluator is a multi-stage pipeline with a sidecar-derived Output transform at the trust boundary
 
+*Status.* Superseded in part. ADR-0017 makes the runner and evaluator adapter modules, so `runner.py` and `evaluator.py` below name those modules. ADR-0018 governs the VisualAnalyst's client and failure handling, and the shipped analyst is a single-call chat-vision implementation, not `ContactSheetVLMAnalyst`. The delivered stages are the runner, objective metrics, the analyst, aggregation and result assembly for images. Frame sampling, cross-segment analysis, the contact-sheet and ViT analysts, segment policy and the Output transform are pending design.
+
 The evaluation chain is not a single agent and not a single script. It is an ordered pipeline of stages, split across the **two-script plugin contract** (`runner.py` + `evaluator.py`) and configured via `manifest.platform_config`:
 
 **`runner.py`** (produces `RunnerOutput`):

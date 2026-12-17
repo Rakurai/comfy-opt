@@ -4,36 +4,19 @@ This is a reference for working with the upstream project comfy-opt depends on, 
 
 ## The pin
 
-ADR-0008 owns the pin: `comfyui-mcp@0.52.208`, the release this primer was verified against. Earlier releases had a different tool surface. The surface changed incompatibly:
+The server version used to verify this reference was `comfyui-mcp@0.52.208`. Earlier releases had a different tool surface. The surface changed incompatibly:
 
 - 0.49.0 made a compact three-meta-tool surface (`list_tools`, `describe_tool`, `call_tool`) the default and began folding tools into action-parameterized ones.
 - 0.50.0 finished the consolidation (roughly 143 tools into about 37) and restored the full surface as the default, with `--compact` as the opt-in.
 - Every retired name is kept in a ledger. Calling one returns an error naming its replacement action instead of failing as an unknown tool, so a stale facade fails loudly, not silently.
 
-Moving a facade across such a change is a facade change, not a constant change; the mapping is below.
+Moving a facade across such a change is a facade change, not a constant change; verify each operation against the release in use.
 
 The plugin does not honor any pin. Its launcher runs a global `comfyui-mcp` install if present and otherwise `npx -y comfyui-mcp` with no version, so a plugin session inspects latest, not whatever comfy-opt pins.
 
-## Tool mapping for the facade
+## Reading the upstream surface
 
-The facade is the only code that names these. The middle column is the retired name a not-yet-rebased facade still uses; the right column is the pinned surface.
-
-| Need | Retired name | Current |
-| --- | --- | --- |
-| Submit an API workflow | `enqueue_workflow` | `enqueue_workflow` with `action:"enqueue"` |
-| ComfyUI graph-shape check | `validate_workflow` | `create_workflow` with `action:"validate"` |
-| Node catalog entry | `get_node_info` | `create_workflow` with `action:"node_info"` |
-| One job's state | `get_job_status` | `queue` with `action:"status"` |
-| Queue contents | `get_queue` | `queue` with `action:"list"` |
-| Interrupt the running job | `cancel_job` | `queue` with `action:"cancel"` |
-| Clear pending jobs | `clear_queue` | `queue` with `action:"clear"` |
-| Run history and outputs | `get_history` | `get_history` with `action:"list"`; `action:"diagnose"` explains a failed run |
-| Runtime logs | `get_logs` | `get_system_stats` with `action:"logs"` |
-| Connectivity and health | `get_system_stats` | `get_system_stats` with `action:"stats"` or `"health"` |
-| Installed models | `list_local_models` | `list_local_models` with `action:"list"` |
-| Upload a reference image | `upload_image` | `upload_image` with `action:"image"` |
-| Fetch an output file | `get_image` | `get_image` with `action:"get"` and a `save_dir` |
-| Saved workflow, API form | `get_workflow` (`format=api`) | `get_workflow` with `action:"get"` or `"strip"` |
+The server supports more actions than the facade permits. The facade's operation registry determines its restricted tool and action lists. In particular, upstream graph validation, queue listing, cancellation and clearing do not imply access through the adapter. Historical tool names in older examples may now name actions under a different tool.
 
 `list_nodes` never existed. `analyze_workflow` became `get_workflow` with `action:"analyze"` and still reads a saved library file; `get_workflow` with `action:"query"` and `graph` takes an inline graph.
 
@@ -45,7 +28,7 @@ The facade is the only code that names these. The middle column is the retired n
 
 **Node catalog.** `node_type` is a case-insensitive substring filter, not an exact match. The default response is a structural summary with a different shape from raw `/object_info` (enums collapsed to a count, names under `input_required`). `verbose:true` returns raw entries keyed by node name with `input`, `input_order` and tooltips, which is the shape the current parser reads. More than 20 matches returns a name list only, even when verbose; a filter such as `VAEDecode` matched 11 nodes and `KSampler` 15, so short class names that substring-match many custom nodes can fall over the cap. `refresh:true` discards the server's memoized snapshot, needed after ComfyUI is restarted outside the server or models are added out of band. Recorded live on 2026-12-15 (the re-recorded fixture holds an over-cap listing and the no-match prose): a filter with no match returns the prose `No nodes found matching "<filter>"`, not JSON; a verbose answer is one JSON object keyed by node name, and a filter returns every substring match, so `KSampler` also returns `KSamplerAdvanced` and `KSamplerSelect`; over the cap the answer is a JSON object `{count, nodes:[{name, display_name, category, description}], hint}` with no input definitions. An exact class type that substring-matches more than 20 nodes therefore cannot be resolved by this call, because the filter is the name itself. Unverified: whether every class type in a real template resolves under the cap; the smoke import resolved the imported t2i template's types.
 
-**Submission and job state.** Read from the pinned release's source, not yet exercised live: `enqueue_workflow` `action:"enqueue"` takes the API graph as `workflow` and returns JSON `{status:"enqueued", prompt_id, queue_remaining}`, plus `rejected_outputs` when ComfyUI accepted the request but rejected some outputs. `queue` `action:"status"` takes `prompt_id` and returns JSON with `running`, `pending` and `done` booleans and, once done, `status_str`.
+**Submission and job state.** Fixed-seed submission and completion have been exercised live. The full response shapes below come from the pinned source, including the unverified partial-rejection case. `enqueue_workflow` `action:"enqueue"` takes the API graph as `workflow` and returns JSON `{status:"enqueued", prompt_id, queue_remaining}`, plus `rejected_outputs` when ComfyUI accepted the request but rejected some outputs. `queue` `action:"status"` takes `prompt_id` and returns JSON with `running`, `pending` and `done` booleans and, once done, `status_str`.
 
 **Job state.** `queue` `action:"status"` returns `done:false` with `found:false` when ComfyUI has no record, for example after a restart; that is not a completion. It also returns `text_outputs` for text-preview nodes. Outputs of image jobs come from `get_history` `action:"list"`. Video nodes such as VideoHelperSuite may not register in history, and `get_image` `action:"list_outputs"` is only authoritative on a local ComfyUI.
 
@@ -83,7 +66,7 @@ Read from the pinned release's source (`src/tools/tool-surface-filter.ts`), not 
 
 ## The plugin
 
-The plugin is a Claude Code convenience layer for a person or Claude session driving ComfyUI. comfy-opt's optimus roles do not run inside Claude Code and never load it. The plugin matters for three reasons: its skills are the source of the vendored domain content, its server launch differs from the facade's, and its hooks and agents affect any Claude Code session that has it installed, including smoke-test sessions.
+The plugin is a Claude Code convenience layer for a person or Claude session driving ComfyUI. comfy-opt's optimus roles do not run inside Claude Code and never load it. The plugin matters for three reasons: its skills are candidates for future domain guidance, its server launch differs from the facade's, and its hooks and agents affect any Claude Code session that has it installed, including smoke-test sessions.
 
 **Layout.** The plugin directory holds a manifest (name `comfy`, version 0.1.0, independent of the server version), an MCP config, `commands/`, `skills/`, `agents/`, `hooks/` and `scripts/`. In Claude Code the server appears as `plugin:comfy:comfyui` with tools named `mcp__plugin_comfy_comfyui__<tool>`. The plugin launches the server with `--full`. A separate `plugin:comfy:civitai` server (Civitai's official MCP) is a different project with account-affecting tools, such as posting and messaging; ignore it for comfy-opt.
 
@@ -105,7 +88,6 @@ The repository's single `LICENSE` is MIT and there is no nested license file. So
 
 - Every class type in the shipped templates resolves through `node_info` with `verbose:true` under the 20-match cap, or the facade needs a fallback.
 - `get_workflow` with `action:"strip"` on subgraphs, group nodes, a missing node type, and with ComfyUI unreachable.
-- `list_local_models` `action:"list"` answers in the documented heading-and-bullet text on a real install, and `get_system_stats` `action:"stats"` answers a tool error with ComfyUI unreachable (the scaffold check's live test).
-- The graph-shape check's markdown is stable enough to parse, or the facade should treat it as advisory text only.
-- The facade works end to end on a live server under `COMFYUI_MCP_TOOL_ALLOW` and `COMFYUI_MCP_TOOL_ACTION_ALLOW`: a listed pair that the server withholds, or a tool it fails to register, shows as `comfy_action_withheld` or an unreachable ComfyUI in the live optimization check.
-- The source-read answers above against a live run: the rejection envelope, the history markdown, `get_image` saving into the requested directory, the upload's stored name (and a repeat upload of the same name), and `logs` when `/internal/logs` is unavailable. The standalone-evaluation live check records them.
+- Determine whether graph-check markdown is stable enough for parsing.
+- Verify that the restricted server withholds an excluded action. The live standalone run exercised allowed operations. It cannot establish denial of excluded operations.
+- Verify the stored name on upload and repeat upload, the log window and prefix, and log behavior without `/internal/logs`. Confirm the treatment of unreadable successful enqueue responses without risking duplicate work.

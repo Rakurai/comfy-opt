@@ -4,6 +4,8 @@ Surfaces under `surfaces/*.yaml` key entries by ComfyUI node ID. The proposer is
 
 The rule: **surviving nodes keep their original IDs; new nodes get fresh non-colliding IDs; removed nodes have their surface entries dropped in the same commit.** Re-numbering a surviving node is a proposer-check-blockable error (the **Proposer precheck** flags it). The proposer is the one responsible — neither the assembler nor decomposition runs after a structural edit.
 
+*Delivery status.* The rule is the approved design; the precheck that enforces it is pending design, so nothing yet verifies it.
+
 The **Proposer precheck** verifies the rule against `git diff <parent>..HEAD`: any node ID present in both `template.json@parent` and `template.json@HEAD` must refer to the same `class_type` (proxy for "same node"); any surface entry whose node ID was deleted from `template.json` must also be deleted; any surface entry whose node ID is new must point at a node that exists in `template.json@HEAD`.
 
 ## Why

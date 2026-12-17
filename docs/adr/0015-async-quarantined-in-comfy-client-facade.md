@@ -14,7 +14,7 @@ Quarantine all async inside the `comfy_client` facade. The facade owns **one per
 
 Everything upstream — `runner.py`, `evaluator.py`, the prechecks, `adapter.run`, `adapter.evaluate` — is ordinary synchronous Python. `adapter.run` blocks optimus's executor thread, exactly as optimus expects. No portal, no async/sync straddle anywhere except inside the one genuinely-async seam.
 
-The VisualAnalyst's VLM `typed_call` (optimus's own async primitive, used inside `evaluate`) rides the same facade thread rather than spinning up a second loop.
+The VisualAnalyst's VLM `typed_call` (optimus's own async primitive, used inside `evaluate`) rides the same facade thread rather than spinning up a second loop. *Superseded by ADR-0018:* the analyst's client is synchronous, owns no event loop and does not use the facade thread.
 
 ## Considered alternatives
 

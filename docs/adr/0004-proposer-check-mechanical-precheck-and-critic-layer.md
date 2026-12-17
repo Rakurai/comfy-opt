@@ -1,5 +1,7 @@
 # Proposer check has a mechanical Proposer precheck + advisory Proposer critic layer
 
+*Delivery status.* The decision stands as design. Neither layer is delivered by the published software, and the proposer check is pending redesign against optimus's SDK-native loop.
+
 The patch proposer is gated by a **Proposer check** (per CONTEXT.md and ADR-0011) — not a peer role, but the proposer's check stage. Two layers:
 
 1. **Proposer precheck** (`adapter.proposer_precheck`) — deterministic; builds internal `ComfyObjection`s for the categorical rules (`frozen_key_touched`, `freeze_list_drift`, `node_id_renumbered`, `surface_template_inconsistency`) and down-projects them to optimus's wire `ProposerCheckObjection = {severity, message}` (ADR-0016). Floor: **any** non-empty objection re-feeds the proposer — the gate is binary, severity does not tier (optimus has no severity-based routing).

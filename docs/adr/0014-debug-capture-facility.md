@@ -2,6 +2,8 @@
 
 The trust audit log (ADR-0013) records *that* an LLM call happened, on *which endpoint tier*, and *whether its output was scrubbed*. It does not record *what* was sent or *what came back*. For investigating model fit — "the success_evaluator is failing schema 30% of the time, why?" — we need the prompt and the raw output, not just retry counts.
 
+*Delivery status.* Accepted design, not delivered: the published software has no capture code and no `debug` policy key. ADR-0018 removes the VisualAnalyst from the `typed_call` sites below; capture for the analyst, which has its own client, is pending design.
+
 This ADR specifies the debug-capture facility: per-role opt-in capture of full prompt + raw pre-`post_process` model output, written to disk for offline inspection.
 
 ## The mechanism

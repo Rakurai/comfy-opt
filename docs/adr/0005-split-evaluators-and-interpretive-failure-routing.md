@@ -5,7 +5,7 @@ The comfy-opt iteration uses two LLM agent roles selected by a deterministic rou
 - **Success evaluator** (`has_comparable_output == True`): reads the **plugin evaluator**'s `EvaluationResult` (per-axis scores, per-segment scores, detected elements, etc.) plus prior history. Produces optimus's `SuccessAnalysis` (`lesson` + `success_summary` prose — ADR-0016); axis-level strengths/weaknesses/preservation are prompt-shaped prose + `details`, not typed fields. Outcome: `success`.
 - **Failure evaluator** (`has_comparable_output == False`): reads ComfyUI rejection messages, runtime logs, missing-output evidence, and partial artifacts. Produces structured analysis **with a routing decision** (`repair_target`).
 
-Naming reflects the two-stage evaluation chain: the **plugin evaluator** (`evaluator.py`) is deterministic and emits structured insight; the **agent evaluator** (success or failure) is the LLM stage that produces the commit envelope. The two-script plugin contract (`runner.py` + `evaluator.py`) mirrors the agent split.
+Naming reflects the two-stage evaluation chain: the **plugin evaluator** (`evaluator.py`) combines deterministic measurements with model judgments and emits structured insight; the **agent evaluator** (success or failure) is the LLM stage that produces the commit envelope. The two-script plugin contract (`runner.py` + `evaluator.py`) mirrors the agent split. *Superseded by ADR-0017:* the runner and evaluator are adapter modules, not scripts in a target; the two stages and the agent split are unchanged.
 
 The failure evaluator's `repair_target` is the **single discriminator** between two failure paths:
 

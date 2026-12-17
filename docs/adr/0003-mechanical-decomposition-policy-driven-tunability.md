@@ -15,7 +15,7 @@ What the optimizer is **allowed to change** is a separate, user-owned decision: 
 
 ## Consequences
 
-- The validator (separately, ADR-0004) enforces freezes at the key level inside surface yaml *and* on `template.json` — frozen keys can't be evaded by lifting a value out of yaml into the template. The validator inspects `git diff` against the iteration's parent commit (per the no-patch model in `optimus/docs/no-patch.PRD.md`).
+- The validator (separately, ADR-0004; pending design, so no enforcement is delivered) enforces freezes at the key level inside surface yaml *and* on `template.json` — frozen keys can't be evaded by lifting a value out of yaml into the template. The validator inspects `git diff` against the iteration's parent commit (per the no-patch model in `optimus/docs/no-patch.PRD.md`).
 - One node, one surface file — decomposition partitions nodes across surface files; same node ID does not appear in two files.
 - Structural mutations to `template.json` must keep surfaces in sync: new nodes' value-shaped inputs get added to the appropriate surface file; removed nodes get pruned. The proposer is responsible; the validator checks.
 - Re-decomposition mid-chain is a one-shot tool, not an automatic step. Running `comfy-opt decompose` on an experiment with chain history is allowed but undefined for prior history.

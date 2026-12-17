@@ -4,6 +4,8 @@ Some content flowing through a comfy-opt chain is confidential — proprietary p
 
 The naive resolution — propagate a `trusted` boolean through the chain, declare `accepts_trusted` per endpoint, and run a pre-call wire check that halts on mismatch — was **rejected**. Optimus has no carrier for such a flag (`IterationContext`, `RunnerOutput`, `EvaluationResult` carry no trust bit; `RoleRunner.run_role` receives no trust argument) and no halt class a bespoke trust exception could cleanly use. More importantly, the machinery is unnecessary: trust is decidable **structurally** and **by role identity**, with no runtime flag at all.
 
+*Delivery status.* Delivered: handles, the sidecar and goal partition, assembler substitution, endpoint selection by role identity, and an audit line holding role, endpoint, tier and outcome. Pending design: the Output transform, the generated `trusted-content` skill, the audit fields for scrubbing and retries, and the partition hash. The scripts named `runner.py` below are the adapter's runner module (ADR-0017).
+
 ## The mechanism: handles + sidecar
 
 Confidential **values** are extracted to a sidecar — `goal.trusted.yaml` — that is `.gitignore`d by default and never enters chain history. The decomposed workflow and the non-trusted goal carry only **references** to those values. The frontier roles see references; they never hold the content, so there is nothing for them to leak. This is a structural property ("the content was never in their context"), not an output-checking contract.

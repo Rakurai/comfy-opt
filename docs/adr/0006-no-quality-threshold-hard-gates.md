@@ -1,5 +1,7 @@
 # No quality-threshold hard gates
 
+*Historical examples.* The rejection of quality thresholds stands. ADR-0012 supersedes the failure names below. The runner records execution phases. ADR-0018 treats analyst unavailability as missing evidence and ADR-0019 preserves output checks as evidence. The output transform remains a proposal.
+
 An earlier framing proposed hard quality gates — missing primary subject, forbidden content present, minimum semantic alignment, minimum temporal consistency, etc. — failures of any of which would zero out fitness or veto the result.
 
 We reject the quality-threshold gates. The router-side question is **"do we have comparable output?"** — not "is the output good enough?" comfy-opt's `has_comparable_output(runner_output) -> bool` returns `True` whenever ComfyUI accepted the workflow, queue ran to completion, and all expected artifacts exist and decode cleanly; quality — even very low quality — yields a `True` here and a corresponding `success` commit. Low-fitness `success` commits remain available to the planner and memory.
