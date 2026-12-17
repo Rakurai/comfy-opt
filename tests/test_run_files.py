@@ -23,7 +23,12 @@ from comfy_opt.core.run_record import (
     LAYOUT_VERSION,
     EvaluatorInfo,
     Failure,
+    ManifestFailure,
+    OutputIdentity,
+    OutputResult,
+    ReplicaResult,
     ResultsManifest,
+    SeedStrategy,
 )
 
 
@@ -152,6 +157,34 @@ def test_manifest_round_trips_through_its_file(tmp_path: Path) -> None:
 
     written = (run.path / MANIFEST_FILE).read_text()
     assert ResultsManifest.model_validate_json(written) == a_manifest()
+
+
+def test_the_additive_manifest_fields_round_trip_through_its_file(tmp_path: Path) -> None:
+    run = RunDirectory.create(tmp_path, "r1")
+    output = OutputResult(
+        identity=OutputIdentity(run_id="r1", replica_index=0, node_id="9", output_index=0),
+        status="scored",
+        dedupe_group=2,
+    )
+    replica = ReplicaResult(
+        replica_index=0,
+        seeds={"3.seed": 7},
+        outputs=(output,),
+        graph_sha256="h" * 64,
+        failure=ManifestFailure(phase="runtime", code="oom"),
+    )
+    manifest = a_manifest().model_copy(
+        update={
+            "replicas": (replica,),
+            "seed_strategy": SeedStrategy(label="goal_pinned", source="goal_pin"),
+            "seed_detection": "catalog",
+        }
+    )
+
+    run.write_manifest(manifest)
+
+    written = (run.path / MANIFEST_FILE).read_text()
+    assert ResultsManifest.model_validate_json(written) == manifest
 
 
 def test_each_output_slot_has_its_own_created_directory_inside_the_run(tmp_path: Path) -> None:

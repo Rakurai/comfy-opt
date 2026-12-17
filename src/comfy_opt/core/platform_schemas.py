@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field
 from comfy_opt.core.policy import TuningPolicy
 
 DEFAULT_RUN_TIMEOUT_S = 900.0
+DEFAULT_SEED_REPLICAS = 4
+DEFAULT_BIMODALITY_THRESHOLD = 0.3
+DEFAULT_ANALYST_TIMEOUT_S = 120
 
 
 class RoleEndpoint(BaseModel):
@@ -44,6 +47,9 @@ class RoleEndpoints(BaseModel):
 class PlatformConfig(BaseModel):
     """`output_root` is resolved against the target when relative and defaults to `output/`;
     `run_timeout_s` bounds the wait for one run, in seconds.
+    `seed_replicas` is the number of replicas per evaluation, `chain_seed` overrides the derived
+    chain seed, and `bimodality_threshold` is the instability flag cutoff in (0, 1].
+    `analyst_timeout_s` bounds one visual-analyst request, in seconds.
     `role_endpoints` is optional here and required only by `clo optimize` at chain start."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -52,6 +58,12 @@ class PlatformConfig(BaseModel):
     output_root: str | None = None
     run_timeout_s: StrictInt | StrictFloat = Field(default=DEFAULT_RUN_TIMEOUT_S, gt=0)
     role_endpoints: RoleEndpoints | None = None
+    seed_replicas: StrictInt = Field(default=DEFAULT_SEED_REPLICAS, ge=1)
+    chain_seed: StrictInt | None = None
+    bimodality_threshold: StrictInt | StrictFloat = Field(
+        default=DEFAULT_BIMODALITY_THRESHOLD, gt=0, le=1
+    )
+    analyst_timeout_s: StrictInt | StrictFloat = Field(default=DEFAULT_ANALYST_TIMEOUT_S, gt=0)
 
 
 class PlatformPolicy(BaseModel):

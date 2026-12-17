@@ -7,9 +7,9 @@ They carry a layout version and change additively only after the first release.
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from comfy_opt.core.errors import ComfyOptError
 
@@ -17,7 +17,10 @@ LAYOUT_VERSION = 1
 EVALUATOR_FAILED = "evaluator_failed"
 
 type Phase = Literal["submit", "runtime", "unreachable", "decode", "mcp"]
+type EvaluatorKind = Literal["stub", "pipeline"]
 type RunState = Literal["running", "complete", "failed"]
+type Detection = Literal["present", "absent", "not_judged"]
+DETECTIONS: tuple[Detection, ...] = get_args(Detection.__value__)
 type OutputStatus = Literal[
     "scored",
     "render_failed",
@@ -62,12 +65,40 @@ class OutputEvidence(_Record):
     height: int | None = None
     error: str | None = None
     missing: bool = False
+    rendered_run_id: str | None = None
+    """The run that rendered this file, when it is not the run being evaluated (re-scoring)."""
 
 
 class ReplicaEvidence(_Record):
+    """One replica's raw evidence. `graph_sha256` is the hash of the graph this replica
+    submitted; `failure` is a replica-level fault that left the other replicas to run."""
+
     index: int
     seeds: dict[str, int]
     outputs: tuple[OutputEvidence, ...]
+    graph_sha256: str | None = None
+    failure: Failure | None = None
+
+
+type SeedLabel = Literal["goal_pinned", "clamped_for_isolation", "random", "no_seed_inputs"]
+type SeedSource = Literal["goal_pin", "surface", "random", "none"]
+type SeedDetection = Literal["catalog", "names_only"]
+
+
+class SeedStrategy(_Record):
+    """How the run's seed inputs were set: the label and where the values came from."""
+
+    label: SeedLabel
+    source: SeedSource
+
+
+class SourceRun(_Record):
+    """The run a re-scoring copied its outputs from. `path` is as the operator named it, and
+    `graph_sha256` is `None` when the source recorded none."""
+
+    run_id: str
+    path: str
+    graph_sha256: str | None = None
 
 
 class RunEvidence(_Record):
@@ -82,6 +113,9 @@ class RunEvidence(_Record):
     references: tuple[ReferenceRecord, ...]
     failure: Failure | None
     logs: str | None
+    seed_strategy: SeedStrategy | None = None
+    seed_detection: SeedDetection | None = None
+    source_run: SourceRun | None = None
 
     @property
     def comparable(self) -> bool:
@@ -139,9 +173,57 @@ class OutputIdentity(_Record):
     output_index: int
 
 
+type CheckStatus = Literal["passed", "failed", "unverified"]
+
+
+class ObjectiveMetrics(_Record):
+    """The five objective measures of one decoded image, or their medians across a run.
+
+    Luminance values are in [0, 1]; `sharpness` is the variance of the Laplacian of that
+    luminance; the clipped values are fractions of pixels."""
+
+    sharpness: float
+    luminance_mean: float
+    luminance_std: float
+    clipped_dark: float
+    clipped_bright: float
+
+
+type MissingEvidenceKind = Literal[
+    "replica_failed",
+    "analyst_not_configured",
+    "analyst_unavailable",
+    "analyst_malformed",
+    "not_judged",
+]
+MISSING_EVIDENCE_KINDS: tuple[MissingEvidenceKind, ...] = get_args(MissingEvidenceKind.__value__)
+
+
 class CheckResult(_Record):
+    """One output check. `reason` is set only for an `unverified` check, and is one of
+    `MissingEvidenceKind` other than `replica_failed`."""
+
     name: str
-    status: Literal["passed", "failed", "unverified"]
+    status: CheckStatus
+    reason: MissingEvidenceKind | None = None
+
+
+class CheckAggregate(_Record):
+    """One check over every expected output, each dedupe-group member counted: `failed` when any
+    output failed, else `unverified` when any was unverified, else `passed`."""
+
+    status: CheckStatus
+    passed: int
+    failed: int
+    unverified: int
+
+
+class MissingEvidence(_Record):
+    """One piece of evidence an output lacks. `target` names a goal axis or element, and is
+    `None` for an entry about the whole output."""
+
+    kind: MissingEvidenceKind
+    target: str | None = None
 
 
 class OutputResult(_Record):
@@ -153,18 +235,36 @@ class OutputResult(_Record):
     width: int | None = None
     height: int | None = None
     scores: dict[str, float] | None = None
+    detections: dict[str, Detection] | None = None
     checks: tuple[CheckResult, ...] = ()
+    dedupe_group: int | None = None
+    metrics: ObjectiveMetrics | None = None
+    missing_evidence: tuple[MissingEvidence, ...] = ()
 
 
-class ReplicaResult(_Record):
-    replica_index: int
-    seeds: dict[str, int]
-    outputs: tuple[OutputResult, ...]
+class EvaluatorComponents(_Record):
+    """Identifiers of the parts of the evaluator pipeline; never a URL, key or free text."""
+
+    analyst: str
+    analyst_model: str | None
+    analyst_prompt_version: str | None
+    metrics: str
 
 
 class EvaluatorInfo(_Record):
+    """Which evaluator wrote a manifest. A manifest written before `components` existed has none."""
+
     version: str
-    kind: Literal["stub"]
+    kind: EvaluatorKind
+    components: EvaluatorComponents | None = None
+
+
+class AnalystSkipped(_Record):
+    """Why no analyst ran: it was not configured, or the variable holding its key was unset or
+    empty (`variable` names it, never its value)."""
+
+    reason: Literal["analyst_not_configured", "analyst_key_missing"]
+    variable: str | None = None
 
 
 class ManifestFailure(_Record):
@@ -172,6 +272,14 @@ class ManifestFailure(_Record):
 
     phase: Phase | None = None
     code: str | None = None
+
+
+class ReplicaResult(_Record):
+    replica_index: int
+    seeds: dict[str, int]
+    outputs: tuple[OutputResult, ...]
+    graph_sha256: str | None = None
+    failure: ManifestFailure | None = None
 
 
 class ResultsManifest(_Record):
@@ -188,3 +296,10 @@ class ResultsManifest(_Record):
     references: tuple[ReferenceRecord, ...]
     failure: ManifestFailure | None
     prose: dict[str, Any]
+    seed_strategy: SeedStrategy | None = None
+    seed_detection: SeedDetection | None = None
+    metrics: ObjectiveMetrics | None = None
+    missing_evidence: dict[MissingEvidenceKind, int] = Field(default_factory=dict)
+    analyst_skipped: AnalystSkipped | None = None
+    checks: dict[str, CheckAggregate] = Field(default_factory=dict)
+    source_run: SourceRun | None = None

@@ -11,7 +11,6 @@ iteration is lost.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from collections.abc import Callable, Sequence
@@ -19,6 +18,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import ClassVar, Protocol
 
+import httpx
 from clo.adapters.base_adapter import BasePlatformAdapter
 from clo.llm import StructuredOutputError, TransientCallError
 from clo.messages import IterationContext
@@ -32,15 +32,16 @@ from comfy_opt.core.chain_start import check_chain_start
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
-from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
-from comfy_opt.core.run_record import RunEvidence
+from comfy_opt.core.result_mapping import map_evaluation, replica_count
+from comfy_opt.core.run_files import RunDirectory, append_audit
+from comfy_opt.core.run_record import AnalystSkipped, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
-from comfy_opt.evaluator import evaluate_run
-from comfy_opt.runner import RunSource, run_evaluation
+from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
+from comfy_opt.evaluator import MediaCritic, evaluate_run
+from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
+from comfy_opt.standalone_run import ANALYST_TIER, claim_standalone_run, output_root, select_analyst
 
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
-DEFAULT_OUTPUT_ROOT = "output"
-RUN_ID_ENV = "COMFY_OPT_RUN_ID"
 
 
 class ComfySource(RunSource, Protocol):
@@ -57,12 +58,12 @@ def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
     return ComfyClient.connect(url)
 
 
-AUDIT_FILE = "trust_audit.jsonl"
 ROLE_TIERS = {
     "experiment_planner": "frontier",
     "patch_proposer": "frontier",
     "success_evaluator": "local",
     "failure_evaluator": "local",
+    "visual_analyst": ANALYST_TIER,
 }
 
 
@@ -126,15 +127,9 @@ class ComfyRoleRunner:
     def _audit(self, ctx: IterationContext, base_url: str, outcome: str) -> None:
         if ctx.output_dir is None:
             return
-        record = {
-            "role": self._role,
-            "endpoint": base_url,
-            "endpoint_tier": self._tier,
-            "outcome": outcome,
-        }
-        ctx.output_dir.mkdir(parents=True, exist_ok=True)
-        with (ctx.output_dir / AUDIT_FILE).open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record) + "\n")
+        append_audit(
+            ctx.output_dir, role=self._role, endpoint=base_url, tier=self._tier, outcome=outcome
+        )
 
 
 class ComfyOptPlatformAdapter(BasePlatformAdapter):
@@ -180,20 +175,19 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         platform = PlatformConfig.model_validate(manifest.platform_config or {})
         if config.output_dir is None:
-            run_id = validate_run_id(os.environ.get(RUN_ID_ENV) or mint_run_id())
-            root = plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
-            run_dir = RunDirectory.create(root, run_id)
+            run_dir = claim_standalone_run(plugin_dir, platform)
             return self._run(
-                plugin_dir, platform, run_dir, trusted_dir=None, raise_unreachable=True
-            )
+                plugin_dir, platform, run_dir, STANDALONE_RUN_IDENTITY,
+                trusted_dir=None, raise_unreachable=True,
+            )  # fmt: skip
         chain_start = not self._chain_started
         self._chain_started = True
         if chain_start:
             check_chain_start(plugin_dir, platform, config.output_dir, os.environ)
         run_dir = RunDirectory.claim(config.output_dir)
         return self._run(
-            plugin_dir, platform, run_dir, trusted_dir=_checkout_of(plugin_dir),
-            raise_unreachable=chain_start,
+            plugin_dir, platform, run_dir, config.output_dir.name,
+            trusted_dir=_checkout_of(plugin_dir), raise_unreachable=chain_start,
         )  # fmt: skip
 
     def _run(
@@ -201,17 +195,24 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         plugin_dir: Path,
         platform: PlatformConfig,
         run_dir: RunDirectory,
+        run_identity: str,
         *,
         trusted_dir: Path | None,
         raise_unreachable: bool,
     ) -> RunnerOutput:
         url = self._url(platform)
+        settings = ReplicaSettings(
+            count=platform.seed_replicas,
+            chain_seed=_chain_seed(plugin_dir, platform.chain_seed),
+            run_identity=run_identity,
+        )
         with self._connect(url) as source:
             try:
                 evidence = run_evaluation(
                     plugin_dir,
                     source,
                     run_dir,
+                    settings,
                     timeout_s=float(platform.run_timeout_s),
                     trusted_dir=trusted_dir,
                     raise_when_unreachable=raise_unreachable,
@@ -235,13 +236,45 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult:
-        result = evaluate_run(
-            plugin_dir, _evidence(output), trusted_dir=_checkout_of(plugin_dir)
-        )
+        platform = PlatformConfig.model_validate(manifest.platform_config or {})
+        evidence = _evidence(output)
+        client: httpx.Client | None = None
+        try:
+            analyst: MediaCritic | AnalystSkipped
+            analyst, client = select_analyst(platform, Path(evidence.run_dir))
+            result = evaluate_run(
+                plugin_dir,
+                evidence,
+                analyst,
+                trusted_dir=_checkout_of(plugin_dir),
+                bimodality_threshold=platform.bimodality_threshold,
+                output_root=output_root(plugin_dir, platform),
+            )
+        finally:
+            if client is not None:
+                client.close()
+        mapping = map_evaluation(result.manifest, result.evidence_ref)
+        metrics = dict(mapping.aggregate_metrics)
+        if mapping.constraints:
+            statuses = list(mapping.constraints.values())
+            metrics["checks.required_failed"] = float(statuses.count("failed"))
+            metrics["checks.required_unverified"] = float(statuses.count("unverified"))
+        public_details = dict(result.details)
+        failure = public_details.get("failure")
+        if isinstance(failure, dict):
+            public_details["failure"] = {
+                key: value for key, value in failure.items() if key != "message"
+            }
         return EvaluationResult(
-            aggregate_metrics=result.aggregate_metrics,
-            evaluator_version=result.manifest.evaluator.version,
-            details=dict(result.details),
+            aggregate_metrics=metrics,
+            evaluator_version=mapping.evaluator_version,
+            details={
+                **public_details,
+                "constraints": dict(mapping.constraints),
+                "evidence_ref": mapping.evidence_ref,
+                "evaluator_version": mapping.evaluator_version,
+                "replica_count": replica_count(result.manifest).model_dump(),
+            },
         )
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
@@ -278,6 +311,23 @@ def _checkout_of(plugin_dir: Path) -> Path | None:
     if done.returncode != 0:
         raise ComfyOptError("git_failed", f"git rev-parse failed: {done.stderr.strip()}")
     return Path(done.stdout.strip()).parent
+
+
+def _chain_seed(plugin_dir: Path, override: int | None) -> int:
+    """The chain seed: the configured override, otherwise derived from the target's first commit."""
+    if override is not None:
+        return chain_seed("", override)
+    command = ["git", "-C", str(plugin_dir), "rev-list", "--max-parents=0", "HEAD"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise ComfyOptError("git_failed", f"git rev-list failed: {error}") from error
+    if done.returncode != 0:
+        raise ComfyOptError("git_failed", f"git rev-list failed: {done.stderr.strip()}")
+    roots = done.stdout.split()
+    if not roots:
+        raise ComfyOptError("git_failed", "git rev-list found no first commit")
+    return chain_seed(roots[-1])
 
 
 def _evidence(output: RunnerOutput) -> RunEvidence:

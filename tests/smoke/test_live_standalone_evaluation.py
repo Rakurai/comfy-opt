@@ -2,12 +2,13 @@
 authorization.
 
 Covers walking-skeleton slice 3 (R1 to R7) against a real ComfyUI: one imported target is
-evaluated once, its status file and results manifest are read back, a reused run id is refused,
-a graph ComfyUI rejects ends `failed` with phase `submit`, and an unreachable ComfyUI fails
-before submission. Needs a running ComfyUI at `COMFYUI_URL` (default `http://localhost:8188`),
-`COMFY_OPT_SMOKE_WORKFLOW` naming a small image workflow (one `SaveImage`, checkpoint
-installed), and `COMFY_OPT_SMOKE_REPORT_DIR` for the report. Record the report's findings in
-the primer (docs/primer-comfyui-mcp.md), in the entries the slice-3 design marked source-read.
+evaluated once with no analyst endpoint, so its outputs are measured and not judged, its status
+file and results manifest are read back, a reused run id is refused, a graph ComfyUI rejects
+ends `failed` with phase `submit`, and an unreachable ComfyUI fails before submission. Needs a
+running ComfyUI at `COMFYUI_URL` (default `http://localhost:8188`), `COMFY_OPT_SMOKE_WORKFLOW`
+naming a small image workflow (one `SaveImage`, checkpoint installed), and
+`COMFY_OPT_SMOKE_REPORT_DIR` for the report. Record the report's findings in the primer
+(docs/primer-comfyui-mcp.md), in the entries the slice-3 design marked source-read.
 """
 
 from __future__ import annotations
@@ -89,12 +90,16 @@ def test_live_standalone_evaluation_of_an_imported_target(
     assert status["state"] == "complete"
     assert manifest["layout_version"] == 1 and manifest["state"] == "complete"
     outputs = [o for r in manifest["replicas"] for o in r["outputs"]]
-    assert outputs and all(o["status"] == "scored" for o in outputs)
+    assert outputs
     for output in outputs:
         retained = run_dir(target, first) / output["file"]
         assert retained.is_file() and output["decoded"] is True
+        assert output["status"] == "evaluator_failed_with_image"
+        assert output["metrics"] is not None
+        assert output["missing_evidence"] == [{"kind": "analyst_not_configured", "target": None}]
+    assert manifest["analyst_skipped"] == {"reason": "analyst_not_configured", "variable": None}
     assert evaluation["details"]["run_id"] == first
-    assert evaluation["aggregate_metrics"]
+    assert evaluation["aggregate_metrics"] == {}
 
     report["seeds"] = manifest["replicas"][0]["seeds"]
     assert FIXED_SEED in report["seeds"].values()

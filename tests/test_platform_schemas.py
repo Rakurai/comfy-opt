@@ -90,3 +90,37 @@ def test_config_accepts_no_url_or_a_url() -> None:
 def test_a_misspelled_or_mistyped_config_key_is_rejected(document: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         config_schema().model_validate(document)
+
+
+def test_replica_configuration_defaults_to_four_replicas_a_derived_seed_and_a_threshold() -> None:
+    config = config_schema().model_validate({})
+
+    assert config.seed_replicas == 4
+    assert config.chain_seed is None
+    assert config.bimodality_threshold == 0.3
+
+
+def test_replica_configuration_loads_as_written() -> None:
+    config = config_schema().model_validate(
+        {"seed_replicas": 1, "chain_seed": 12345, "bimodality_threshold": 0.5}
+    )
+
+    assert (config.seed_replicas, config.chain_seed, config.bimodality_threshold) == (1, 12345, 0.5)
+
+
+@pytest.mark.parametrize("count", [0, -1, 2.5, "4", True, None])
+def test_a_replica_count_below_one_or_not_an_integer_is_rejected(count: Any) -> None:
+    with pytest.raises(ValidationError):
+        config_schema().model_validate({"seed_replicas": count})
+
+
+@pytest.mark.parametrize("chain_seed", [1.5, "7", True])
+def test_a_chain_seed_that_is_not_an_integer_is_rejected(chain_seed: Any) -> None:
+    with pytest.raises(ValidationError):
+        config_schema().model_validate({"chain_seed": chain_seed})
+
+
+@pytest.mark.parametrize("threshold", [0, -0.1, 1.5, "0.3"])
+def test_a_bimodality_threshold_outside_zero_to_one_is_rejected(threshold: Any) -> None:
+    with pytest.raises(ValidationError):
+        config_schema().model_validate({"bimodality_threshold": threshold})

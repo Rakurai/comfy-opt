@@ -24,7 +24,7 @@ Scope each `type: ignore` or ruff suppression to the line that needs it and say 
 
 ## Failures
 
-Use the two failure classes the architecture defines: transient failures raise `TransientCallError` and halt; output-shape failures raise `StructuredOutputError` or return check feedback and abandon on burnout. Pick the class by what is broken (environment or model), not by convenience. Do not catch an error just to log and continue, and do not turn a failed ComfyUI read into an empty result. Translate transport and MCP errors into the facade's typed errors so the runner can record `comfy_error` with the right `phase`. The one documented exception, a transient failure in the Proposer critic surfacing as prose feedback, stays where ADR-0011 puts it.
+Use the two failure classes the architecture defines: transient failures raise `TransientCallError` and halt; output-shape failures raise `StructuredOutputError` or return check feedback and abandon on burnout. Pick the class by what is broken (environment or model), not by convenience. Do not catch an error just to log and continue, and do not turn a failed ComfyUI read into an empty result. Translate transport and MCP errors into the facade's typed errors so the runner can record `comfy_error` with the right `phase`. Two documented exceptions hold: a transient failure in the Proposer critic surfaces as prose feedback, where ADR-0011 puts it, and a visual analyst that fails after its retries is recorded as missing evidence on the affected outputs instead of halting, where ADR-0018 puts it.
 
 The Output transform must fail closed. If the scrubber cannot produce valid output, raise and halt rather than pass unscrubbed prose.
 
@@ -38,7 +38,7 @@ Validate process and manifest configuration at startup through the declared Pyda
 
 ## Prompts and model calls
 
-Treat prompts and skill markdown as product artifacts that live with their owning module under `comfy_opt/skills/`. Render them with typed inputs and derive requested output fields from the schema that validates the response. Make every adapter-internal LLM call through optimus's `typed_call`, wrapped by the shared endpoint-selection, audit-log and debug-capture helper. Contain SDK types where the call crosses into the model runtime.
+Treat prompts and skill markdown as product artifacts that live with their owning module under `comfy_opt/skills/`. Render them with typed inputs and derive requested output fields from the schema that validates the response. Make every adapter-internal LLM call through optimus's `typed_call`, wrapped by the shared endpoint-selection, audit-log and debug-capture helper, except the visual analyst: it calls its endpoint through comfy-opt's own client, takes the endpoint from the adapter's role-to-tier table, writes its audit line through the shared helper, and derives its response schema from the view that validates it (ADR-0018). Contain SDK types where the call crosses into the model runtime.
 
 ## Logging
 
