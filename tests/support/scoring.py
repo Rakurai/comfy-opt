@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from comfy_opt.evaluator import ScoringError
+from comfy_opt.evaluator import AnalystIdentity, ScoringError
 
 
 class ScriptedScorer:
     """Scores the n-th image it is shown with the n-th row; a row of None raises."""
+
+    identity = AnalystIdentity(kind="stub", analyst="scripted")
 
     def __init__(self, *rows: Mapping[str, float] | None) -> None:
         self._rows = list(rows)
