@@ -318,9 +318,11 @@ unknown
 
 ### VisualAnalyst (non-primary entry)
 
-**Reads:** sampled frames + goal trusted partition (full descriptions, resolved variable values) + segment metadata. Trust posture: trusted-only.
+**Reads:** one image (sampled frames and segment metadata join it with video) + the analyst's view of the goal: each axis and each element with its description, the trusted description when the sidecar holds one. Which list an element belongs to is withheld, so a detection reports what is visible rather than what the goal wants. Trust posture: local tier.
 
-**Produces:** `MediaAnalysisResult` (per-task discriminated schema) with axis_scores, issues, positive_traits, detected_elements, improvement_pressure, segments for video.
+**Produces:** a critique matching a response schema built from the view: `axes`, keyed by every axis name, each `{score, rationale}`; `elements`, keyed by every element name, each `{detection, note}` with `detection` one of `present`, `absent`, `not_judged`; `issues` and `positive_traits`, lists of short strings; and one `improvement_pressure` string. `not_judged` is for an element the image does not let the analyst decide, such as one too small, cropped or occluded to tell; it is not a hedge for low confidence. Every prose field describes observable media only.
+
+**Shipped prompt (`analyst-1`).** Until skill composition is built, the analyst's prompt is fixed system text in `comfy_opt/skills/system/visual-analyst.md`, which carries the observation-space discipline, the score anchors below and the detection rule, followed by a user message listing the axes and elements with their descriptions and the image inline. The version names the system text, the rendering of the view and the response schema together, so a change to any of them is a new version. The call asks for temperature 0. When composition lands, this content becomes the `observation-space-discipline` and `score-anchors` addenda.
 
 **Required addenda** (system-defaults): `observation-space-discipline` (analyst-only — describe observable media; never workflow language), `score-anchors` (the 0.00–1.00 scale plus per-axis-type variants — highest-leverage scaffold because the VLM is the weakest link), plus the auto-generated `trusted-content` skill.
 
