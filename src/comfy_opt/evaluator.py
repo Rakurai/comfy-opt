@@ -1,7 +1,8 @@
 """The plugin evaluator (ADR-0017): score a run's evidence and write its manifest.
 
-The stub scorer stands in for the vision analyst and objective metrics, which belong to the
-evaluator feature. Never imports optimus; the adapter wraps `Evaluation` as `EvaluationResult`.
+The stub scorer stands in for the vision analyst, which belongs to the evaluator feature.
+Objective metrics are measured here for every decoded output. Never imports optimus; the
+adapter wraps `Evaluation` as `EvaluationResult`.
 """
 
 from __future__ import annotations
@@ -12,14 +13,23 @@ from pathlib import Path
 from statistics import median, pstdev
 from typing import Any, Protocol
 
+from PIL import Image
+
 from comfy_opt.core.goal_files import load_goal
+from comfy_opt.core.objective_metrics import METRICS_VERSION, measure
 from comfy_opt.core.platform_schemas import DEFAULT_BIMODALITY_THRESHOLD
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import (
     EVALUATOR_FAILED,
+    MISSING_EVIDENCE_KINDS,
+    EvaluatorComponents,
     EvaluatorInfo,
+    EvaluatorKind,
     Failure,
     ManifestFailure,
+    MissingEvidence,
+    MissingEvidenceKind,
+    ObjectiveMetrics,
     OutputEvidence,
     OutputIdentity,
     OutputResult,
@@ -30,7 +40,7 @@ from comfy_opt.core.run_record import (
     RunEvidence,
 )
 
-STUB_EVALUATOR_VERSION = "stub-1"
+EVALUATOR_VERSION = "pipeline-1"
 STUB_SCORE = 0.0
 
 
@@ -38,7 +48,22 @@ class ScoringError(Exception):
     """A scorer could not score the image it was given."""
 
 
+@dataclass(frozen=True)
+class AnalystIdentity:
+    """What a scorer records of itself: identifiers only, never a URL, key or free text."""
+
+    kind: EvaluatorKind
+    analyst: str
+    analyst_model: str | None = None
+    analyst_prompt_version: str | None = None
+
+
 class Scorer(Protocol):
+    @property
+    def identity(self) -> AnalystIdentity:
+        """The analyst this scorer stands for, recorded in the manifest's evaluator."""
+        ...
+
     def score(self, image: Path, axes: Sequence[str]) -> Mapping[str, float]:
         """One score in [0, 1] for each of `axes`, or raise `ScoringError`."""
         ...
@@ -46,6 +71,8 @@ class Scorer(Protocol):
 
 class StubScorer:
     """Scores every axis `STUB_SCORE`: structurally valid, and no assessment of the image."""
+
+    identity = AnalystIdentity(kind="stub", analyst="stub")
 
     def score(self, image: Path, axes: Sequence[str]) -> Mapping[str, float]:
         return dict.fromkeys(axes, STUB_SCORE)
@@ -68,6 +95,9 @@ def evaluate_run(
 ) -> Evaluation:
     """Write the run's manifest, then its final status, and return the optimus-facing result.
 
+    Every output whose retained file decodes is also measured (`objective_metrics`), whatever
+    the run's state, and the manifest's `metrics` is the per-measure median over those outputs,
+    each counted. Outputs with no decoded slot carry `replica_failed` missing evidence.
     Comparable evidence is scored per decoded output with `scorer` (default `StubScorer`);
     outputs with identical image bytes form a dedupe group, scored once and counted once per
     member. Aggregates are the per-axis median across scored outputs, `weighted_blend` as the
@@ -81,6 +111,16 @@ def evaluate_run(
     run = RunDirectory.open(Path(evidence.run_dir))
     comparable = evidence.comparable
     used = scorer or StubScorer()
+    evaluator = EvaluatorInfo(
+        version=EVALUATOR_VERSION,
+        kind=used.identity.kind,
+        components=EvaluatorComponents(
+            analyst=used.identity.analyst,
+            analyst_model=used.identity.analyst_model,
+            analyst_prompt_version=used.identity.analyst_prompt_version,
+            metrics=METRICS_VERSION,
+        ),
+    )
 
     replicas: list[ReplicaResult] = []
     errors: dict[str, str] = {}
@@ -118,7 +158,7 @@ def evaluate_run(
         run_id=evidence.run_id,
         state="complete" if failure is None else "failed",
         graph_sha256=evidence.graph_sha256,
-        evaluator=EvaluatorInfo(version=STUB_EVALUATOR_VERSION, kind="stub"),
+        evaluator=evaluator,
         replicas=tuple(replicas),
         aggregates=aggregates,
         references=evidence.references,
@@ -128,6 +168,10 @@ def evaluate_run(
         prose=prose,
         seed_strategy=evidence.seed_strategy,
         seed_detection=evidence.seed_detection,
+        metrics=_median_metrics(
+            [o.metrics for r in replicas for o in r.outputs if o.metrics is not None]
+        ),
+        missing_evidence=_count_missing(replicas),
     )
     run.write_manifest(manifest)
     run.write_status(manifest.state, failure)
@@ -135,7 +179,7 @@ def evaluate_run(
     details: dict[str, Any] = {
         "run_id": evidence.run_id,
         "run_dir": evidence.run_dir,
-        "evaluator": {"version": STUB_EVALUATOR_VERSION, "kind": "stub"},
+        "evaluator": evaluator.model_dump(),
         "outputs": {
             _slot(r.replica_index, o.identity.node_id, o.identity.output_index): o.status
             for r in replicas
@@ -167,6 +211,7 @@ def _result(
 ) -> OutputResult:
     status: OutputStatus
     scores: dict[str, float] | None = None
+    metrics: ObjectiveMetrics | None = None
     group: int | None = None
     if raw.missing or raw.file is None:
         status = "missing"
@@ -181,6 +226,7 @@ def _result(
             status, scores = _judge(run, raw.file, axes, scorer, comparable)
             if group is not None:
                 groups.judgments[group] = (status, scores)
+        metrics = _metrics(run, raw.file, group, groups)
     return OutputResult(
         identity=OutputIdentity(
             run_id=run_id,
@@ -196,6 +242,12 @@ def _result(
         height=raw.height,
         scores=None if scores is None else dict(scores),
         dedupe_group=group,
+        metrics=metrics,
+        missing_evidence=(
+            (MissingEvidence(kind="replica_failed"),)
+            if status in ("missing", "render_failed")
+            else ()
+        ),
     )
 
 
@@ -205,11 +257,54 @@ class _Groups:
     def __init__(self) -> None:
         self._numbers: dict[str, int] = {}
         self.judgments: dict[int, tuple[OutputStatus, dict[str, float] | None]] = {}
+        self.measures: dict[int, ObjectiveMetrics | None] = {}
 
     def number(self, sha256: str | None) -> int | None:
         if sha256 is None:
             return None
         return self._numbers.setdefault(sha256, len(self._numbers))
+
+
+def _metrics(
+    run: RunDirectory, file: str, group: int | None, groups: _Groups
+) -> ObjectiveMetrics | None:
+    """The metrics of the retained file, once per dedupe group; `None` when it cannot be read."""
+    if group is not None and group in groups.measures:
+        return groups.measures[group]
+    measured = _measure_file(run.path / file)
+    if group is not None:
+        groups.measures[group] = measured
+    return measured
+
+
+def _measure_file(path: Path) -> ObjectiveMetrics | None:
+    try:
+        with Image.open(path) as image:
+            image.load()
+            loaded = image.copy()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    return measure(loaded)
+
+
+def _median_metrics(rows: Sequence[ObjectiveMetrics]) -> ObjectiveMetrics | None:
+    if not rows:
+        return None
+    return ObjectiveMetrics(
+        **{
+            name: float(median(getattr(row, name) for row in rows))
+            for name in ObjectiveMetrics.model_fields
+        }
+    )
+
+
+def _count_missing(replicas: Sequence[ReplicaResult]) -> dict[MissingEvidenceKind, int]:
+    counts = dict.fromkeys(MISSING_EVIDENCE_KINDS, 0)
+    for replica in replicas:
+        for output in replica.outputs:
+            for entry in output.missing_evidence:
+                counts[entry.kind] += 1
+    return counts
 
 
 def _judge(

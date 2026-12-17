@@ -38,6 +38,7 @@ def test_a_manifest_and_status_written_by_main_are_read_by_the_current_reader() 
         "missing",
     ]
     assert manifest.evaluator.version == "stub-1"
+    assert manifest.model_dump()["evaluator"].get("components") is None
 
 
 def additive(old: Any, new: Any, path: str = "$") -> None:
@@ -100,3 +101,29 @@ def test_the_numeric_part_of_a_full_manifest_holds_no_free_text(
     numeric = {key: value for key, value in manifest.items() if key != "prose"}
     assert RUNTIME_TEXT not in json.dumps(numeric)
     assert RUNTIME_TEXT not in json.dumps(evaluation)
+
+
+def test_metrics_and_missing_evidence_are_numbers_in_the_numeric_part(
+    full_run: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    _, manifest = full_run
+
+    outputs = [o for r in manifest["replicas"] for o in r["outputs"]]
+    measured = [o["metrics"] for o in outputs if o["status"] == "scored"]
+    assert measured
+    for metrics in [*measured, manifest["metrics"]]:
+        assert set(metrics) == {
+            "sharpness",
+            "luminance_mean",
+            "luminance_std",
+            "clipped_dark",
+            "clipped_bright",
+        }
+        assert all(type(value) is float for value in metrics.values())
+    for output in outputs:
+        for entry in output["missing_evidence"]:
+            assert set(entry) == {"kind", "target"}
+    counts = manifest["missing_evidence"]
+    assert all(type(count) is int for count in counts.values())
+    assert counts["replica_failed"] > 0
+    assert set(manifest["evaluator"]) == {"version", "kind", "components"}

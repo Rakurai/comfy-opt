@@ -7,9 +7,9 @@ They carry a layout version and change additively only after the first release.
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from comfy_opt.core.errors import ComfyOptError
 
@@ -17,6 +17,7 @@ LAYOUT_VERSION = 1
 EVALUATOR_FAILED = "evaluator_failed"
 
 type Phase = Literal["submit", "runtime", "unreachable", "decode", "mcp"]
+type EvaluatorKind = Literal["stub", "pipeline"]
 type RunState = Literal["running", "complete", "failed"]
 type OutputStatus = Literal[
     "scored",
@@ -163,6 +164,37 @@ class CheckResult(_Record):
     status: Literal["passed", "failed", "unverified"]
 
 
+class ObjectiveMetrics(_Record):
+    """The five objective measures of one decoded image, or their medians across a run.
+
+    Luminance values are in [0, 1]; `sharpness` is the variance of the Laplacian of that
+    luminance; the clipped values are fractions of pixels."""
+
+    sharpness: float
+    luminance_mean: float
+    luminance_std: float
+    clipped_dark: float
+    clipped_bright: float
+
+
+type MissingEvidenceKind = Literal[
+    "replica_failed",
+    "analyst_not_configured",
+    "analyst_unavailable",
+    "analyst_malformed",
+    "not_judged",
+]
+MISSING_EVIDENCE_KINDS: tuple[MissingEvidenceKind, ...] = get_args(MissingEvidenceKind.__value__)
+
+
+class MissingEvidence(_Record):
+    """One piece of evidence an output lacks. `target` names a goal axis or element, and is
+    `None` for an entry about the whole output."""
+
+    kind: MissingEvidenceKind
+    target: str | None = None
+
+
 class OutputResult(_Record):
     identity: OutputIdentity
     status: OutputStatus
@@ -174,11 +206,25 @@ class OutputResult(_Record):
     scores: dict[str, float] | None = None
     checks: tuple[CheckResult, ...] = ()
     dedupe_group: int | None = None
+    metrics: ObjectiveMetrics | None = None
+    missing_evidence: tuple[MissingEvidence, ...] = ()
+
+
+class EvaluatorComponents(_Record):
+    """Identifiers of the parts of the evaluator pipeline; never a URL, key or free text."""
+
+    analyst: str
+    analyst_model: str | None
+    analyst_prompt_version: str | None
+    metrics: str
 
 
 class EvaluatorInfo(_Record):
+    """Which evaluator wrote a manifest. A manifest written before `components` existed has none."""
+
     version: str
-    kind: Literal["stub"]
+    kind: EvaluatorKind
+    components: EvaluatorComponents | None = None
 
 
 class ManifestFailure(_Record):
@@ -212,3 +258,5 @@ class ResultsManifest(_Record):
     prose: dict[str, Any]
     seed_strategy: SeedStrategy | None = None
     seed_detection: SeedDetection | None = None
+    metrics: ObjectiveMetrics | None = None
+    missing_evidence: dict[MissingEvidenceKind, int] = Field(default_factory=dict)
