@@ -33,17 +33,15 @@ from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
 from comfy_opt.core.result_mapping import map_evaluation, replica_count
-from comfy_opt.core.run_files import RunDirectory, append_audit, mint_run_id, validate_run_id
+from comfy_opt.core.run_files import RunDirectory, append_audit
 from comfy_opt.core.run_record import AnalystSkipped, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
-from comfy_opt.vision_analyst import ChatVisionAnalyst
+from comfy_opt.standalone_run import ANALYST_TIER, claim_standalone_run, output_root, select_analyst
 
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
-DEFAULT_OUTPUT_ROOT = "output"
-RUN_ID_ENV = "COMFY_OPT_RUN_ID"
 
 
 class ComfySource(RunSource, Protocol):
@@ -65,14 +63,8 @@ ROLE_TIERS = {
     "patch_proposer": "frontier",
     "success_evaluator": "local",
     "failure_evaluator": "local",
-    "visual_analyst": "local",
+    "visual_analyst": ANALYST_TIER,
 }
-
-
-def open_analyst_http(timeout_s: float) -> httpx.Client:
-    """The HTTP client the visual analyst calls its endpoint with; each request waits at most
-    `timeout_s` seconds."""
-    return httpx.Client(timeout=timeout_s)
 
 
 class ComfyRoleRunner:
@@ -183,9 +175,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         platform = PlatformConfig.model_validate(manifest.platform_config or {})
         if config.output_dir is None:
-            run_id = validate_run_id(os.environ.get(RUN_ID_ENV) or mint_run_id())
-            root = plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
-            run_dir = RunDirectory.create(root, run_id)
+            run_dir = claim_standalone_run(plugin_dir, platform)
             return self._run(
                 plugin_dir, platform, run_dir, STANDALONE_RUN_IDENTITY,
                 trusted_dir=None, raise_unreachable=True,
@@ -251,14 +241,14 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         client: httpx.Client | None = None
         try:
             analyst: MediaCritic | AnalystSkipped
-            analyst, client = self._analyst(platform, Path(evidence.run_dir))
+            analyst, client = select_analyst(platform, Path(evidence.run_dir))
             result = evaluate_run(
                 plugin_dir,
                 evidence,
                 analyst,
                 trusted_dir=_checkout_of(plugin_dir),
                 bimodality_threshold=platform.bimodality_threshold,
-                output_root=plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT),
+                output_root=output_root(plugin_dir, platform),
             )
         finally:
             if client is not None:
@@ -280,22 +270,6 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 "replica_count": replica_count(result.manifest).model_dump(),
             },
         )
-
-    def _analyst(
-        self, platform: PlatformConfig, run_dir: Path
-    ) -> tuple[MediaCritic | AnalystSkipped, httpx.Client | None]:
-        """The analyst the configuration selects, with the HTTP client it owns, or the record of
-        why none runs: no `role_endpoints`, or an unset or empty key variable on the tier."""
-        if platform.role_endpoints is None:
-            return AnalystSkipped(reason="analyst_not_configured"), None
-        tier = ROLE_TIERS["visual_analyst"]
-        endpoint: RoleEndpoint = getattr(platform.role_endpoints, tier)
-        key = os.environ.get(endpoint.api_key_env)
-        if not key:
-            return AnalystSkipped(reason="analyst_key_missing", variable=endpoint.api_key_env), None
-        client = open_analyst_http(float(platform.analyst_timeout_s))
-        analyst = ChatVisionAnalyst(endpoint, key, tier=tier, client=client, audit_dir=run_dir)
-        return analyst, client
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
         """The failed run as phase, code, message and failed node, then the log capture."""
