@@ -22,15 +22,15 @@ Use the real local dependency when the claim is about it: ffmpeg and PIL for `fr
 ## Claims that must be pinned
 
 The following protect guarantees the system depends on, and need an explicit test when the code lands:
-- The Output transform's defensive merge. With a sidecar present and a mocked scrubber that returns arbitrary values, `repair_target`, `repair_direction` and `revise_direction` round-trip unchanged. With no sidecar, the transform is identity. A malformed scrubber result past retries raises and halts rather than abandons.
+- For released SDK inputs, test the actual conversation boundary. Keep private evidence out of public results and verify that required checks preserve each state.
 - `has_comparable_output` for each branch: accepted and decoded, rejected, runtime error, missing output, undecodable output, and a partial-replica success.
 - Frozen-key and pinned-input precedence (goal pin over policy freeze over tunable), and the four mechanical precheck rules.
-- The trust partition. Frontier-role inputs built from a goal with a sidecar contain no sidecar values.
+- The trust partition. With a sidecar present, conversation inputs, repair feedback, logs and retained evidence contain no resolved sidecar values. Verify substitution at submission.
 - Failures versus absence in the facade: a failed read never appears as an empty result.
 
 ## Not unit-tested
 
-Skill and prompt prose is validated through the smoke test and design iteration, not asserted. Test the composition machinery instead: system bracketing files appear verbatim regardless of user layers, layering precedence holds, and per-entry provenance is reported.
+Exercise prompt and skill prose through smoke tests and design iteration. Test the actual composition and release boundaries without locking down wording.
 
 ## Running and reporting
 
