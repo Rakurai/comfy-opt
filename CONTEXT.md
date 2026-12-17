@@ -55,6 +55,13 @@ The name of one standalone evaluation, 1 to 64 characters of letters, digits, `.
 **Output root**:
 The directory comfy-opt writes run directories under: `platform_config.output_root`, defaulting to the target's gitignored `output/`. A standalone run lives in `<output root>/evaluations/<run id>/`. Distinct from optimus's `ExecutionConfig.output_dir`, which optimus chooses for an optimization iteration; that directory is itself the iteration's run directory and the output root does not apply to it.
 
+**Re-score**:
+A standalone run made by `comfy-opt rescore` that copies a **Source run**'s verified decoded outputs and scores them again under the target's current **Goal spec**, with no ComfyUI call. It has its own **Run id** and run directory, and its manifest carries `source_run`. Distinct from a **Seed replica**, which renders again from the same configuration, and from a rerun of `clo evaluate`, which renders.
+_Avoid_: re-run, replay, re-evaluate (for this command).
+
+**Source run**:
+The finished run directory a **Re-score** reads: its manifest and retained decoded images, none of which is trusted until each output's path, hash, decode and identity check out. Never modified. When a source is itself a re-score, an output's identity still names the run that rendered it, and `source_run` names only the immediate source.
+
 **Status file**:
 `status.json` in a run directory: the run's state (`running`, `complete` or `failed`), replaced atomically as the run moves on. A consumer that restarts reads it and does not relaunch a run that is not `running`. A consumer interface, additive-only after first release.
 
