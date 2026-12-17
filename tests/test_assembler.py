@@ -16,7 +16,6 @@ from comfy_opt.core.assembler import (
     assemble_target,
     expected_outputs,
     graph_sha256,
-    seed_inputs,
     wire_references,
 )
 from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
@@ -154,16 +153,6 @@ def test_the_hash_is_of_the_canonical_graph_and_tracks_every_change() -> None:
     assert graph_sha256(graph) == graph_sha256(reordered)
     assert graph_sha256(graph) != graph_sha256(changed)
     assert len(graph_sha256(graph)) == 64
-
-
-def test_seed_inputs_are_the_integer_seed_keys_as_the_graph_holds_them() -> None:
-    graph = {
-        "3": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 20, "model": ["4", 0]}},
-        "5": {"class_type": "Noise", "inputs": {"Noise_Seed": 7, "rand_seed": 0}},
-        "6": {"class_type": "X", "inputs": {"seed": ["3", 0], "noise_seed": True, "seeds": 1}},
-    }
-
-    assert seed_inputs(graph) == {"3.seed": 42, "5.Noise_Seed": 7, "5.rand_seed": 0}
 
 
 def test_the_expected_outputs_are_the_save_image_nodes_in_graph_order(tmp_path: Path) -> None:

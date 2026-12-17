@@ -25,8 +25,6 @@ from comfy_opt.core.yaml_mapping import read_mapping
 IMAGE_OUTPUT_CLASSES = frozenset({"SaveImage"})
 """Class types whose nodes are the expected outputs of an image run."""
 
-SEED_KEYS = frozenset({"seed", "noise_seed", "rand_seed"})
-
 _REFERENCE = re.compile(r"\{\{([^{}\s]+)\}\}")
 
 
@@ -34,7 +32,7 @@ def _invalid_template(message: str, file: str = TEMPLATE_FILE) -> ComfyOptError:
     return ComfyOptError("invalid_template", f"{file}: {message}", {"file": file})
 
 
-def _read_template(target: Path) -> ApiWorkflow:
+def read_template(target: Path) -> ApiWorkflow:
     try:
         document = json.loads((target / TEMPLATE_FILE).read_bytes())
     except OSError:
@@ -116,7 +114,7 @@ def assemble_target(target: Path, trusted_dir: Path | None = None) -> ApiWorkflo
     input raises `invalid_template`; a reference with no trusted variable raises
     `unresolved_reference`, naming the reference and its node and input, never a value.
     """
-    graph = _read_template(target)
+    graph = read_template(target)
     _merge_surfaces(target, graph)
     partition = load_goal(target, trusted_dir)
     trusted = partition.trusted
@@ -133,20 +131,6 @@ def graph_sha256(graph: Mapping[str, object]) -> str:
     """Hex digest of the graph's canonical JSON (sorted keys, no whitespace)."""
     canonical = json.dumps(graph, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def seed_inputs(graph: ApiWorkflow) -> dict[str, int]:
-    """Each seed input of `graph` as `"<node_id>.<key>": value`.
-
-    A seed input is an integer (not a boolean, not a connection) under a key in `SEED_KEYS`,
-    compared case-insensitively. Values are reported as the graph holds them.
-    """
-    seeds: dict[str, int] = {}
-    for node_id, node in graph.items():
-        for key, value in node.get("inputs", {}).items():
-            if key.lower() in SEED_KEYS and isinstance(value, int) and not isinstance(value, bool):
-                seeds[f"{node_id}.{key}"] = value
-    return seeds
 
 
 def expected_outputs(graph: ApiWorkflow) -> tuple[str, ...]:

@@ -24,10 +24,10 @@ _Avoid_: candidate, individual, genome.
 One ComfyUI execution of a **Surface configuration** with one seed-input tuple. The runner produces N replicas per iteration (config: `seed_replicas`, default 4) to avoid over-correcting on a single random trial — replicas are not distinct candidates. Per-replica seed values are recorded in `RunnerOutput.artifacts["replicas"][i].seeds` keyed `<node_id>.<input_name>`.
 
 **Seed input**:
-An INT-typed workflow input whose key name matches `seed | noise_seed | rand_seed` (case-insensitive). Detected at assemble time by the runner; the union of detected seed inputs is the iteration's vary-domain. Each is resolved independently through the seed precedence chain (goal pin > surface override > runner draw).
+An INT-typed workflow input whose key name matches `seed | noise_seed | rand_seed` (case-insensitive) or whose catalog entry marks it `control_after_generate`. Detected by the runner; the union of detected seed inputs is the iteration's vary-domain. Each is resolved independently through the seed precedence chain (goal pin > surface override > runner draw).
 
 **Chain seed**:
-The deterministic seed-of-seeds for an Optimus chain. Default: `int(sha256(<first-commit-hash>)[:16], 16)`. Per-iteration draws use `Random(chain_seed ^ hash(iteration_id))` so re-running a chain reproduces the same seed sequence. Override via `manifest.platform_config.evaluator.chain_seed`.
+The deterministic seed-of-seeds for an Optimus chain. Default: `int(sha256(<first-commit-hash>)[:16], 16)`. Per-input draws are deterministic from the chain seed, the run identity, the replica index and the input, so re-running a chain reproduces the same seed sequence. Override via `manifest.platform_config.chain_seed`.
 
 **Batch**:
 The set of **Seed replicas** evaluated within one **Iteration**. Always shares one **Surface configuration**; varies only seeds (subject to seed discipline).
@@ -222,10 +222,10 @@ The optimus-defined return value of `adapter.evaluate(runner_output, …)`. Fiel
 The optimus-defined return value of `adapter.run(…)`. Holds raw artifacts (output file paths, stdout/stderr, exit info, ComfyUI response payloads) without interpretation. Consumed by `has_comparable_output` (to route) and by the **Plugin evaluator** (to score, when routed to success). For comfy-opt the `artifacts: dict[str, str]` bag carries, each value **JSON-encoded** under a stable key (`has_comparable_output` / `describe_runner_output` `json.loads` them): `replicas` (per-replica array of `{seed, output_paths, decoded, sha256, dedupe_group}`), `seed_strategy` (`{label, source}` — see **Seed strategy**), `comfy_error` (failure-path-only, phase-discriminated `{phase, node_id, message, raw}` where `phase ∈ {"submit","runtime","unreachable","decode","mcp"}`), and `_comfy_history` (internal forensic — full `/history` payloads, underscore-prefixed per optimus convention).
 
 **Seed strategy**:
-The runner's record of how seeds were chosen for the iteration's batch — `{label, source}` where `label` is a short human-readable token (`fixed_42_x4`, `random_x4`, `goal_pinned`, `clamped_for_isolation`) and `source` is the precedence step that won (`goal_pin`, `policy_freeze`, `proposer_clamp`, `random`). Lives in `RunnerOutput.artifacts["seed_strategy"]`; the **Plugin evaluator** copies it forward into `EvaluationResult.details["seed_strategy"]` on the success path. Lets the **Success evaluator** and **Experiment planner** distinguish observed variance from seed variation vs. VLM nondeterminism.
+The runner's record of how seeds were chosen for the iteration's batch — `{label, source}` where `label` is `goal_pinned`, `clamped_for_isolation`, `random` or `no_seed_inputs` and `source` is the precedence step that decided it (`goal_pin`, `surface`, `random`, `none`). Lives in `RunnerOutput.artifacts["seed_strategy"]`; the **Plugin evaluator** copies it forward into `EvaluationResult.details["seed_strategy"]` on the success path. Lets the **Success evaluator** and **Experiment planner** distinguish observed variance from seed variation vs. VLM nondeterminism.
 
 **Dedupe group**:
-The runner's per-replica grouping by output `sha256`. Replicas with byte-identical artifacts (clamped seed, fully-cached graph) share a `dedupe_group` integer; the **Plugin evaluator** scores each unique group once and propagates the score to all members of the group. Avoids paying the VLM cost N times for an iteration that produced one unique result.
+The runner's per-replica grouping by output `sha256`. Replicas with byte-identical artifacts (clamped seed, fully-cached graph) share a `dedupe_group` integer, numbered from 0 in order of first appearance; the **Plugin evaluator** scores each unique group once and propagates the score to all members of the group. Avoids paying the VLM cost N times for an iteration that produced one unique result.
 
 **UI workflow**:
 LiteGraph JSON saved by ComfyUI's web UI. Contains visual layout. Stored as `source.json`, never edited.

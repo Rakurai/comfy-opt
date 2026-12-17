@@ -1,0 +1,91 @@
+{
+  "layout_version": 1,
+  "run_id": "r1",
+  "state": "complete",
+  "graph_sha256": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
+  "evaluator": {
+    "version": "stub-1",
+    "kind": "stub"
+  },
+  "replicas": [
+    {
+      "replica_index": 0,
+      "seeds": {
+        "3.seed": 42
+      },
+      "outputs": [
+        {
+          "identity": {
+            "run_id": "r1",
+            "replica_index": 0,
+            "node_id": "9",
+            "output_index": 0
+          },
+          "status": "scored",
+          "file": "outputs/replica-0/9-0/out.png",
+          "sha256": "502172c31fb89ae1175c20d537e7674ebd55cc2848d040f2b689acfc55ce810e",
+          "decoded": true,
+          "width": 8,
+          "height": 4,
+          "scores": {
+            "adherence": 0.0,
+            "realism": 0.0
+          },
+          "checks": []
+        },
+        {
+          "identity": {
+            "run_id": "r1",
+            "replica_index": 0,
+            "node_id": "20",
+            "output_index": 0
+          },
+          "status": "render_failed",
+          "file": "outputs/replica-0/20-0/out.png",
+          "sha256": "2285a5e9976b19452c954683255dbd6056b9aa4b18c190a50787baaa9894d3b8",
+          "decoded": false,
+          "width": null,
+          "height": null,
+          "scores": null,
+          "checks": []
+        },
+        {
+          "identity": {
+            "run_id": "r1",
+            "replica_index": 0,
+            "node_id": "21",
+            "output_index": 0
+          },
+          "status": "missing",
+          "file": null,
+          "sha256": null,
+          "decoded": false,
+          "width": null,
+          "height": null,
+          "scores": null,
+          "checks": []
+        }
+      ]
+    }
+  ],
+  "aggregates": {
+    "adherence": 0.0,
+    "realism": 0.0,
+    "weighted_blend": 0.0
+  },
+  "references": [
+    {
+      "slot": "ref",
+      "node_id": "10",
+      "image": "input/ref.png",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "uploaded_as": "comfy-opt-cccc.png"
+    }
+  ],
+  "failure": null,
+  "prose": {
+    "outputs": {
+      "replica-0/20-0": "image file is truncated"
+    }
+  }
+}

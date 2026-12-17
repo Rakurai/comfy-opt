@@ -22,7 +22,7 @@ from comfy_opt.core.assembler import graph_sha256
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import RunEvidence
-from comfy_opt.runner import run_evaluation
+from comfy_opt.runner import ReplicaSettings, run_evaluation
 from tests.support.checks import (
     SECRET,
     add_image_loader,
@@ -37,6 +37,8 @@ from tests.support.png import png_bytes, truncated_png
 from tests.support.run_source import FakeRunSource
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
+
+ONE_REPLICA = ReplicaSettings(count=1, chain_seed=0, run_identity="evaluate")
 
 FULL_RUN = [
     "check_reachable",
@@ -55,7 +57,7 @@ def go(
     tmp_path.mkdir(parents=True, exist_ok=True)
     target = target or fresh_target(tmp_path)
     run = RunDirectory.create(tmp_path / "root", "r1")
-    return run_evaluation(target, source, run), run, target
+    return run_evaluation(target, source, run, ONE_REPLICA), run, target
 
 
 def test_a_clean_run_submits_the_assembled_graph_and_collects_the_output(tmp_path: Path) -> None:
@@ -103,8 +105,8 @@ def test_the_same_files_submit_the_same_graph_every_time(tmp_path: Path) -> None
     target = fresh_target(tmp_path)
     first, second = FakeRunSource(), FakeRunSource()
 
-    run_evaluation(target, first, RunDirectory.create(tmp_path / "root", "a"))
-    run_evaluation(target, second, RunDirectory.create(tmp_path / "root", "b"))
+    run_evaluation(target, first, RunDirectory.create(tmp_path / "root", "a"), ONE_REPLICA)
+    run_evaluation(target, second, RunDirectory.create(tmp_path / "root", "b"), ONE_REPLICA)
 
     assert json.dumps(first.submitted[0]) == json.dumps(second.submitted[0])
 
@@ -279,7 +281,7 @@ def test_an_unreachable_comfyui_at_the_start_raises_before_anything_is_submitted
     run = RunDirectory.create(tmp_path / "root", "r1")
 
     with pytest.raises(ComfyUnreachableError):
-        run_evaluation(target, source, run)
+        run_evaluation(target, source, run, ONE_REPLICA)
 
     assert source.calls == ["check_reachable"]
     status = run.read_status()
@@ -358,7 +360,7 @@ def test_a_bound_file_that_is_missing_fails_before_any_call_to_comfyui(tmp_path:
     run = RunDirectory.create(tmp_path / "root", "r1")
 
     with pytest.raises(ComfyOptError) as raised:
-        run_evaluation(target, source, run)
+        run_evaluation(target, source, run, ONE_REPLICA)
 
     assert raised.value.code == "invalid_bindings"
     assert source.calls == []
@@ -374,7 +376,7 @@ def test_an_unresolved_reference_fails_before_any_call_to_comfyui(tmp_path: Path
     run = RunDirectory.create(tmp_path / "root", "r1")
 
     with pytest.raises(ComfyOptError) as raised:
-        run_evaluation(target, source, run)
+        run_evaluation(target, source, run, ONE_REPLICA)
 
     assert raised.value.code == "unresolved_reference"
     assert source.calls == []
@@ -407,7 +409,7 @@ def test_an_unreachable_start_can_be_recorded_as_evidence_instead_of_raised(
     target = fresh_target(tmp_path)
     run = RunDirectory.create(tmp_path / "root", "r1")
 
-    evidence = run_evaluation(target, source, run, raise_when_unreachable=False)
+    evidence = run_evaluation(target, source, run, ONE_REPLICA, raise_when_unreachable=False)
 
     assert source.calls == ["check_reachable"]
     assert evidence.failure is not None and evidence.failure.phase == "unreachable"
@@ -425,7 +427,7 @@ def test_a_local_fault_still_raises_when_an_unreachable_start_is_recorded(tmp_pa
     run = RunDirectory.create(tmp_path / "root", "r1")
 
     with pytest.raises(ComfyOptError) as raised:
-        run_evaluation(target, FakeRunSource(), run, raise_when_unreachable=False)
+        run_evaluation(target, FakeRunSource(), run, ONE_REPLICA, raise_when_unreachable=False)
 
     assert raised.value.code == "unresolved_reference"
 
@@ -441,7 +443,7 @@ def test_the_sidecar_is_read_from_the_chains_checkout_when_the_worktree_lacks_it
     source = FakeRunSource()
     run = RunDirectory.create(tmp_path / "root", "r1")
 
-    evidence = run_evaluation(worktree, source, run, trusted_dir=checkout)
+    evidence = run_evaluation(worktree, source, run, ONE_REPLICA, trusted_dir=checkout)
 
     assert source.submitted[0]["6"]["inputs"]["text"] == f"a {SECRET}"
     assert evidence.failure is None
