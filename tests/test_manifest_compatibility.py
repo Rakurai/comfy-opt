@@ -42,6 +42,14 @@ def test_a_manifest_and_status_written_by_main_are_read_by_the_current_reader() 
     assert manifest.model_dump()["evaluator"].get("components") is None
 
 
+def test_a_manifest_written_before_output_checks_reads_with_no_checks() -> None:
+    manifest = ResultsManifest.model_validate_json((FIXTURES / "manifest.json").read_text())
+
+    document = json.loads(manifest.model_dump_json())
+    assert document["checks"] == {}
+    assert [o["checks"] for r in document["replicas"] for o in r["outputs"]] == [[], [], []]
+
+
 def additive(old: Any, new: Any, path: str = "$") -> None:
     """`new` keeps every key of `old`, recursively, and every scalar keeps its type."""
     if isinstance(old, dict):
@@ -133,3 +141,43 @@ def test_metrics_and_missing_evidence_are_numbers_in_the_numeric_part(
     assert all(type(count) is int for count in counts.values())
     assert counts["replica_failed"] > 0
     assert set(manifest["evaluator"]) == {"version", "kind", "components"}
+
+
+def test_output_checks_add_only_names_statuses_reasons_and_counts_to_the_numeric_part(
+    tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("COMFYUI_URL", raising=False)
+    monkeypatch.delenv("COMFY_OPT_RUN_ID", raising=False)
+    target = fresh_target(tmp_path)
+    write_goal(
+        target,
+        axes=[axis("adherence", 1)],
+        required_elements=["apple"],
+        forbidden_elements=["text"],
+    )
+    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError", False)
+    outcomes = [RunOutcome("prompt-1", "success")] * 4
+    outcomes[1] = RunOutcome("prompt-1", "error", error)
+    use(monkeypatch, FakeRunSource(outcomes=outcomes))
+    configure_analyst(target, monkeypatch)
+
+    evaluation, manifest = evaluated(target)
+
+    ResultsManifest.model_validate(manifest)
+    outputs = [o for r in manifest["replicas"] for o in r["outputs"]]
+    assert [len(o["checks"]) for o in outputs] == [2, 2, 2, 2]
+    for output in outputs:
+        for check in output["checks"]:
+            assert set(check) == {"name", "status", "reason"}
+    assert manifest["checks"]["required.apple"] == {
+        "status": "unverified",
+        "passed": 3,
+        "failed": 0,
+        "unverified": 1,
+    }
+    numeric = json.dumps({key: value for key, value in manifest.items() if key != "prose"})
+    assert RUNTIME_TEXT not in numeric
+    assert RUNTIME_TEXT not in json.dumps(evaluation)
+    for text in ANALYST_TEXTS:
+        assert text not in numeric
+        assert text not in json.dumps(evaluation)

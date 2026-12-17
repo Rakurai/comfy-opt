@@ -43,6 +43,9 @@ NO_MISSING = {
     "analyst_malformed": 0,
     "not_judged": 0,
 }
+# The goal below has two checks (apple required, text forbidden); an unjudged run leaves both
+# unverified, so the result carries those counts and still no axis aggregate or blend.
+UNJUDGED_CHECK_COUNTS = {"checks.required_failed": 0.0, "checks.required_unverified": 2.0}
 
 
 @pytest.fixture
@@ -95,7 +98,7 @@ def test_without_role_endpoints_clo_evaluate_renders_measures_and_judges_nothing
     evaluation, manifest, run_dir = run(target, monkeypatch)
 
     assert len(source.submitted) == 4
-    assert evaluation["aggregate_metrics"] == {}
+    assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
     assert (manifest["state"], manifest["failure"], manifest["aggregates"]) == (
         "complete",
         None,
@@ -131,7 +134,7 @@ def test_an_unset_or_empty_key_skips_the_analyst_and_names_only_the_variable(
     skipped = {"reason": "analyst_key_missing", "variable": LOCAL_KEY_ENV}
     assert manifest["analyst_skipped"] == skipped
     assert manifest["state"] == "complete"
-    assert evaluation["aggregate_metrics"] == {}
+    assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
     assert all(
         o["missing_evidence"] == [{"kind": "analyst_not_configured", "target": None}]
         for o in outputs_of(manifest)
@@ -165,7 +168,14 @@ def test_a_configured_analyst_scores_every_axis_and_detects_every_element_once_p
         assert output["scores"] == {"adherence": 0.8, "realism": 0.4}
         assert output["detections"] == {"apple": "present", "text": "absent"}
     assert evaluation["aggregate_metrics"] == pytest.approx(
-        {"adherence": 0.8, "realism": 0.4, "weighted_blend": 0.7, "weighted_blend_std": 0.0}
+        {
+            "adherence": 0.8,
+            "realism": 0.4,
+            "weighted_blend": 0.7,
+            "weighted_blend_std": 0.0,
+            "checks.required_failed": 0.0,
+            "checks.required_unverified": 0.0,
+        }
     )
     assert manifest["evaluator"] == {
         "version": "pipeline-1",
@@ -203,7 +213,7 @@ def test_an_unreachable_analyst_leaves_every_output_unscored_and_the_run_failed(
         assert output["missing_evidence"] == [{"kind": "analyst_unavailable", "target": None}]
     assert manifest["state"] == "failed"
     assert manifest["failure"]["code"] == "evaluator_failed"
-    assert evaluation["aggregate_metrics"] == {}
+    assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
     assert [line["outcome"] for line in audit_lines(run_dir)] == ["transient"] * 6
 
 
