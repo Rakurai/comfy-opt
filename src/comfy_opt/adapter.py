@@ -32,6 +32,7 @@ from comfy_opt.core.chain_start import check_chain_start
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
+from comfy_opt.core.result_mapping import map_evaluation, replica_count
 from comfy_opt.core.run_files import RunDirectory, append_audit, mint_run_id, validate_run_id
 from comfy_opt.core.run_record import AnalystSkipped, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
@@ -262,13 +263,21 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         finally:
             if client is not None:
                 client.close()
+        mapping = map_evaluation(result.manifest, result.evidence_ref)
+        metrics = dict(mapping.aggregate_metrics)
+        if mapping.constraints:
+            statuses = list(mapping.constraints.values())
+            metrics["checks.required_failed"] = float(statuses.count("failed"))
+            metrics["checks.required_unverified"] = float(statuses.count("unverified"))
         return EvaluationResult(
-            aggregate_metrics=result.aggregate_metrics,
-            evaluator_version=result.evaluator_version,
+            aggregate_metrics=metrics,
+            evaluator_version=mapping.evaluator_version,
             details={
                 **result.details,
-                "evidence_ref": result.evidence_ref,
-                "evaluator_version": result.evaluator_version,
+                "constraints": dict(mapping.constraints),
+                "evidence_ref": mapping.evidence_ref,
+                "evaluator_version": mapping.evaluator_version,
+                "replica_count": replica_count(result.manifest).model_dump(),
             },
         )
 

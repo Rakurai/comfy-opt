@@ -105,6 +105,10 @@ _Avoid_: agent (the term names the LLM call inside; a Role is the wrapped call-u
 **Check**:
 The validation stage of a **Role**. A function `(agent_output) -> feedback | pass`. Mechanism is opaque — Python, regex, single LLM call, panel of LLM calls — the consuming role only sees pass-or-feedback. A check failure shapes into prose **Feedback** that re-feeds the same agent. comfy-opt's only external check is the **Proposer check** on the patch proposer; every other role's check is just its own schema validator. Checks are not roles — they have no separate retry, schema, or burnout policy of their own; the role's loop owns retry.
 
+**Output check**:
+A required element's present verdict or a forbidden element's absent verdict on an output, named `required.<element>` or `forbidden.<element>`, and its aggregate over a batch (`passed`, `failed` or `unverified`, with counts). Derived from the visual analyst's categorical detection, it is evidence for the operator and the planner, not a gate: it changes no score, comparability or run state (ADR-0019).
+_Avoid_: using bare "check" for it; a role's **Check** (validation stage whose feedback re-feeds the role) and the **Proposer check** are different things; gate, threshold, constraint (the pinned optimus result calls the aggregate a constraint, but it gates nothing in comfy-opt).
+
 **Feedback**:
 Output a **Check** produces when the role's last call did not pass. Fed back into the same agent on the next retry. Shape is whatever the agent reads usefully — typically markdown prose, optionally with a structured-objection list inline. Distinct from a quality critique; feedback says "your last output failed to pass; here's why," not "your last output was strategically wrong."
 

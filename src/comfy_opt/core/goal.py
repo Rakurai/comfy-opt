@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.output_checks import CHECK_KINDS, check_name
 
 GOAL_FILE = "goal.yaml"
 SIDECAR_FILE = "goal.trusted.yaml"
@@ -281,6 +282,19 @@ def _parse_document(document: Mapping[str, Any]) -> _Parsed:
                     "invalid_goal", GOAL_FILE, f"element {element.name!r} is used more than once"
                 )
             seen_elements.add(element.name)
+    for kind in CHECK_KINDS:
+        seen_checks: dict[str, str] = {}
+        for element in elements[f"{kind}_elements"]:
+            check = check_name(kind, element.name)
+            if check in seen_checks:
+                first = seen_checks[check]
+                raise ComfyOptError(
+                    "invalid_goal",
+                    f"{GOAL_FILE}: elements {first!r} and {element.name!r} both generate "
+                    f"the output check {check!r}",
+                    {"file": GOAL_FILE, "check": check, "elements": [first, element.name]},
+                )
+            seen_checks[check] = element.name
     pins = tuple(_parse_pin(i, raw) for i, raw in enumerate(_list_of(document, "pinned_inputs")))
     seen_pins: set[tuple[str, str]] = set()
     for pin in pins:

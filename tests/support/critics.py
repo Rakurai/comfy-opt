@@ -32,14 +32,26 @@ class Malformed:
         self.message = message
 
 
-type Reply = Mapping[str, float] | Unavailable | Malformed
+class Judged:
+    """A scripted reply: scores the axes `scores` names and detects the elements `detections`
+    names, every other element of the view as `present`."""
+
+    def __init__(
+        self, scores: Mapping[str, float], detections: Mapping[str, str] | None = None
+    ) -> None:
+        self.scores = dict(scores)
+        self.detections = dict(detections or {})
+
+
+type Reply = Mapping[str, float] | Judged | Unavailable | Malformed
 
 
 class ScriptedCritic:
     """Answers the n-th image with the n-th reply.
 
-    A mapping reply scores the axes it names and detects every element of the view from
-    `detections` (default `present`). `seen` records each image and the view it came with.
+    A mapping reply scores the axes it names and detects every element of the view from the
+    critic's `detections` (default `present`); a `Judged` reply detects from its own.
+    `seen` records each image and the view it came with.
     """
 
     def __init__(self, *replies: Reply, detections: Mapping[str, str] | None = None) -> None:
@@ -73,15 +85,19 @@ class ScriptedCritic:
             raise AnalystUnavailable(reply.message)
         if isinstance(reply, Malformed):
             raise AnalystMalformed(reply.message)
+        scores: Mapping[str, float]
+        detections: Mapping[str, str]
+        if isinstance(reply, Judged):
+            scores, detections = reply.scores, reply.detections
+        else:
+            scores, detections = reply, self._detections
         return Critique(
             axes={
                 name: AxisFinding(score=score, rationale=RATIONALE)
-                for name, score in reply.items()
+                for name, score in scores.items()
             },
             elements={
-                item.name: ElementFinding(
-                    detection=self._detections.get(item.name, "present"), note=NOTE
-                )
+                item.name: ElementFinding(detection=detections.get(item.name, "present"), note=NOTE)
                 for item in view.elements
             },
             issues=(ISSUE,),

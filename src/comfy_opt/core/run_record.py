@@ -161,9 +161,7 @@ class OutputIdentity(_Record):
     output_index: int
 
 
-class CheckResult(_Record):
-    name: str
-    status: Literal["passed", "failed", "unverified"]
+type CheckStatus = Literal["passed", "failed", "unverified"]
 
 
 class ObjectiveMetrics(_Record):
@@ -187,6 +185,25 @@ type MissingEvidenceKind = Literal[
     "not_judged",
 ]
 MISSING_EVIDENCE_KINDS: tuple[MissingEvidenceKind, ...] = get_args(MissingEvidenceKind.__value__)
+
+
+class CheckResult(_Record):
+    """One output check. `reason` is set only for an `unverified` check, and is one of
+    `MissingEvidenceKind` other than `replica_failed`."""
+
+    name: str
+    status: CheckStatus
+    reason: MissingEvidenceKind | None = None
+
+
+class CheckAggregate(_Record):
+    """One check over every expected output, each dedupe-group member counted: `failed` when any
+    output failed, else `unverified` when any was unverified, else `passed`."""
+
+    status: CheckStatus
+    passed: int
+    failed: int
+    unverified: int
 
 
 class MissingEvidence(_Record):
@@ -272,3 +289,4 @@ class ResultsManifest(_Record):
     metrics: ObjectiveMetrics | None = None
     missing_evidence: dict[MissingEvidenceKind, int] = Field(default_factory=dict)
     analyst_skipped: AnalystSkipped | None = None
+    checks: dict[str, CheckAggregate] = Field(default_factory=dict)
