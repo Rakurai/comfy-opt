@@ -65,6 +65,8 @@ class OutputEvidence(_Record):
     height: int | None = None
     error: str | None = None
     missing: bool = False
+    rendered_run_id: str | None = None
+    """The run that rendered this file, when it is not the run being evaluated (re-scoring)."""
 
 
 class ReplicaEvidence(_Record):
@@ -90,6 +92,15 @@ class SeedStrategy(_Record):
     source: SeedSource
 
 
+class SourceRun(_Record):
+    """The run a re-scoring copied its outputs from. `path` is as the operator named it, and
+    `graph_sha256` is `None` when the source recorded none."""
+
+    run_id: str
+    path: str
+    graph_sha256: str | None = None
+
+
 class RunEvidence(_Record):
     """Everything the runner observed, uninterpreted. `logs` is `None` when the server gave
     none and `""` when it gave an empty capture."""
@@ -104,6 +115,7 @@ class RunEvidence(_Record):
     logs: str | None
     seed_strategy: SeedStrategy | None = None
     seed_detection: SeedDetection | None = None
+    source_run: SourceRun | None = None
 
     @property
     def comparable(self) -> bool:
@@ -290,3 +302,4 @@ class ResultsManifest(_Record):
     missing_evidence: dict[MissingEvidenceKind, int] = Field(default_factory=dict)
     analyst_skipped: AnalystSkipped | None = None
     checks: dict[str, CheckAggregate] = Field(default_factory=dict)
+    source_run: SourceRun | None = None

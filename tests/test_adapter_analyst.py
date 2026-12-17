@@ -267,7 +267,7 @@ def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
 def test_the_analyst_request_timeout_comes_from_platform_config(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import comfy_opt.adapter
+    import comfy_opt.standalone_run
 
     two_images(monkeypatch)
     endpoint = configure_analyst(target, monkeypatch, analyst_timeout_s=30)
@@ -277,7 +277,7 @@ def test_the_analyst_request_timeout_comes_from_platform_config(
         asked.append(timeout_s)
         return endpoint.client(timeout_s)
 
-    monkeypatch.setattr(comfy_opt.adapter, "open_analyst_http", client, raising=False)
+    monkeypatch.setattr(comfy_opt.standalone_run, "open_analyst_http", client, raising=False)
 
     run(target, monkeypatch)
 

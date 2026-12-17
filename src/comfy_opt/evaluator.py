@@ -211,6 +211,7 @@ def evaluate_run(
         missing_evidence=_count_missing(replicas),
         analyst_skipped=skipped,
         checks=_aggregate_checks(specs, replicas),
+        source_run=evidence.source_run,
     )
     run.write_manifest(manifest)
     run.write_status(manifest.state, failure)
@@ -334,7 +335,7 @@ def _result(
         metrics = _metrics(run, raw.file, group, judge.groups)
     return OutputResult(
         identity=OutputIdentity(
-            run_id=run_id,
+            run_id=raw.rendered_run_id or run_id,
             replica_index=replica_index,
             node_id=raw.node_id,
             output_index=raw.output_index,

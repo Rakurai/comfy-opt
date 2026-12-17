@@ -50,6 +50,19 @@ def test_a_manifest_written_before_output_checks_reads_with_no_checks() -> None:
     assert [o["checks"] for r in document["replicas"] for o in r["outputs"]] == [[], [], []]
 
 
+def test_a_manifest_reads_with_no_source_run_and_a_recorded_source_run_round_trips() -> None:
+    old = ResultsManifest.model_validate_json((FIXTURES / "manifest.json").read_text())
+    assert old.source_run is None
+    assert json.loads(old.model_dump_json())["source_run"] is None
+
+    recorded = {"run_id": "render-1", "path": "evaluations/render-1", "graph_sha256": None}
+    document = {**json.loads(old.model_dump_json()), "source_run": recorded}
+    new = ResultsManifest.model_validate(document)
+
+    assert json.loads(new.model_dump_json())["source_run"] == recorded
+    assert ResultsManifest.model_validate_json(new.model_dump_json()) == new
+
+
 def additive(old: Any, new: Any, path: str = "$") -> None:
     """`new` keeps every key of `old`, recursively, and every scalar keeps its type."""
     if isinstance(old, dict):

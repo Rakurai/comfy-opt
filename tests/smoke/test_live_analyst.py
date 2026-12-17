@@ -13,7 +13,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from comfy_opt import adapter
+from comfy_opt import standalone_run
 from comfy_opt.cli import app
 from tests.smoke.live import comfyui_url, smoke_workflow, write_report
 from tests.smoke.test_live_standalone_evaluation import evaluate, read, run_dir
@@ -96,7 +96,7 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert imported.exit_code == 0, imported.stderr
     configure(target, url, model)
     calls: list[float] = []
-    open_client = adapter.open_analyst_http
+    open_client = standalone_run.open_analyst_http
 
     def record_call(request: httpx.Request) -> None:
         assert str(request.url) == f"{url}/chat/completions"
@@ -107,7 +107,7 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         client.event_hooks["request"].append(record_call)
         return client
 
-    monkeypatch.setattr(adapter, "open_analyst_http", observed_client)
+    monkeypatch.setattr(standalone_run, "open_analyst_http", observed_client)
     run_id = f"analyst-{uuid.uuid4().hex[:8]}"
     directory = run_dir(target, run_id)
     start = time.monotonic()
