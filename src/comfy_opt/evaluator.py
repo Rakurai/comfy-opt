@@ -25,8 +25,10 @@ from comfy_opt.core.analysis import (
     ElementFinding,
     analyst_view,
 )
+from comfy_opt.core.goal import Goal, GoalElement
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.objective_metrics import METRICS_VERSION, measure
+from comfy_opt.core.output_checks import CHECK_KINDS, CheckKind, check_name
 from comfy_opt.core.platform_schemas import DEFAULT_BIMODALITY_THRESHOLD
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_files import evidence_ref as evidence_reference
@@ -34,6 +36,9 @@ from comfy_opt.core.run_record import (
     EVALUATOR_FAILED,
     MISSING_EVIDENCE_KINDS,
     AnalystSkipped,
+    CheckAggregate,
+    CheckResult,
+    CheckStatus,
     Detection,
     EvaluatorComponents,
     EvaluatorInfo,
@@ -153,6 +158,7 @@ def evaluate_run(
         ),
     )
     judge = _Judge(run, analyst, analyst_view(partition), comparable)
+    specs = _check_specs(partition.goal)
 
     replicas: list[ReplicaResult] = []
     errors: dict[str, str] = {}
@@ -160,7 +166,7 @@ def evaluate_run(
     for replica in evidence.replicas:
         outputs: list[OutputResult] = []
         for raw in replica.outputs:
-            outputs.append(_result(judge, evidence.run_id, replica.index, raw))
+            outputs.append(_result(judge, specs, evidence.run_id, replica.index, raw))
             if raw.error is not None:
                 errors[_slot(replica.index, raw.node_id, raw.output_index)] = raw.error
         replicas.append(_replica_result(replica, outputs, replica_faults))
@@ -204,6 +210,7 @@ def evaluate_run(
         ),
         missing_evidence=_count_missing(replicas),
         analyst_skipped=skipped,
+        checks=_aggregate_checks(specs, replicas),
     )
     run.write_manifest(manifest)
     run.write_status(manifest.state, failure)
@@ -239,7 +246,73 @@ def _slot(replica_index: int, node_id: str, output_index: int) -> str:
     return f"replica-{replica_index}/{node_id}-{output_index}"
 
 
-def _result(judge: _Judge, run_id: str, replica_index: int, raw: OutputEvidence) -> OutputResult:
+def _check_specs(goal: Goal) -> tuple[tuple[str, str, CheckKind], ...]:
+    """(check name, element name, kind) for each required then each forbidden element."""
+    groups: dict[CheckKind, tuple[GoalElement, ...]] = {
+        "required": goal.required_elements,
+        "forbidden": goal.forbidden_elements,
+    }
+    return tuple(
+        (check_name(kind, element.name), element.name, kind)
+        for kind in CHECK_KINDS
+        for element in groups[kind]
+    )
+
+
+_CHECK_REASONS: tuple[MissingEvidenceKind, ...] = (
+    "analyst_not_configured",
+    "analyst_unavailable",
+    "analyst_malformed",
+)
+
+
+def _checks(
+    specs: Sequence[tuple[str, str, CheckKind]], verdict: _Verdict
+) -> tuple[CheckResult, ...]:
+    """One check per spec from the group verdict; an output with no detections is unverified for
+    the reason its whole-output analyst evidence gives, else `not_judged`."""
+    detections = verdict.detections
+    reason: MissingEvidenceKind = "not_judged"
+    for entry in verdict.missing:
+        if entry.target is None and entry.kind in _CHECK_REASONS:
+            reason = entry.kind
+    results: list[CheckResult] = []
+    for name, element, kind in specs:
+        found = None if detections is None else detections.get(element)
+        if found is None or found == "not_judged":
+            results.append(CheckResult(name=name, status="unverified", reason=reason))
+        else:
+            wanted = "present" if kind == "required" else "absent"
+            results.append(
+                CheckResult(name=name, status="passed" if found == wanted else "failed")
+            )
+    return tuple(results)
+
+
+def _aggregate_checks(
+    specs: Sequence[tuple[str, str, CheckKind]], replicas: Sequence[ReplicaResult]
+) -> dict[str, CheckAggregate]:
+    outputs = [o for r in replicas for o in r.outputs]
+    aggregates: dict[str, CheckAggregate] = {}
+    for name, _, _ in specs:
+        found = [c.status for o in outputs for c in o.checks if c.name == name]
+        passed, failed, unverified = (found.count(s) for s in ("passed", "failed", "unverified"))
+        status: CheckStatus = (
+            "failed" if failed else "unverified" if unverified else "passed"
+        )
+        aggregates[name] = CheckAggregate(
+            status=status, passed=passed, failed=failed, unverified=unverified
+        )
+    return aggregates
+
+
+def _result(
+    judge: _Judge,
+    specs: Sequence[tuple[str, str, CheckKind]],
+    run_id: str,
+    replica_index: int,
+    raw: OutputEvidence,
+) -> OutputResult:
     run = judge.run
     verdict: _Verdict
     metrics: ObjectiveMetrics | None = None
@@ -274,6 +347,7 @@ def _result(judge: _Judge, run_id: str, replica_index: int, raw: OutputEvidence)
         height=raw.height,
         scores=None if verdict.scores is None else dict(verdict.scores),
         detections=None if verdict.detections is None else dict(verdict.detections),
+        checks=_checks(specs, verdict),
         dedupe_group=group,
         metrics=metrics,
         missing_evidence=verdict.missing,
