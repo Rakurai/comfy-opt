@@ -11,7 +11,6 @@ iteration is lost.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from collections.abc import Callable, Sequence
@@ -32,7 +31,7 @@ from comfy_opt.core.chain_start import check_chain_start
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, RoleEndpoint
-from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
+from comfy_opt.core.run_files import RunDirectory, append_audit, mint_run_id, validate_run_id
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
@@ -58,7 +57,6 @@ def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
     return ComfyClient.connect(url)
 
 
-AUDIT_FILE = "trust_audit.jsonl"
 ROLE_TIERS = {
     "experiment_planner": "frontier",
     "patch_proposer": "frontier",
@@ -127,15 +125,9 @@ class ComfyRoleRunner:
     def _audit(self, ctx: IterationContext, base_url: str, outcome: str) -> None:
         if ctx.output_dir is None:
             return
-        record = {
-            "role": self._role,
-            "endpoint": base_url,
-            "endpoint_tier": self._tier,
-            "outcome": outcome,
-        }
-        ctx.output_dir.mkdir(parents=True, exist_ok=True)
-        with (ctx.output_dir / AUDIT_FILE).open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record) + "\n")
+        append_audit(
+            ctx.output_dir, role=self._role, endpoint=base_url, tier=self._tier, outcome=outcome
+        )
 
 
 class ComfyOptPlatformAdapter(BasePlatformAdapter):

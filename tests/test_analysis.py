@@ -11,7 +11,8 @@ import json
 from typing import Any
 
 import pytest
-from comfy_opt.core.analysis import (  # type: ignore[import-not-found, import-untyped, unused-ignore]
+
+from comfy_opt.core.analysis import (
     AnalystView,
     CritiqueInvalid,
     ViewItem,
@@ -19,7 +20,6 @@ from comfy_opt.core.analysis import (  # type: ignore[import-not-found, import-u
     parse_critique,
     response_schema,
 )
-
 from tests.support.checks import SECRET
 from tests.support.goals import axis, goal_document, load
 

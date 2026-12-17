@@ -13,16 +13,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from comfy_opt.vision_analyst import (  # type: ignore[import-not-found, import-untyped, unused-ignore]
+    ChatVisionAnalyst,
+)
+
 from comfy_opt.core.analysis import (  # type: ignore[import-not-found, import-untyped, unused-ignore]
     AnalystMalformed,
     AnalystUnavailable,
     AnalystView,
     ViewItem,
 )
-from comfy_opt.vision_analyst import (  # type: ignore[import-not-found, import-untyped, unused-ignore]
-    ChatVisionAnalyst,
-)
-
 from comfy_opt.core.platform_schemas import RoleEndpoint
 from comfy_opt.evaluator import AnalystIdentity
 from tests.support.analyst_endpoint import (
