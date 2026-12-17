@@ -17,6 +17,7 @@ LAYOUT_VERSION = 1
 EVALUATOR_FAILED = "evaluator_failed"
 
 type Phase = Literal["submit", "runtime", "unreachable", "decode", "mcp"]
+type EvaluatorKind = Literal["stub", "pipeline"]
 type RunState = Literal["running", "complete", "failed"]
 type OutputStatus = Literal[
     "scored",
@@ -222,7 +223,7 @@ class EvaluatorInfo(_Record):
     """Which evaluator wrote a manifest. A manifest written before `components` existed has none."""
 
     version: str
-    kind: Literal["stub", "pipeline"]
+    kind: EvaluatorKind
     components: EvaluatorComponents | None = None
 
 

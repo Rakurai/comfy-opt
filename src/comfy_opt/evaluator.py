@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median, pstdev
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 from PIL import Image
 
@@ -24,6 +24,7 @@ from comfy_opt.core.run_record import (
     MISSING_EVIDENCE_KINDS,
     EvaluatorComponents,
     EvaluatorInfo,
+    EvaluatorKind,
     Failure,
     ManifestFailure,
     MissingEvidence,
@@ -51,7 +52,7 @@ class ScoringError(Exception):
 class AnalystIdentity:
     """What a scorer records of itself: identifiers only, never a URL, key or free text."""
 
-    kind: Literal["stub", "pipeline"]
+    kind: EvaluatorKind
     analyst: str
     analyst_model: str | None = None
     analyst_prompt_version: str | None = None
@@ -279,9 +280,11 @@ def _metrics(
 def _measure_file(path: Path) -> ObjectiveMetrics | None:
     try:
         with Image.open(path) as image:
-            return measure(image)
+            image.load()
+            loaded = image.copy()
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
+    return measure(loaded)
 
 
 def _median_metrics(rows: Sequence[ObjectiveMetrics]) -> ObjectiveMetrics | None:
