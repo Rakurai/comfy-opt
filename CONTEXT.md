@@ -47,7 +47,7 @@ _Avoid_: dimension, metric (overloaded), evaluator field.
 Relative weights on the **Goal axes** declared in the same `goal.yaml`. Normalized at load time — users supply ratios, the loader makes them sum to 1. Axis names must be unique (validated once at chain start).
 
 **Results manifest**:
-The per-run file under the output directory that lists every expected output of an evaluation run with its stable identity, retained file, per-axis scores, check results, evaluator version and status, plus aggregates. Numbers and statuses are kept apart from free-text evaluator prose. A consumer interface, additive-only after first release.
+The per-run file under the output directory that lists every expected output of an evaluation run with its stable identity, retained file, per-axis scores, **Objective metrics**, **Missing evidence**, check results and status, plus aggregates, metric medians, missing-evidence counts and the **Evaluator identity**. Numbers and statuses are kept apart from free-text evaluator prose. A consumer interface, additive-only after first release.
 
 **Run id**:
 The name of one standalone evaluation, 1 to 64 characters of letters, digits, `.`, `_` and `-`. A consumer supplies it in `COMFY_OPT_RUN_ID` or comfy-opt mints it; it is claimed by creating the run directory, and a reused id is refused. Not optimus's chain run id, which optimus generates for `clo optimize`.
@@ -162,6 +162,16 @@ Per-parameter optimization status. Default tunable. Precedence: **Goal spec** pi
 
 **Evaluator pipeline**:
 The ordered sequence of stages comfy-opt runs to score one **Iteration**. Split across the runner/evaluator boundary: **`runner.py`** executes ComfyUI submission, completion polling, and artifact collection; **`evaluator.py`** runs frame sampling → objective metrics → VisualAnalyst → cross-segment analysis → aggregation → `EvaluationResult` assembly. Stage configuration from `manifest.platform_config.evaluator`. The **Output transform** does not live in this pipeline — it runs at the agent-evaluator output boundary via `adapter.post_process`, after the agent_evaluators have read the untransformed `EvaluationResult` / `RunnerOutput`.
+
+**Objective metrics**:
+The five deterministic image measures the **Plugin evaluator** takes from each decoded output with Pillow: `sharpness`, `luminance_mean`, `luminance_std`, `clipped_dark`, `clipped_bright`, versioned together as `metrics-1`. Evidence beside the axis scores: never part of the blend, the aggregate metrics optimus reads, comparability or run state.
+_Avoid_: "metric" alone for these — the primary metric and the aggregate metrics optimus reads are different things.
+
+**Evaluator identity**:
+The manifest's `evaluator` record `{version, kind, components}`: the pipeline version (`pipeline-1`), the kind (`stub` while the analyst is the stub scorer, `pipeline` once a real analyst scores) and the components that produced the scores (analyst implementation, its model and prompt version, metrics version). Identifiers only: never a base URL, a key or free text.
+
+**Missing evidence**:
+A per-output list of `{kind, target}` records naming evidence an output lacks. Kinds are closed: `replica_failed`, `analyst_not_configured`, `analyst_unavailable`, `analyst_malformed`, `not_judged`; `target` names the goal axis or element, or is null for the whole output. The manifest counts entries by kind. An unset local-tier key is reported as `analyst_not_configured`; `analyst_key_missing` is a run-level reason, not a kind.
 
 **VisualAnalyst**:
 The pluggable stage inside `evaluator.py` that scores media against the **Goal spec**. Contract: in = sampled frames + goal + segment metadata; out = `MediaAnalysisResult` — a per-task discriminated schema (`ImageAnalysisResult` | `VideoAnalysisResult`) with **structurally closed** fields (`axis_scores`, `issues`, `positive_traits`, `detected_elements`, `improvement_pressure`, segments for video) and **open-keyed `axis_scores`** mirroring the user's declared **Goal axes**. MVP implementation `ContactSheetVLMAnalyst` (frames → contact sheet → vision-model call); future implementation `ViTAnalyst` (direct video → ViT).
