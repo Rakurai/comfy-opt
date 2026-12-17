@@ -59,7 +59,7 @@ class ScriptedCritic:
         )
 
     def critique(self, image: Path, view: Any) -> Any:
-        from comfy_opt.core.analysis import (  # type: ignore[import-not-found, import-untyped, unused-ignore]
+        from comfy_opt.core.analysis import (
             AnalystMalformed,
             AnalystUnavailable,
             AxisFinding,

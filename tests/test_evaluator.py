@@ -18,7 +18,7 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ResultsManifest,
 )
-from comfy_opt.evaluator import evaluate_run
+from comfy_opt.evaluator import StubCritic, evaluate_run
 from tests.support.checks import fresh_target, write_goal
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_run
 from tests.support.goals import axis
@@ -45,7 +45,7 @@ def test_the_stub_scores_every_declared_axis_and_claims_no_assessment(
 ) -> None:
     evidence, run = build_run(tmp_path / "root")
 
-    result = evaluate_run(target, evidence)
+    result = evaluate_run(target, evidence, StubCritic())
 
     assert result.aggregate_metrics == {
         "adherence": 0.0,
@@ -99,7 +99,7 @@ def test_each_output_has_a_stable_identity_and_its_retained_file(
     )
     evidence, _ = build_run(tmp_path / "root", references=refs, seeds={"3.seed": 42})
 
-    manifest = evaluate_run(target, evidence).manifest
+    manifest = evaluate_run(target, evidence, StubCritic()).manifest
 
     [output] = manifest.replicas[0].outputs
     assert output.identity.model_dump() == {
@@ -128,7 +128,7 @@ def test_a_scored_run_ends_complete_and_its_manifest_is_there_first(
 
     monkeypatch.setattr(RunDirectory, "write_status", spy)
 
-    result = evaluate_run(target, evidence)
+    result = evaluate_run(target, evidence, StubCritic())
 
     assert run.read_status().state == "complete"
     assert result.manifest.state == "complete"
@@ -147,7 +147,7 @@ def test_a_failed_run_has_no_scores_a_failed_manifest_and_a_failed_status(
 ) -> None:
     evidence, run = build_run(tmp_path / "root", (("9", MISSING),), failure=failure)
 
-    result = evaluate_run(target, evidence)
+    result = evaluate_run(target, evidence, StubCritic())
 
     assert result.aggregate_metrics == {}
     assert result.manifest.state == "failed"
@@ -237,7 +237,7 @@ def test_free_text_lives_only_under_prose(target: Path, tmp_path: Path) -> None:
         tmp_path / "root", (("9", UNDECODED),), failure=failure
     )
 
-    manifest = evaluate_run(target, evidence).manifest
+    manifest = evaluate_run(target, evidence, StubCritic()).manifest
 
     document = json.loads(manifest.model_dump_json())
     prose = document.pop("prose")
@@ -252,7 +252,7 @@ def test_the_result_names_the_run_for_a_consumer_that_minted_nothing(
 ) -> None:
     evidence, run = build_run(tmp_path / "root")
 
-    result = evaluate_run(target, evidence)
+    result = evaluate_run(target, evidence, StubCritic())
 
     assert result.details["run_id"] == "r1"
     assert result.details["run_dir"] == str(run.path)
@@ -283,8 +283,8 @@ def test_axes_whose_descriptions_the_sidecar_holds_are_read_from_the_chains_chec
     evidence, _ = build_run(tmp_path / "root")
 
     with pytest.raises(ComfyOptError):
-        evaluate_run(worktree, evidence)
-    result = evaluate_run(worktree, evidence, trusted_dir=checkout)
+        evaluate_run(worktree, evidence, StubCritic())
+    result = evaluate_run(worktree, evidence, StubCritic(), trusted_dir=checkout)
 
     assert result.aggregate_metrics == {
         "adherence": 0.0,

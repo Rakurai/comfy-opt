@@ -13,22 +13,18 @@ from typing import Any
 
 import pytest
 
-import comfy_opt.evaluator
-from comfy_opt.core.run_record import (  # type: ignore[attr-defined, unused-ignore]
+from comfy_opt.core.run_record import (
     EVALUATOR_FAILED,
     AnalystSkipped,
     MissingEvidence,
 )
-from comfy_opt.evaluator import StubCritic  # type: ignore[attr-defined, unused-ignore]
+from comfy_opt.evaluator import StubCritic, evaluate_run
 from tests.support.checks import SECRET, fresh_target, write_goal, write_sidecar
 from tests.support.critics import CRITIC_TEXTS, Malformed, ScriptedCritic, Unavailable
 from tests.support.evidence import DECODED, MISSING, build_replicas, build_run
 from tests.support.goals import axis
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
-
-# Typed loosely until the analyst seam replaces the scorer protocol; import it directly then.
-evaluate_run: Any = comfy_opt.evaluator.evaluate_run
 
 ELEMENTS = ("apple", "table", "text")
 NO_MISSING = {

@@ -35,7 +35,7 @@ from comfy_opt.core.run_files import RunDirectory, append_audit, mint_run_id, va
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
-from comfy_opt.evaluator import evaluate_run
+from comfy_opt.evaluator import StubCritic, evaluate_run
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
 
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
@@ -240,6 +240,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         result = evaluate_run(
             plugin_dir,
             _evidence(output),
+            StubCritic(),  # replaced by the analyst wiring
             trusted_dir=_checkout_of(plugin_dir),
             bimodality_threshold=platform.bimodality_threshold,
         )

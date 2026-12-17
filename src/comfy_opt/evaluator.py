@@ -1,8 +1,9 @@
 """The plugin evaluator (ADR-0017): score a run's evidence and write its manifest.
 
-The stub scorer stands in for the vision analyst, which belongs to the evaluator feature.
-Objective metrics are measured here for every decoded output. Never imports optimus; the
-adapter wraps `Evaluation` as `EvaluationResult`.
+A `MediaCritic` judges each dedupe group of a comparable run against the goal's analyst view; with
+no analyst the decoded outputs are measured and left unjudged. Objective metrics are measured here
+for every decoded output. Never imports optimus; the adapter wraps `Evaluation` as
+`EvaluationResult`.
 """
 
 from __future__ import annotations
@@ -15,13 +16,25 @@ from typing import Any, Protocol
 
 from PIL import Image
 
+from comfy_opt.core.analysis import (
+    AnalystMalformed,
+    AnalystUnavailable,
+    AnalystView,
+    AxisFinding,
+    Critique,
+    ElementFinding,
+    analyst_view,
+)
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.objective_metrics import METRICS_VERSION, measure
 from comfy_opt.core.platform_schemas import DEFAULT_BIMODALITY_THRESHOLD
 from comfy_opt.core.run_files import RunDirectory
+from comfy_opt.core.run_files import evidence_ref as evidence_reference
 from comfy_opt.core.run_record import (
     EVALUATOR_FAILED,
     MISSING_EVIDENCE_KINDS,
+    AnalystSkipped,
+    Detection,
     EvaluatorComponents,
     EvaluatorInfo,
     EvaluatorKind,
@@ -44,13 +57,9 @@ EVALUATOR_VERSION = "pipeline-1"
 STUB_SCORE = 0.0
 
 
-class ScoringError(Exception):
-    """A scorer could not score the image it was given."""
-
-
 @dataclass(frozen=True)
 class AnalystIdentity:
-    """What a scorer records of itself: identifiers only, never a URL, key or free text."""
+    """What a critic records of itself: identifiers only, never a URL, key or free text."""
 
     kind: EvaluatorKind
     analyst: str
@@ -58,24 +67,34 @@ class AnalystIdentity:
     analyst_prompt_version: str | None = None
 
 
-class Scorer(Protocol):
+class MediaCritic(Protocol):
     @property
     def identity(self) -> AnalystIdentity:
-        """The analyst this scorer stands for, recorded in the manifest's evaluator."""
+        """The analyst this critic stands for, recorded in the manifest's evaluator."""
         ...
 
-    def score(self, image: Path, axes: Sequence[str]) -> Mapping[str, float]:
-        """One score in [0, 1] for each of `axes`, or raise `ScoringError`."""
+    def critique(self, image: Path, view: AnalystView) -> Critique:
+        """A critique naming exactly the view's axes and elements, or raise `AnalystUnavailable`
+        or `AnalystMalformed` once the critic has given up."""
         ...
 
 
-class StubScorer:
-    """Scores every axis `STUB_SCORE`: structurally valid, and no assessment of the image."""
+class StubCritic:
+    """Scores every axis `STUB_SCORE` and judges no element: structurally valid, and no
+    assessment of the image. For tests and demonstrations; production never falls back to it."""
 
     identity = AnalystIdentity(kind="stub", analyst="stub")
 
-    def score(self, image: Path, axes: Sequence[str]) -> Mapping[str, float]:
-        return dict.fromkeys(axes, STUB_SCORE)
+    def critique(self, image: Path, view: AnalystView) -> Critique:
+        return Critique(
+            axes={i.name: AxisFinding(score=STUB_SCORE, rationale="") for i in view.axes},
+            elements={
+                i.name: ElementFinding(detection="not_judged", note="") for i in view.elements
+            },
+            issues=(),
+            positive_traits=(),
+            improvement_pressure="",
+        )
 
 
 @dataclass(frozen=True)
@@ -83,55 +102,65 @@ class Evaluation:
     aggregate_metrics: dict[str, float]
     details: dict[str, Any]
     manifest: ResultsManifest
+    evidence_ref: str
+    evaluator_version: str
+
+
+NO_ANALYST = AnalystIdentity(kind="pipeline", analyst="none")
 
 
 def evaluate_run(
     target: Path,
     evidence: RunEvidence,
-    scorer: Scorer | None = None,
+    analyst: MediaCritic | AnalystSkipped,
     *,
     trusted_dir: Path | None = None,
     bimodality_threshold: float = DEFAULT_BIMODALITY_THRESHOLD,
+    output_root: Path | None = None,
 ) -> Evaluation:
     """Write the run's manifest, then its final status, and return the optimus-facing result.
 
     Every output whose retained file decodes is also measured (`objective_metrics`), whatever
     the run's state, and the manifest's `metrics` is the per-measure median over those outputs,
     each counted. Outputs with no decoded slot carry `replica_failed` missing evidence.
-    Comparable evidence is scored per decoded output with `scorer` (default `StubScorer`);
-    outputs with identical image bytes form a dedupe group, scored once and counted once per
-    member. Aggregates are the per-axis median across scored outputs, `weighted_blend` as the
-    median of the output blends under the goal's normalized axis weights, and
-    `weighted_blend_std`. Evidence that is not comparable yields no scores and empty
-    aggregates, and its manifest and status read `failed`. The sidecar is read from
-    `trusted_dir` when given; `bimodality_threshold` is the instability cutoff.
+    Comparable evidence is judged with `analyst`, once per dedupe group (outputs with identical
+    image bytes), from the group's first file; each member carries the group's scores and
+    detections, and the critique is retained in `analysis/<group>.json`. A group whose critic
+    gives up leaves its members unscored with `analyst_unavailable` or `analyst_malformed`
+    missing evidence, and the other groups are still judged. An `AnalystSkipped` record stands
+    for no analyst: decoded outputs are measured and left unjudged with `analyst_not_configured`
+    missing evidence. Aggregates are the per-axis median across scored outputs, `weighted_blend`
+    as the median of the output blends under the goal's normalized axis weights, and
+    `weighted_blend_std`. A recorded run failure makes the run `failed`; so does a critic that
+    scored nothing. An unjudged run is `complete` with empty aggregates. The sidecar is read from
+    `trusted_dir` when given; `bimodality_threshold` is the instability cutoff and `output_root`
+    decides how the evidence reference is written.
     """
-    axes = load_goal(target, trusted_dir).goal.axes
-    names = [axis.name for axis in axes]
+    partition = load_goal(target, trusted_dir)
+    axes = partition.goal.axes
     run = RunDirectory.open(Path(evidence.run_dir))
     comparable = evidence.comparable
-    used = scorer or StubScorer()
+    skipped = analyst if isinstance(analyst, AnalystSkipped) else None
+    identity = NO_ANALYST if isinstance(analyst, AnalystSkipped) else analyst.identity
     evaluator = EvaluatorInfo(
         version=EVALUATOR_VERSION,
-        kind=used.identity.kind,
+        kind=identity.kind,
         components=EvaluatorComponents(
-            analyst=used.identity.analyst,
-            analyst_model=used.identity.analyst_model,
-            analyst_prompt_version=used.identity.analyst_prompt_version,
+            analyst=identity.analyst,
+            analyst_model=identity.analyst_model,
+            analyst_prompt_version=identity.analyst_prompt_version,
             metrics=METRICS_VERSION,
         ),
     )
+    judge = _Judge(run, analyst, analyst_view(partition), comparable)
 
     replicas: list[ReplicaResult] = []
     errors: dict[str, str] = {}
     replica_faults: dict[str, str] = {}
-    groups = _Groups()
     for replica in evidence.replicas:
         outputs: list[OutputResult] = []
         for raw in replica.outputs:
-            outputs.append(
-                _result(run, evidence.run_id, replica.index, raw, names, used, comparable, groups)
-            )
+            outputs.append(_result(judge, evidence.run_id, replica.index, raw))
             if raw.error is not None:
                 errors[_slot(replica.index, raw.node_id, raw.output_index)] = raw.error
         replicas.append(_replica_result(replica, outputs, replica_faults))
@@ -144,7 +173,7 @@ def evaluate_run(
     ]
     total = sum(len(r.outputs) for r in replicas)
     failure = evidence.failure
-    if not rows and failure is None:
+    if not rows and failure is None and skipped is None:
         failure = Failure(code=EVALUATOR_FAILED, message="No output could be scored.")
     weights = {a.name: a.weight for a in axes}
     aggregates = _aggregate(rows, weights) if rows else {}
@@ -152,6 +181,8 @@ def evaluate_run(
     prose: dict[str, Any] = {"outputs": errors}
     if replica_faults:
         prose["replicas"] = replica_faults
+    if judge.faults:
+        prose["analysis"] = judge.faults
     if failure is not None:
         prose["failure"] = failure.message
     manifest = ResultsManifest(
@@ -172,6 +203,7 @@ def evaluate_run(
             [o.metrics for r in replicas for o in r.outputs if o.metrics is not None]
         ),
         missing_evidence=_count_missing(replicas),
+        analyst_skipped=skipped,
     )
     run.write_manifest(manifest)
     run.write_status(manifest.state, failure)
@@ -186,47 +218,47 @@ def evaluate_run(
             for o in r.outputs
         },
     }
+    if skipped is not None:
+        details["analyst_skipped"] = skipped.model_dump()
     if evidence.seed_strategy is not None:
         details["seed_strategy"] = evidence.seed_strategy.model_dump()
     if len(rows) >= 2:
         details["instability"] = _instability(rows, weights, total, bimodality_threshold)
     if failure is not None:
         details["failure"] = failure.model_dump()
-    return Evaluation(aggregate_metrics=aggregates, details=details, manifest=manifest)
+    return Evaluation(
+        aggregate_metrics=aggregates,
+        details=details,
+        manifest=manifest,
+        evidence_ref=evidence_reference(run.path, output_root),
+        evaluator_version=EVALUATOR_VERSION,
+    )
 
 
 def _slot(replica_index: int, node_id: str, output_index: int) -> str:
     return f"replica-{replica_index}/{node_id}-{output_index}"
 
 
-def _result(
-    run: RunDirectory,
-    run_id: str,
-    replica_index: int,
-    raw: OutputEvidence,
-    axes: Sequence[str],
-    scorer: Scorer,
-    comparable: bool,
-    groups: _Groups,
-) -> OutputResult:
-    status: OutputStatus
-    scores: dict[str, float] | None = None
+def _result(judge: _Judge, run_id: str, replica_index: int, raw: OutputEvidence) -> OutputResult:
+    run = judge.run
+    verdict: _Verdict
     metrics: ObjectiveMetrics | None = None
     group: int | None = None
     if raw.missing or raw.file is None:
-        status = "missing"
+        verdict = _Verdict("missing", missing=(MissingEvidence(kind="replica_failed"),))
     elif not raw.decoded:
-        status = "render_failed"
+        verdict = _Verdict("render_failed", missing=(MissingEvidence(kind="replica_failed"),))
     else:
-        group = groups.number(raw.sha256)
-        judged = groups.judgments.get(group) if group is not None else None
-        if judged is not None:
-            status, scores = judged
+        group = judge.groups.number(raw.sha256)
+        known = judge.groups.verdicts.get(group) if group is not None else None
+        if known is not None:
+            verdict = known
         else:
-            status, scores = _judge(run, raw.file, axes, scorer, comparable)
+            slot = _slot(replica_index, raw.node_id, raw.output_index)
+            verdict = judge.judge(raw.file, group, slot)
             if group is not None:
-                groups.judgments[group] = (status, scores)
-        metrics = _metrics(run, raw.file, group, groups)
+                judge.groups.verdicts[group] = verdict
+        metrics = _metrics(run, raw.file, group, judge.groups)
     return OutputResult(
         identity=OutputIdentity(
             run_id=run_id,
@@ -234,21 +266,28 @@ def _result(
             node_id=raw.node_id,
             output_index=raw.output_index,
         ),
-        status=status,
-        file=None if status == "missing" else raw.file,
+        status=verdict.status,
+        file=None if verdict.status == "missing" else raw.file,
         sha256=raw.sha256,
         decoded=raw.decoded,
         width=raw.width,
         height=raw.height,
-        scores=None if scores is None else dict(scores),
+        scores=None if verdict.scores is None else dict(verdict.scores),
+        detections=None if verdict.detections is None else dict(verdict.detections),
         dedupe_group=group,
         metrics=metrics,
-        missing_evidence=(
-            (MissingEvidence(kind="replica_failed"),)
-            if status in ("missing", "render_failed")
-            else ()
-        ),
+        missing_evidence=verdict.missing,
     )
+
+
+@dataclass(frozen=True)
+class _Verdict:
+    """What judging one dedupe group's first member found, shared by every member."""
+
+    status: OutputStatus
+    scores: dict[str, float] | None = None
+    detections: dict[str, Detection] | None = None
+    missing: tuple[MissingEvidence, ...] = ()
 
 
 class _Groups:
@@ -256,13 +295,78 @@ class _Groups:
 
     def __init__(self) -> None:
         self._numbers: dict[str, int] = {}
-        self.judgments: dict[int, tuple[OutputStatus, dict[str, float] | None]] = {}
+        self.verdicts: dict[int, _Verdict] = {}
         self.measures: dict[int, ObjectiveMetrics | None] = {}
 
     def number(self, sha256: str | None) -> int | None:
         if sha256 is None:
             return None
         return self._numbers.setdefault(sha256, len(self._numbers))
+
+
+class _Judge:
+    """Judges one dedupe group at a time with the run's analyst; `faults` collects the text of
+    each critic failure by group, which belongs in the manifest's prose."""
+
+    def __init__(
+        self,
+        run: RunDirectory,
+        analyst: MediaCritic | AnalystSkipped,
+        view: AnalystView,
+        comparable: bool,
+    ) -> None:
+        self.run = run
+        self.groups = _Groups()
+        self.faults: dict[str, str] = {}
+        self._analyst = analyst
+        self._view = view
+        self._comparable = comparable
+
+    def judge(self, file: str, group: int | None, slot: str) -> _Verdict:
+        if not self._comparable:
+            # A recorded fault means nothing is compared, though the decoded image is retained.
+            return _Verdict("evaluator_failed_with_image")
+        if not (self.run.path / file).is_file():
+            return _Verdict("evaluator_failed_without_image")
+        analyst = self._analyst
+        if isinstance(analyst, AnalystSkipped):
+            return _Verdict(
+                "evaluator_failed_with_image",
+                missing=(MissingEvidence(kind="analyst_not_configured"),),
+            )
+        key = str(group) if group is not None else slot
+        try:
+            critique = analyst.critique(self.run.path / file, self._view)
+            _require_view(critique, self._view)
+        except (AnalystUnavailable, AnalystMalformed) as error:
+            self.faults[key] = str(error)
+            kind: MissingEvidenceKind = (
+                "analyst_unavailable"
+                if isinstance(error, AnalystUnavailable)
+                else "analyst_malformed"
+            )
+            return _Verdict("evaluator_failed_with_image", missing=(MissingEvidence(kind=kind),))
+        if group is not None:
+            self.run.write_analysis(group, critique)
+        detections = {name: finding.detection for name, finding in critique.elements.items()}
+        return _Verdict(
+            "scored",
+            scores={item.name: critique.axes[item.name].score for item in self._view.axes},
+            detections={item.name: detections[item.name] for item in self._view.elements},
+            missing=tuple(
+                MissingEvidence(kind="not_judged", target=item.name)
+                for item in self._view.elements
+                if detections[item.name] == "not_judged"
+            ),
+        )
+
+
+def _require_view(critique: Critique, view: AnalystView) -> None:
+    """A critic's answer names exactly the view's axes and elements, or it is malformed."""
+    if set(critique.axes) != {i.name for i in view.axes} or set(critique.elements) != {
+        i.name for i in view.elements
+    }:
+        raise AnalystMalformed("The critique did not name exactly the view's axes and elements.")
 
 
 def _metrics(
@@ -307,20 +411,6 @@ def _count_missing(replicas: Sequence[ReplicaResult]) -> dict[MissingEvidenceKin
     return counts
 
 
-def _judge(
-    run: RunDirectory, file: str, axes: Sequence[str], scorer: Scorer, comparable: bool
-) -> tuple[OutputStatus, dict[str, float] | None]:
-    if not comparable:
-        # A recorded fault means nothing is compared, though the decoded image is retained.
-        return "evaluator_failed_with_image", None
-    if not (run.path / file).is_file():
-        return "evaluator_failed_without_image", None
-    try:
-        return "scored", _score(scorer, run.path / file, axes)
-    except ScoringError:
-        return "evaluator_failed_with_image", None
-
-
 def _replica_result(
     replica: ReplicaEvidence, outputs: Sequence[OutputResult], faults: dict[str, str]
 ) -> ReplicaResult:
@@ -334,13 +424,6 @@ def _replica_result(
         graph_sha256=replica.graph_sha256,
         failure=None if fault is None else ManifestFailure(phase=fault.phase, code=fault.code),
     )
-
-
-def _score(scorer: Scorer, image: Path, axes: Sequence[str]) -> dict[str, float]:
-    row = scorer.score(image, axes)
-    if set(row) != set(axes):
-        raise ScoringError("The scorer did not return exactly the requested axes.")
-    return {name: row[name] for name in axes}
 
 
 def _blends(rows: Sequence[Mapping[str, float]], weights: Mapping[str, float]) -> list[float]:
