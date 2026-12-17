@@ -259,11 +259,17 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             statuses = list(mapping.constraints.values())
             metrics["checks.required_failed"] = float(statuses.count("failed"))
             metrics["checks.required_unverified"] = float(statuses.count("unverified"))
+        public_details = dict(result.details)
+        failure = public_details.get("failure")
+        if isinstance(failure, dict):
+            public_details["failure"] = {
+                key: value for key, value in failure.items() if key != "message"
+            }
         return EvaluationResult(
             aggregate_metrics=metrics,
             evaluator_version=mapping.evaluator_version,
             details={
-                **result.details,
+                **public_details,
                 "constraints": dict(mapping.constraints),
                 "evidence_ref": mapping.evidence_ref,
                 "evaluator_version": mapping.evaluator_version,
