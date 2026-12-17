@@ -1,7 +1,7 @@
-# Slice 3 awaits the live evaluation
+# Slice 3 awaits a consumer migration decision
 
-2026-12-17 UTC. Jason, please start ComfyUI and the LM Studio vision analyst and confirm readiness for #95. The one authorized evaluation has not run. Agents must not start the services or retry without new approval.
+[PR #96](https://github.com/Rakurai/comfy-opt/pull/96) passed review and fast CI at `ae3ea28`. All five child tasks are complete. Standards approval landed in `f0193d5`. [Live evaluation #95 passed](https://github.com/Rakurai/comfy-opt/pull/96#issuecomment-7793844445) on 2026-12-17 UTC. Its one authorization is consumed. Do not run it again.
 
-[PR #96](https://github.com/Rakurai/comfy-opt/pull/96) is open against the feature branch. Tasks #91–94 are integrated. The standards edit was approved and committed in `f0193d5`. The independent reviewer found no blocking code issue on `f0193d5..c4dc7c7`. Ruff, mypy and 818 offline tests passed. Eight smoke tests were deselected. The fast PR job passed without the obsolete token. Full CI targets main. The primer still describes private setup and requires separate owner review.
+The [compatibility finding on #90](https://github.com/Rakurai/comfy-opt/issues/90#issuecomment-7793802886) supersedes the assumption that current callers are unchanged. A reader that accepts only the stub evaluator rejects the pipeline result, including the no-endpoint path. Keep the acknowledged contract change with the lead. Recommend a reader-first migration that preserves historical results and explicitly distinguishes unjudged output from real scores. No consumer-specific logic belongs here.
 
-Resume from #90 and #95 in the slice worktree. Check the latest PR head, base, CI and any recorded live result before spending the authorization. After confirmation, follow #95 for one standalone evaluation and record the result on #96. Hold merge until the live check passes or Jason resolves the gate. Reconcile the feature branch update before merge.
+Resume after agreement on the transition and merge order. Verify PR head, actual feature tip, combined result and checks. No changes to the earlier acceptance criteria are authorized. Then continue the approved delivery plan. The primer's private setup wording still needs separate owner review.
