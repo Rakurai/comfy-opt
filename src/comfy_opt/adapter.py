@@ -235,8 +235,12 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def evaluate(
         self, output: RunnerOutput, plugin_dir: Path, manifest: Manifest
     ) -> EvaluationResult:
+        platform = PlatformConfig.model_validate(manifest.platform_config or {})
         result = evaluate_run(
-            plugin_dir, _evidence(output), trusted_dir=_checkout_of(plugin_dir)
+            plugin_dir,
+            _evidence(output),
+            trusted_dir=_checkout_of(plugin_dir),
+            bimodality_threshold=platform.bimodality_threshold,
         )
         return EvaluationResult(
             aggregate_metrics=result.aggregate_metrics,
