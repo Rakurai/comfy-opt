@@ -295,7 +295,7 @@ def _parse_document(document: Mapping[str, Any]) -> _Parsed:
                     {"file": GOAL_FILE, "check": check, "elements": [first, element.name]},
                 )
             seen_checks[check] = element.name
-    pins =tuple(_parse_pin(i, raw) for i, raw in enumerate(_list_of(document, "pinned_inputs")))
+    pins = tuple(_parse_pin(i, raw) for i, raw in enumerate(_list_of(document, "pinned_inputs")))
     seen_pins: set[tuple[str, str]] = set()
     for pin in pins:
         if (pin.node_id, pin.key) in seen_pins:
