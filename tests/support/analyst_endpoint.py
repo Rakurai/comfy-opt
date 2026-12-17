@@ -127,9 +127,9 @@ def completion(content: str) -> dict[str, Any]:
 
 def use_analyst(monkeypatch: pytest.MonkeyPatch, endpoint: FakeAnalystEndpoint) -> None:
     """Address the adapter's analyst at `endpoint`."""
-    import comfy_opt.adapter
+    import comfy_opt.standalone_run
 
-    monkeypatch.setattr(comfy_opt.adapter, "open_analyst_http", endpoint.client)
+    monkeypatch.setattr(comfy_opt.standalone_run, "open_analyst_http", endpoint.client)
 
 
 def configure_analyst(
