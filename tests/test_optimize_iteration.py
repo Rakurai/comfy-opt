@@ -17,6 +17,7 @@ from agent_framework.exceptions import ChatClientException
 
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
+from tests.support.analyst_endpoint import ANALYST_TEXTS
 from tests.support.checks import SECRET, edit_surface, write_sidecar
 from tests.support.optimize import (
     FAILURE,
@@ -327,9 +328,10 @@ def test_every_call_records_its_role_endpoint_and_tier_and_holds_no_content(
     assert [(r["role"], r["endpoint_tier"], r["endpoint"], r["outcome"]) for r in records] == [
         ("experiment_planner", "frontier", FRONTIER_URL, "ok"),
         ("patch_proposer", "frontier", FRONTIER_URL, "ok"),
+        ("visual_analyst", "local", LOCAL_URL, "ok"),
         ("success_evaluator", "local", LOCAL_URL, "ok"),
     ]
-    for content in (LESSON, SUCCESS_SUMMARY, HYPOTHESIS, FRONTIER_KEY, LOCAL_KEY):
+    for content in (LESSON, SUCCESS_SUMMARY, HYPOTHESIS, FRONTIER_KEY, LOCAL_KEY, *ANALYST_TEXTS):
         assert content not in text
 
 

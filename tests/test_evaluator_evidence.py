@@ -21,9 +21,11 @@ from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import Failure, ResultsManifest
 from comfy_opt.evaluator import evaluate_run
+from tests.support.analyst_endpoint import configure_analyst
 from tests.support.checks import fresh_target, write_goal
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_replicas, build_run
 from tests.support.goals import axis
+from tests.support.optimize import LOCAL_MODEL
 from tests.support.run_source import FakeRunSource
 from tests.support.scoring import ScriptedScorer
 from tests.support.standalone import evaluated, use
@@ -46,6 +48,16 @@ STUB_IDENTITY = {
         "analyst": "stub",
         "analyst_model": None,
         "analyst_prompt_version": None,
+        "metrics": "metrics-1",
+    },
+}
+SHIPPED_IDENTITY = {
+    "version": "pipeline-1",
+    "kind": "pipeline",
+    "components": {
+        "analyst": "chat-vision",
+        "analyst_model": LOCAL_MODEL,
+        "analyst_prompt_version": "analyst-1",
         "metrics": "metrics-1",
     },
 }
@@ -337,6 +349,7 @@ def test_a_run_with_one_replica_failed_reports_metrics_identity_and_missing_evid
     files = {"a.png": grey(0), "b.png": grey(10), "c.png": grey(51), "d.png": grey(255)}
     source = FakeRunSource(outcomes=outcomes, outputs_by_run=names, file_bytes=files)
     use(monkeypatch, source)
+    configure_analyst(standalone, monkeypatch)
 
     evaluation, manifest = evaluated(standalone)
 
@@ -349,9 +362,9 @@ def test_a_run_with_one_replica_failed_reports_metrics_identity_and_missing_evid
         assert output["missing_evidence"] == []
     assert manifest["metrics"]["luminance_mean"] == pytest.approx(0.2, abs=1e-9)
     assert manifest["missing_evidence"] == {**NO_MISSING_EVIDENCE, "replica_failed": 1}
-    assert manifest["evaluator"] == STUB_IDENTITY
+    assert manifest["evaluator"] == SHIPPED_IDENTITY
     assert evaluation["evaluator_version"] == "pipeline-1"
-    assert evaluation["details"]["evaluator"] == STUB_IDENTITY
+    assert evaluation["details"]["evaluator"] == SHIPPED_IDENTITY
     assert set(evaluation["aggregate_metrics"]) == {
         "placeholder_axis",
         "weighted_blend",

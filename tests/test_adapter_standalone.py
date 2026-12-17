@@ -20,6 +20,7 @@ from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from comfy_opt.core.platform_schemas import PlatformConfig
 from tests.support.adapter import make_adapter, optimus_context
+from tests.support.analyst_endpoint import FakeAnalystEndpoint, configure_analyst
 from tests.support.checks import SECRET, edit_surface, fresh_target, write_sidecar
 from tests.support.models import ModelConnector
 from tests.support.run_source import FakeRunSource
@@ -46,14 +47,15 @@ def test_clo_evaluate_scores_the_target_once_and_leaves_status_and_manifest(
     monkeypatch.setenv("COMFY_OPT_RUN_ID", "consumer-1")
     source = FakeRunSource()
     use(monkeypatch, source)
+    configure_analyst(target, monkeypatch, FakeAnalystEndpoint(score=0.25))
 
     result = evaluate(target)
 
     assert result.exit_code == 0, result.output
     evaluation = json.loads(result.stdout)
     assert evaluation["aggregate_metrics"] == {
-        "placeholder_axis": 0.0,
-        "weighted_blend": 0.0,
+        "placeholder_axis": 0.25,
+        "weighted_blend": 0.25,
         "weighted_blend_std": 0.0,
     }
     assert evaluation["evaluator_version"] == "pipeline-1"

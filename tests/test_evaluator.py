@@ -18,7 +18,7 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ResultsManifest,
 )
-from comfy_opt.evaluator import StubScorer, evaluate_run
+from comfy_opt.evaluator import evaluate_run
 from tests.support.checks import fresh_target, write_goal
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_run
 from tests.support.goals import axis
@@ -60,13 +60,6 @@ def test_the_stub_scores_every_declared_axis_and_claims_no_assessment(
     assert result.manifest.evaluator.version == "pipeline-1"
     assert result.manifest.evaluator.kind == "stub"
     assert manifest_on_disk(run) == result.manifest
-
-
-def test_the_stub_scorer_gives_each_requested_axis_one_score_in_range() -> None:
-    scores = StubScorer().score(Path("unused.png"), ["a", "b"])
-
-    assert set(scores) == {"a", "b"}
-    assert all(0.0 <= value <= 1.0 for value in scores.values())
 
 
 def test_aggregates_are_per_axis_medians_and_the_median_and_spread_of_the_output_blends(

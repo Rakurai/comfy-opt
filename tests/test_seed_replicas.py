@@ -18,6 +18,7 @@ import pytest
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.assembler import graph_sha256
 from comfy_opt.core.errors import ComfyOptError
+from tests.support.analyst_endpoint import configure_analyst
 from tests.support.catalogs import catalog, node_spec, widget
 from tests.support.checks import add_node, edit_surface, fresh_target, write_goal
 from tests.support.goals import axis
@@ -304,6 +305,7 @@ def test_one_replica_failing_at_runtime_leaves_a_comparable_run_with_three_score
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     source = FakeRunSource(outcomes=outcomes)
     use(monkeypatch, source)
+    configure_analyst(target, monkeypatch)
 
     evaluation, manifest = evaluated(target)
 
@@ -360,10 +362,12 @@ def test_identical_outputs_share_a_dedupe_group_and_every_output_carries_scores(
     files = {"a.png": png_bytes(colour=(10, 10, 10)), "b.png": png_bytes(colour=(240, 240, 240))}
     source = FakeRunSource(outputs_by_run=names, file_bytes=files)
     use(monkeypatch, source)
+    endpoint = configure_analyst(target, monkeypatch)
 
     _, manifest = evaluated(target)
 
     outputs = [o for r in manifest["replicas"] for o in r["outputs"]]
+    assert len(endpoint.requests) == 2
     assert [o["dedupe_group"] for o in outputs] == [0, 0, 1, 1]
     assert outputs[0]["sha256"] == outputs[1]["sha256"] != outputs[2]["sha256"]
     assert all(o["status"] == "scored" and o["scores"] is not None for o in outputs)

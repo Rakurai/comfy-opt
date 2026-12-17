@@ -63,7 +63,7 @@ def test_the_adapter_passes_the_manifest_threshold_to_the_evaluator(
     set_platform_config(target, bimodality_threshold=0.2)
     seen: dict[str, Any] = {}
 
-    def spy(target: Path, evidence: RunEvidence, **kwargs: Any) -> Any:
+    def spy(target: Path, evidence: RunEvidence, analyst: Any = None, **kwargs: Any) -> Any:
         seen.update(kwargs)
         return evaluate_run(target, evidence, scorer(), **kwargs)
 
