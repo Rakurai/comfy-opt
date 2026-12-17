@@ -1,6 +1,6 @@
 # Project intent
 
-comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows, together with a small `comfy-opt` CLI for workflow-shape operations. The optimization loop targets images, with video planned. Its purpose is to propose a change, run it on a live ComfyUI, judge the media against a stated goal, and learn from the result.
+comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows, together with a small `comfy-opt` CLI for workflow-shape operations. The intended closed loop for ComfyUI image and video workflows lets optimus propose a change, run it on a live ComfyUI, judge the media against a stated goal, and learn from the result.
 
 ## Problem and users
 
@@ -14,18 +14,20 @@ The user supplies a UI-format workflow and a goal spec and receives an exported 
 
 ## Behavior the product must provide
 
+The following requirements include planned capabilities. Image evaluation is available. Video, export and safe mixed-trust operation are pending. Use only nonconfidential inputs until a safe release mechanism is in place.
+
 - **Import and decomposition.** A UI workflow converts to API format without hand-editing. The original is preserved unchanged. Every non-connection parameter is surfaced in human-scannable yaml grouped by node role, so the user can see what is tunable. Decomposition is an onramp: the optimizer may also restructure the graph when surface edits are not enough.
 - **Goal specification.** The user declares task type, weighted evaluation axes (relative ratios, no arithmetic), required, optional and forbidden elements, and pinned inputs. Unknown top-level keys are kept as non-trusted context.
 - **Tuning policy.** Everything surfaced is tunable by default. The user freezes node and key pairs at key granularity. Goal pins override policy freezes.
 - **Optimization runs.** Each iteration evaluates one surface configuration across several seed replicas so one unlucky seed does not mislead the chain. Scores aggregate by median, with instability visible. Low-quality results commit as ordinary results with a low metric, not as errors. Iteration-level faults route to a failure analysis that decides between repair and revise. Environment failures halt the chain visibly instead of producing repeated abandons.
-- **Evaluation.** Objective metrics are computed deterministically alongside vision-model critique, and the vision analyst is replaceable. Evaluation covers images. Video scoring by user-configured segment is planned.
-- **Confidential content.** Users may declare content that frontier-tier roles must never see. Those roles hold references only, and a per-call audit log shows which tier each call ran on. Redaction before release to frontier roles or durable history remains a proposal. Confidential inputs must wait for a safe release mechanism.
-- **Export and inspection.** Planned export produces a fresh UI workflow from the winning or selected iteration, including graphs whose structure changed. The user can inspect the chain through optimus's own history commands.
+- **Evaluation.** In the planned video path, video is scored per user-configured segment. Objective metrics are computed deterministically alongside vision-model critique. The vision analyst is replaceable.
+- **Confidential content.** Users may declare content that frontier-tier roles must never see. Those roles hold references only, and evaluator output is redacted before it reaches frontier roles or durable history. A per-call audit log shows which tier each call ran on.
+- **Export and inspection.** In the planned export path, the winning iteration exports to a fresh UI workflow, including graphs whose structure changed. The user can inspect the chain through optimus's own history commands.
 
 ## Boundaries
 
 - comfy-opt is an adapter. Optimus owns the optimization loop, role wire schemas, routing, scoring, commit format and halt and abandon behavior. comfy-opt does not orchestrate multiple chains, schedule resources or supervise long runs; those belong to whatever drives it.
-- A live ComfyUI is required for import, rendering and evaluation, reached through the `comfyui-mcp` server. Re-scoring retained images needs none. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
-- A vision-capable model endpoint is required for judged scores. A standalone evaluation without one renders and measures but judges nothing; optimization runs and re-scoring require it.
+- A live ComfyUI is required for import and rendering, reached through the `comfyui-mcp` server. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
+- A vision-capable model endpoint is required for the shipped analyst. Standalone evaluation can report unjudged results without it. Re-scoring retained outputs requires the endpoint and no live ComfyUI.
 - One linear chain per experiment. No population search, pairwise tournaments, advanced motion metrics, model-compatibility solving, cost tracking or quality threshold gates.
 - Re-decomposing a workflow that already has chain history has undefined behavior.

@@ -326,13 +326,13 @@ unknown
 
 **Produces:** a critique matching a response schema built from the view: `axes`, keyed by every axis name, each `{score, rationale}`; `elements`, keyed by every element name, each `{detection, note}` with `detection` one of `present`, `absent`, `not_judged`; `issues` and `positive_traits`, lists of short strings; and one `improvement_pressure` string. `not_judged` is for an element the image does not let the analyst decide, such as one too small, cropped or occluded to tell; it is not a hedge for low confidence. Every prose field describes observable media only.
 
-**Shipped prompt (`analyst-1`).** Until skill composition is built, the analyst's prompt is fixed system text in `comfy_opt/skills/system/visual-analyst.md`, which carries the observation-space discipline, the score anchors below and the detection rule, followed by a user message listing the axes and elements with their descriptions and the image inline. The version names the system text, the rendering of the view and the response schema together, so a change to any of them is a new version. The call asks for temperature 0. When composition lands, this content becomes the `observation-space-discipline` and `score-anchors` addenda.
+**Shipped prompt (`analyst-1`).** Until skill composition is built, the analyst's prompt is fixed system text in `comfy_opt/skills/system/visual-analyst.md`, which carries the observation-space discipline, the score anchors and the detection rule, followed by a user message listing the axes and elements with their descriptions and the image inline. The version names the system text, the rendering of the view and the response schema together, so a change to any of them is a new version. The call asks for temperature 0. When composition lands, this content becomes the `observation-space-discipline` and `score-anchors` addenda.
 
 **Proposed addenda** (system-defaults): `observation-space-discipline` (analyst-only — describe observable media; never workflow language), `score-anchors` (the 0.00–1.00 scale plus per-axis-type variants — highest-leverage scaffold because the VLM is the weakest link), plus the auto-generated `trusted-content` skill.
 
 #### Score anchors
 
-The installed visual analyst prompt owns the scale used to compare judgments across calls. Video-specific anchors remain a proposal for segment scoring.
+The installed visual analyst prompt defines shared score anchors so judgments remain comparable across calls, goals and iterations. Video-specific anchors remain a proposal for segment scoring.
 
 ### Proposer critic (non-primary entry; pending design)
 
@@ -381,5 +381,5 @@ Two layers:
 - Authored content of each system-default addendum named in this doc: `freeze-list-contract`, `structural-mutation-discipline`, `mutation-ladder`, `inspection-trace`, `alignment-self-check`, `custom-node-guardrail`, `planner-strategy`, `signal-reading`, `success-classification`, `replica-instability-reading`, `partial-replica-handling`, `failure-responsibility`, `repair-vs-revise`, `comfy-failure-patterns`, `observation-space-discipline`, `score-anchors`, `proposer-critic-rules`, `comfyui-legality-vocabulary`, `output-transform-contract`, `no-quality-gates`. Each is a markdown file in `comfy_opt/skills/system/`; the *content* is mostly drafted in this doc and in the relevant ADRs, but the prompt rendering is its own authoring pass.
 - The content of each primary role's `system-preamble.md` / `system-postamble.md` (mandate, files-read, output schema reference). Brackets stay minimal per the Composition algorithm rule — taxonomies live in addenda.
 - Authored content of the **Setup brief** template that `comfy-opt import` writes — concrete language for guiding an LLM agent through inspection / family identification / `clo/skills.yaml` editing / `goal.yaml` and `goal.trusted.yaml` drafting / confidentiality-posture review.
-- Authored content of the per-family domain skills (`wan-t2v-video`, `flux-txt2img`, `qwen-*`, etc.) under `comfy_opt/skills/domain/families/` — vendored from the upstream plugin under attribution per [ADR-0008](adr/0008-mcp-server-artokun-comfyui-mcp.md).
+- Authored content of the per-family domain skills (`wan-t2v-video`, `flux-txt2img`, `qwen-*`, etc.) under `comfy_opt/skills/domain/families/` — vendored from the upstream plugin with upstream attribution after a license check.
 - Skills tree organization: vendoring policy and re-curation cadence; do family skills carry a structured lever-to-axis mapping the planner reads as data, or is it prose for the planner to interpret?

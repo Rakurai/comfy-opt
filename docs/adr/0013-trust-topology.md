@@ -4,6 +4,8 @@ Some content flowing through a comfy-opt chain is confidential — proprietary p
 
 The naive resolution — propagate a `trusted` boolean through the chain, declare `accepts_trusted` per endpoint, and run a pre-call wire check that halts on mismatch — was **rejected**. Optimus has no carrier for such a flag (`IterationContext`, `RunnerOutput`, `EvaluationResult` carry no trust bit; `RoleRunner.run_role` receives no trust argument) and no halt class a bespoke trust exception could cleanly use. More importantly, the machinery is unnecessary: trust is decidable **structurally** and **by role identity**, with no runtime flag at all.
 
+*Historical scope.* The guarantee below describes an intended boundary. A free-text scrubber leaked a value in a scripted trial and filesystem access reached the ignored sidecar. The existing implementation cannot safely release confidential inputs to hosted roles.
+
 *Delivery status.* Delivered: handles, the sidecar and goal partition, assembler substitution, endpoint selection by role identity, and an audit line holding role, endpoint, tier and outcome. Pending design: the Output transform, the generated `trusted-content` skill, the audit fields for scrubbing and retries, and the partition hash. The scripts named `runner.py` below are the adapter's runner module (ADR-0017).
 
 ## The mechanism: handles + sidecar

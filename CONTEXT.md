@@ -178,6 +178,13 @@ comfy-opt adapts ComfyUI workflows to Optimus. Optimus terms here refer to the d
 
 ## Disambiguation rules
 
+Call one step an iteration and the sequence a chain. Reserve run for execution and outcome for a committed disposition. Avoid trial, generation, individual and genome for optimization steps and configurations.
+
+Use goal axis for the user-defined quality, objective metric for a measurement and primary metric for the optimization target. Re-scoring reuses retained artifacts. Calling it a rerun or replay can suggest new rendering.
+
+Use role for the wrapped call and agent for the model inside it. Keep diagnostic details distinct from Optimus wire types. A trusted reference is a handle, never a propagated trust flag. Distinguish UI and API workflows whenever “graph” or “workflow file” is ambiguous.
+
+
 Qualify “evaluator” as plugin, success or failure evaluator. Use “analyst” for image critique. Say “comparable” for output that can be scored, regardless of quality.
 
 Always qualify “validate” and “validation” as scaffold check, manifest or policy schema parsing, proposer precheck, proposer critic or ComfyUI graph-shape check. The two proposed checks belong to the proposer design.

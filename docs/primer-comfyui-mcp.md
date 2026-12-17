@@ -14,9 +14,28 @@ Moving a facade across such a change is a facade change, not a constant change; 
 
 The plugin does not honor any pin. Its launcher runs a global `comfyui-mcp` install if present and otherwise `npx -y comfyui-mcp` with no version, so a plugin session inspects latest, not whatever comfy-opt pins.
 
-## Reading the upstream surface
+## Tool mapping for the facade
 
 The server supports more actions than the facade permits. The facade's operation registry determines its restricted tool and action lists. In particular, upstream graph validation, queue listing, cancellation and clearing do not imply access through the adapter. Historical tool names in older examples may now name actions under a different tool.
+
+This table records the upstream surface independently of the adapter registry. The compatibility tests read the heading and three columns to distinguish retired names from current tools and actions.
+
+| Need | Retired name | Current |
+| --- | --- | --- |
+| Submit an API workflow | `enqueue_workflow` | `enqueue_workflow` with `action:"enqueue"` |
+| ComfyUI graph-shape check | `validate_workflow` | `create_workflow` with `action:"validate"` |
+| Node catalog entry | `get_node_info` | `create_workflow` with `action:"node_info"` |
+| One job's state | `get_job_status` | `queue` with `action:"status"` |
+| Queue contents | `get_queue` | `queue` with `action:"list"` |
+| Interrupt the running job | `cancel_job` | `queue` with `action:"cancel"` |
+| Clear pending jobs | `clear_queue` | `queue` with `action:"clear"` |
+| Run history and outputs | `get_history` | `get_history` with `action:"list"`; `action:"diagnose"` explains a failed run |
+| Runtime logs | `get_logs` | `get_system_stats` with `action:"logs"` |
+| Connectivity and health | `get_system_stats` | `get_system_stats` with `action:"stats"` or `"health"` |
+| Installed models | `list_local_models` | `list_local_models` with `action:"list"` |
+| Upload a reference image | `upload_image` | `upload_image` with `action:"image"` |
+| Fetch an output file | `get_image` | `get_image` with `action:"get"` and a `save_dir` |
+| Saved workflow, API form | `get_workflow` (`format=api`) | `get_workflow` with `action:"get"` or `"strip"` |
 
 `list_nodes` never existed. `analyze_workflow` became `get_workflow` with `action:"analyze"` and still reads a saved library file; `get_workflow` with `action:"query"` and `graph` takes an inline graph.
 
