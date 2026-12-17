@@ -21,7 +21,7 @@ from comfy_opt.core.run_record import AnalystSkipped, ResultsManifest
 from comfy_opt.evaluator import evaluate_run
 from tests.support.checks import fresh_target, write_goal
 from tests.support.critics import CRITIC_TEXTS, Judged, ScriptedCritic, Unavailable
-from tests.support.evidence import DECODED, build_replicas
+from tests.support.evidence import DECODED, MISSING, build_replicas
 from tests.support.goals import axis
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -143,3 +143,28 @@ def test_no_prose_enters_the_mapping_and_the_prose_is_never_read(
     assert result == mapped(stripped)
     for text in (FAULT_TEXT, *CRITIC_TEXTS):
         assert text not in result.model_dump_json()
+
+
+def test_replica_count_counts_replicas_once_not_their_output_slots(
+    target: Path, tmp_path: Path
+) -> None:
+    """Two slots per replica: three scored outputs and three decoded ones sit in two replicas
+    of three, so the counts differ from the output counts."""
+    from comfy_opt.core.result_mapping import replica_count
+
+    evidence, _ = build_replicas(
+        tmp_path / "root",
+        [
+            [("9", DECODED), ("10", DECODED)],
+            [("9", DECODED), ("10", MISSING)],
+            [("9", MISSING), ("10", MISSING)],
+        ],
+    )
+    critic = ScriptedCritic(*[Judged(SCORES) for _ in range(3)])
+
+    manifest = evaluate_run(target, evidence, critic).manifest
+
+    count = replica_count(manifest)
+    assert (count.scored, count.decoded, count.total) == (2, 2, 3)
+    assert sum(o.status == "scored" for r in manifest.replicas for o in r.outputs) == 3
+    assert sum(len(r.outputs) for r in manifest.replicas) == 6
