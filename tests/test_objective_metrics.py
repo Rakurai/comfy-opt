@@ -10,8 +10,7 @@ from __future__ import annotations
 import pytest
 from PIL import Image
 
-# Red until the objective-metrics task adds the module; that task removes this ignore.
-from comfy_opt.core import objective_metrics  # type: ignore[attr-defined]
+from comfy_opt.core import objective_metrics
 
 TOLERANCE = 1e-9
 
