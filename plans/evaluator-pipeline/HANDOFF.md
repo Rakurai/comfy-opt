@@ -27,7 +27,7 @@ At any step that needs Jason (an approval, a live run, a standards edit, a cross
 
 ## Pending human gates
 
-1. **Standards edit, awaiting Jason's yes.**
+1. **Standards edit: approved by Jason 2026-12-17 and done** (commit on the feature branch after `54dd780`; the worker and reviewer of slice 3 should now cite the standards directly). Was:
    - `docs/CODE_STANDARDS.md`, "Prompts and model calls": the visual analyst calls its endpoint through comfy-opt's own client, not optimus's `typed_call`.
    - `docs/CODE_STANDARDS.md`, "Failures": the analyst joins the proposer critic as an exception whose failure is recorded as missing evidence, not a halt.
    - `docs/TEST_STANDARDS.md`: the seam is renamed `ChatVisionAnalyst`, faked with httpx's mock transport.
