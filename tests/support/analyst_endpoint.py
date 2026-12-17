@@ -129,8 +129,7 @@ def use_analyst(monkeypatch: pytest.MonkeyPatch, endpoint: FakeAnalystEndpoint) 
     """Address the adapter's analyst at `endpoint`."""
     import comfy_opt.adapter
 
-    # The seam lands with the adapter wiring task; until then nothing reads it.
-    monkeypatch.setattr(comfy_opt.adapter, "open_analyst_http", endpoint.client, raising=False)
+    monkeypatch.setattr(comfy_opt.adapter, "open_analyst_http", endpoint.client)
 
 
 def configure_analyst(
