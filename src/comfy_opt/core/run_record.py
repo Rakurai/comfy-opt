@@ -65,9 +65,26 @@ class OutputEvidence(_Record):
 
 
 class ReplicaEvidence(_Record):
+    """One replica's raw evidence. `graph_sha256` is the hash of the graph this replica
+    submitted; `failure` is a replica-level fault that left the other replicas to run."""
+
     index: int
     seeds: dict[str, int]
     outputs: tuple[OutputEvidence, ...]
+    graph_sha256: str | None = None
+    failure: Failure | None = None
+
+
+type SeedLabel = Literal["goal_pinned", "clamped_for_isolation", "random", "no_seed_inputs"]
+type SeedSource = Literal["goal_pin", "surface", "random", "none"]
+type SeedDetection = Literal["catalog", "names_only"]
+
+
+class SeedStrategy(_Record):
+    """How the run's seed inputs were set: the label and where the values came from."""
+
+    label: SeedLabel
+    source: SeedSource
 
 
 class RunEvidence(_Record):
@@ -82,6 +99,8 @@ class RunEvidence(_Record):
     references: tuple[ReferenceRecord, ...]
     failure: Failure | None
     logs: str | None
+    seed_strategy: SeedStrategy | None = None
+    seed_detection: SeedDetection | None = None
 
     @property
     def comparable(self) -> bool:
@@ -154,12 +173,7 @@ class OutputResult(_Record):
     height: int | None = None
     scores: dict[str, float] | None = None
     checks: tuple[CheckResult, ...] = ()
-
-
-class ReplicaResult(_Record):
-    replica_index: int
-    seeds: dict[str, int]
-    outputs: tuple[OutputResult, ...]
+    dedupe_group: int | None = None
 
 
 class EvaluatorInfo(_Record):
@@ -172,6 +186,14 @@ class ManifestFailure(_Record):
 
     phase: Phase | None = None
     code: str | None = None
+
+
+class ReplicaResult(_Record):
+    replica_index: int
+    seeds: dict[str, int]
+    outputs: tuple[OutputResult, ...]
+    graph_sha256: str | None = None
+    failure: ManifestFailure | None = None
 
 
 class ResultsManifest(_Record):
@@ -188,3 +210,5 @@ class ResultsManifest(_Record):
     references: tuple[ReferenceRecord, ...]
     failure: ManifestFailure | None
     prose: dict[str, Any]
+    seed_strategy: SeedStrategy | None = None
+    seed_detection: SeedDetection | None = None
