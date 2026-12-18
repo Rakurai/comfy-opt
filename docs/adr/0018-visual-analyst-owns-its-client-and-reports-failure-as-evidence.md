@@ -1,5 +1,7 @@
 # The visual analyst owns its model client and reports failure as evidence
 
+**Configuration update.** The SDK integration supersedes the endpoint setting below. Use `platform_config.analyst` and the [current declaration rules](../operator-proof.md). The decision to give the analyst its own client still applies. Optimus requires a usable primary metric to record a measurement. A missing assessment can therefore halt optimization even when standalone evaluation retains its image.
+
 ## Context
 
 Earlier decisions placed the visual analyst's model call on optimus's `typed_call` primitive and treated an unavailable vision endpoint as a transient failure that halts the chain. Optimus's SDK-native loop retires `typed_call`, the role runner and the per-call `Endpoint` value, so a call built on them would be rebuilt when comfy-opt ports to that loop. The evaluator-pipeline feature also had to decide what a standalone `clo evaluate` does when no analyst endpoint is configured: the proven baseline evaluates a workflow with no `role_endpoints` at all. Optimus accepts an evaluation result without its primary metric but never counts it as improved.

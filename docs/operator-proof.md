@@ -8,6 +8,8 @@ A manual operator check that the installed Optimus loop drives comfy-opt against
 - Calls to the visual analyst and to the optimizer each need their own live approval, with credentials the operator supplies in the environment. Do not run `clo optimize` until both are approved. The optimizer's key variable is `optimizer.api_key_env` in `clo/policy.yaml`; the analyst's is `platform_config.analyst.api_key_env` in `clo/manifest.json`. Set both in the environment you run `clo` from.
 - Use Python 3.13 and the installed Optimus pin.
 
+Use a fresh import for this check. Older targets may lack the manifest declarations for `COMFYUI_URL` and `COMFY_OPT_RUN_ID`. An undeclared variable does not reach the adapter. That can select the default server or generate a different standalone run identifier.
+
 ## Set up the target
 
 1. With ComfyUI running, import the workflow: `comfy-opt import <workflow.json> <target>` (`--comfyui-url` or `COMFYUI_URL` names the server). `<target>` must not exist yet. The result lists every editable seed in `seed_inputs`, each as a `node_id` and `key`.
