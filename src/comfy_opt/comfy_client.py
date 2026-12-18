@@ -640,7 +640,11 @@ def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
         for name in names:
             if name not in definitions:
                 raise _unrecognized(node_type, f"input_order names unknown input {name!r}")
-            inputs.append(_input_spec(node_type, name, definitions[name]))
+            inputs.append(
+                _input_spec(node_type, name, definitions[name]).model_copy(
+                    update={"required": section == "required"}
+                )
+            )
     return NodeSpec(
         class_type=node_type,
         inputs=tuple(inputs),

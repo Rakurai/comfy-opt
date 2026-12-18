@@ -617,30 +617,39 @@ def _dangling(graph: ApiWorkflow) -> list[str]:
 
 def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> list[str]:
     """Objections the catalog supports to the changed part of `graph`: classes it lacks, inputs
-    its class does not declare, values outside their range and links of the wrong port type."""
+    its class does not declare or requires, values of the wrong type or range, and links of the
+    wrong port type. A node whose class changed is judged on every input, any other node on the
+    inputs that changed."""
     found: list[str] = []
-    touched = {change.node_id for change in difference.nodes}
-    for node_id, node in graph.items():
-        if node["class_type"] not in catalog.nodes:
-            found.append(
-                f"Node {node_id} has class {node['class_type']}, which is not installed."
-            )
-    changed_links = {(change.node_id, change.key) for change in difference.links}
+    reclassed = {change.node_id for change in difference.nodes}
+    changes: tuple[ControlChange | LinkChange, ...] = (*difference.controls, *difference.links)
+    edited = {change.node_id for change in changes}
+    changed_values = {
+        (c.node_id, c.key) for c in difference.controls if c.kind != "removed"
+    }
+    changed_links = {(c.node_id, c.key) for c in difference.links}
     for node_id, node in graph.items():
         spec = catalog.nodes.get(node["class_type"])
         if spec is None:
+            found.append(f"Node {node_id} has class {node['class_type']}, which is not installed.")
             continue
         facts = {fact.name: fact for fact in spec.inputs}
-        changed = {
-            c.key for c in difference.controls if c.node_id == node_id and c.after is not None
-        }
+        if node_id in reclassed or node_id in edited:
+            found.extend(
+                f"Input {fact.name} of node {node_id} is required by class "
+                f"{node['class_type']} and is missing."
+                for fact in spec.inputs
+                if fact.required and fact.name not in node["inputs"]
+            )
         for key, value in node["inputs"].items():
             link = is_connection(value)
-            if not link and key not in changed:
-                continue
-            if link and (node_id, key) not in changed_links and not (
-                node_id in touched or value[0] in touched
-            ):
+            if link:
+                judged = (node_id, key) in changed_links or node_id in reclassed or (
+                    value[0] in reclassed
+                )
+            else:
+                judged = (node_id, key) in changed_values or node_id in reclassed
+            if not judged:
                 continue
             fact = facts.get(key)
             if fact is None:
@@ -650,6 +659,11 @@ def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> 
                 )
             elif link:
                 found.extend(_port(graph, catalog, node_id, key, value, fact.type))
+            elif fact.kind == "link":
+                found.append(
+                    f"Input {key} of node {node_id} takes a connection of type {fact.type}, "
+                    "not a value."
+                )
             elif not _real_type(value, fact):
                 found.append(
                     f"Input {key} of node {node_id} is not a {fact.type} value, which "
@@ -663,7 +677,10 @@ def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> 
 
 
 def _real_type(value: Any, fact: InputSpec) -> bool:
-    """Whether `value` is of the scalar type the catalog declares; other types are not judged."""
+    """Whether `value` is of the type the catalog declares: a choice is text, and the scalar
+    types are real; other types are not judged. Which choices exist is a resource question."""
+    if fact.choices is not None:
+        return isinstance(value, str)
     match fact.type:
         case "INT":
             return isinstance(value, int) and not isinstance(value, bool)

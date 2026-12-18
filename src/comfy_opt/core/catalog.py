@@ -12,7 +12,8 @@ class InputSpec(BaseModel):
     `widget` inputs take a value from the UI's `widgets_values`; `link` inputs are
     connections. `control_after_generate` marks a widget that is followed by a UI-only
     control widget occupying one extra slot in `widgets_values`. Bounds keep the integer ComfyUI
-    declared: a float field would round a seed maximum beyond 2**53.
+    declared: a float field would round a seed maximum beyond 2**53. `required` is false for
+    inputs ComfyUI lists as optional.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -26,6 +27,7 @@ class InputSpec(BaseModel):
     maximum: int | float | None = None
     choices: tuple[str, ...] | None = None
     description: str | None = None
+    required: bool = True
 
 
 class NodeSpec(BaseModel):

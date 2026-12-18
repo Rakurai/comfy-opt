@@ -393,8 +393,6 @@ def test_a_scope_beyond_the_edited_nodes_does_not_hide_an_unrelated_objection(
     assert mentions(found, "8", "scope") and mentions(found, "8", "VAEDecodeNoSuch")
 
 
-# Results that were falsely ready
-
 def ready_target(target: Path, *committed_freezes: tuple[str, str]) -> None:
     use_available_checkpoint(target)
     if committed_freezes:
@@ -461,6 +459,8 @@ def test_a_negative_output_is_refused_without_discovery_too(target: Path) -> Non
         ("3", "steps", "20", "INT"),
         ("3", "steps", True, "INT"),
         ("9", "filename_prefix", 5, "STRING"),
+        ("3", "cfg", None, "FLOAT"),
+        ("4", "ckpt_name", 32, "COMBO"),
     ],
 )
 def test_a_changed_scalar_must_have_the_type_the_catalog_declares(
@@ -476,6 +476,30 @@ def test_a_changed_scalar_must_have_the_type_the_catalog_declares(
     )
 
     assert mentions(candidate.objections, node_id, key, kind)
+    assert candidate.ready is False
+
+
+@pytest.mark.parametrize(
+    ("replacement", "needles"),
+    [(None, ("8", "vae", "required", "missing")), ("none", ("8", "vae", "VAE", "connection"))],
+)
+def test_a_required_link_cannot_be_removed_or_replaced_by_text(
+    target: Path, replacement: str | None, needles: tuple[str, ...]
+) -> None:
+    ready_target(target)
+
+    def rewrite(graph: dict[str, Any]) -> None:
+        inputs = graph["8"]["inputs"]
+        if replacement is None:
+            del inputs["vae"]
+        else:
+            inputs["vae"] = replacement
+
+    edit_template(target, rewrite)
+
+    candidate = prepare_change(target, recorded_source(), scope=scope("8"))
+
+    assert mentions(candidate.objections, *needles)
     assert candidate.ready is False
 
 
