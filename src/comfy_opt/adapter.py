@@ -85,7 +85,6 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 path=finding.target.file or "", message=finding.message, category=finding.rule
             )
             for finding in check_scaffold(plugin_dir, installed)
-            if finding.severity == "error"
         ]
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:

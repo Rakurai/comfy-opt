@@ -106,8 +106,12 @@ def _verify(directory: Path, replica_index: int, output: OutputResult) -> Verifi
 
     if output.file is None or output.sha256 is None:
         raise unusable("no file or digest recorded")
+    root = directory.resolve()
+    path = (root / output.file).resolve()
+    if not path.is_relative_to(root):
+        raise unusable("file is outside the run directory")
     try:
-        data = (directory / output.file).read_bytes()
+        data = path.read_bytes()
     except OSError as error:
         raise unusable("file missing or unreadable") from error
     if hashlib.sha256(data).hexdigest() != output.sha256:
@@ -122,7 +126,7 @@ def _verify(directory: Path, replica_index: int, output: OutputResult) -> Verifi
         replica_index=replica_index,
         node_id=identity.node_id,
         output_index=identity.output_index,
-        file=output.file,
+        file=path.relative_to(root).as_posix(),
         sha256=output.sha256,
         width=width,
         height=height,

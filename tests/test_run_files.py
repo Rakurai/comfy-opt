@@ -197,3 +197,17 @@ def test_a_directory_whose_name_is_not_a_run_id_is_refused_before_anything_is_wr
 
     assert raised.value.code == "invalid_run_id"
     assert not (tmp_path / "-bad name").exists()
+
+
+def test_creating_a_run_in_an_existing_directory_is_refused_and_keeps_its_files(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "evaluations" / "r1"
+    directory.mkdir(parents=True)
+    (directory / MANIFEST_FILE).write_text("finished run")
+
+    with pytest.raises(ComfyOptError) as raised:
+        RunDirectory.create(tmp_path, "r1")
+
+    assert raised.value.code == "run_id_reused"
+    assert (directory / MANIFEST_FILE).read_text() == "finished run"

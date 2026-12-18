@@ -93,9 +93,18 @@ class RunDirectory:
 
     @classmethod
     def create(cls, output_root: Path, run_id: str) -> RunDirectory:
-        """Claim `run_id` under `output_root`; see `claim`."""
+        """Claim `run_id` under `output_root` by creating its directory exclusively, so an existing
+        directory is never reused, then write the `running` status as `claim` does."""
         validate_run_id(run_id)
-        return cls.claim(output_root / EVALUATIONS_DIR / run_id)
+        parent = output_root / EVALUATIONS_DIR
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            (parent / run_id).mkdir()
+        except FileExistsError as error:
+            raise ComfyOptError(
+                "run_id_reused", f"Run id {run_id!r} is already in use.", {"run_id": run_id}
+            ) from error
+        return cls.claim(parent / run_id)
 
     @classmethod
     def claim(cls, path: Path) -> RunDirectory:
