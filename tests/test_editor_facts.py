@@ -18,6 +18,7 @@ import pytest
 
 from comfy_opt.change import prepare_change
 from comfy_opt.comfy_client import ComfyClient
+from comfy_opt.editor_facts import Alternative, Facts, discover
 from tests.support.adapter import make_adapter
 from tests.support.checks import edit_surface
 from tests.support.directed import (
@@ -26,7 +27,6 @@ from tests.support.directed import (
     two_image_slots_one_bound,
     use_available_checkpoint,
 )
-from tests.support.editor_facts import Facts, InstalledType, discover
 from tests.support.fakes import Connector, FakeCatalogSource
 from tests.support.mcp_fakes import ScriptedSession, client_over, node_info_replying, reply
 from tests.support.proposals import (
@@ -77,7 +77,7 @@ def editor_client(session: ScriptedSession | None = None) -> Iterator[ComfyClien
         yield client
 
 
-def installed(facts: Facts) -> dict[str, InstalledType]:
+def installed(facts: Facts) -> dict[str, Alternative]:
     return {alternative.class_type: alternative for alternative in facts.alternatives}
 
 
@@ -88,16 +88,17 @@ def test_the_current_decoder_is_identified_with_its_dependencies_and_changeable_
     target: Path,
 ) -> None:
     with editor_client() as client:
-        subject = discover(target, client, "8").subject
+        facts = discover(target, client, "8")
 
+    subject = facts.node
     assert (subject.node_id, subject.class_type) == ("8", "VAEDecode")
     assert subject.description == "Decodes latent images back into pixel space images."
-    assert {(e.input, e.source_node, e.source_slot, e.type) for e in subject.inbound} == {
+    assert {(e.name, e.source_node, e.source_slot, e.type) for e in subject.links} == {
         ("samples", "3", 0, "LATENT"),
         ("vae", "4", 2, "VAE"),
     }
-    assert {(o.consumer_node, o.input, o.type) for o in subject.outbound} == {
-        ("9", "images", "IMAGE")
+    assert {(o.node_id, o.input, o.slot, o.type) for o in facts.consumers} == {
+        ("9", "images", 0, "IMAGE")
     }
     assert subject.controls == ()  # the decoder has no value of its own to change
 
@@ -164,7 +165,7 @@ def test_a_missing_model_stays_visible_with_the_recorded_choices_and_is_not_repl
     assert (missing.node_id, missing.key, missing.alternatives) == (
         "4", "ckpt_name", CHECKPOINT_CHOICES,
     )
-    assert dict(facts.subject.controls)["ckpt_name"] == "v1-5-pruned-emaonly.safetensors"
+    assert facts.node.control("ckpt_name").value == "v1-5-pruned-emaonly.safetensors"
     assert git(target, "status", "--porcelain") == "" and git(target, "rev-parse", "HEAD") == before
 
 
@@ -199,8 +200,8 @@ def test_an_unreachable_catalog_is_unavailable_and_the_draft_stays_inspectable(
 
     assert facts.outcome == "unavailable"
     assert facts.alternatives == ()
-    assert (facts.subject.node_id, facts.subject.class_type) == ("8", "VAEDecode")
-    assert {(e.input, e.source_node, e.source_slot) for e in facts.subject.inbound} == {
+    assert (facts.node.node_id, facts.node.class_type) == ("8", "VAEDecode")
+    assert {(e.name, e.source_node, e.source_slot) for e in facts.node.links} == {
         ("samples", "3", 0),
         ("vae", "4", 2),
     }
@@ -221,7 +222,7 @@ def test_no_credential_environment_value_path_or_image_byte_reaches_the_editor(
     with editor_client() as client:
         facts = discover(target, client, "8")
 
-    text = f"{facts!r} {facts.original!r}"
+    text = repr(facts)
     for private in (
         "sk-test-credential-value",
         "unrelated-environment-value",
@@ -241,8 +242,8 @@ def propose_tiles(target: Path, facts: Facts) -> None:
     ports take every current connection, whose output feeds the current consumers and which
     declares a tile control. It keeps every connection and starts each new control at its
     default."""
-    kept = {(e.input, e.type) for e in facts.subject.inbound}
-    wanted = {o.type for o in facts.subject.outbound}
+    kept = {(e.name, e.type) for e in facts.node.links}
+    wanted = {o.type for o in facts.consumers}
     (chosen,) = [
         alternative
         for alternative in facts.alternatives
