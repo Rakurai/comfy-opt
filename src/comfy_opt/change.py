@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -480,29 +481,36 @@ def _changed_permission_files(target: Path) -> list[str]:
 def _apply_edits(
     graph: ApiWorkflow, edits: Sequence[SetControl], pinned: Collection[_Pair]
 ) -> list[str]:
-    """Set each edit on `graph` as a surface value would be: a pin still has the last word."""
+    """Set each edit on `graph` as a surface value would be. A pin has the last word: a request
+    for another value is an objection and the pin keeps its value; the same value is no change."""
     found: list[str] = []
     for edit in edits:
+        where = f"input {_safe(edit.key)} of node {_safe(edit.node_id)}"
         node = graph.get(edit.node_id)
         if node is None:
-            found.append(
-                f"The edit of input {edit.key} of node {edit.node_id} names a missing node."
-            )
+            found.append(f"The edit of {where} names a missing node.")
         elif edit.key not in node["inputs"] or is_connection(node["inputs"][edit.key]):
-            found.append(
-                f"Input {edit.key} of node {edit.node_id} is not a value input the node has."
-            )
+            found.append(f"The {where} is not a value input the node has.")
         elif not is_json_value(edit.value):
-            found.append(
-                f"The edit of input {edit.key} of node {edit.node_id} holds a value that "
-                "is not json data."
-            )
+            found.append(f"The edit of {where} holds a value that is not json data.")
         elif (edit.node_id, edit.key) not in pinned:
             node["inputs"][edit.key] = copy.deepcopy(edit.value)
+        elif _differs(node["inputs"][edit.key], edit.value):
+            found.append(
+                f"The {where} is pinned in {GOAL_FILE}, so the edit is refused and the pin "
+                "keeps its value. Drop the edit, or change the pin in the goal."
+            )
     return found
 
 
 _ABSENT = object()
+_IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def _safe(name: Any) -> str:
+    """A node id, input name or class a proposal wrote, when it is a short plain identifier. Any
+    other text could carry prose or a secret into feedback, so a fixed fallback stands for it."""
+    return name if isinstance(name, str) and _IDENTIFIER.fullmatch(name) else "(unreadable name)"
 
 
 def _difference(before: ApiWorkflow, after: ApiWorkflow) -> Difference:
@@ -583,14 +591,15 @@ def _scope_objections(difference: Difference, scope: Collection[str]) -> list[st
         if node.node_id not in scope and node.node_id not in named:
             named.add(node.node_id)
             found.append(
-                f"Node {node.node_id} is outside the granted edit scope, so it cannot be "
+                f"Node {_safe(node.node_id)} is outside the granted edit scope, so it cannot be "
                 "added, removed or given another class."
             )
     inputs: tuple[ControlChange | LinkChange, ...] = (*difference.controls, *difference.links)
     for change in inputs:
         if change.node_id not in scope and change.node_id not in named:
             found.append(
-                f"Input {change.key} of node {change.node_id} is outside the granted edit scope."
+                f"Input {_safe(change.key)} of node {_safe(change.node_id)} is outside the "
+                "granted edit scope."
             )
     return found
 
@@ -598,8 +607,8 @@ def _scope_objections(difference: Difference, scope: Collection[str]) -> list[st
 def _negative_slots(graph: ApiWorkflow) -> list[str]:
     """A link reads an output by its position, which cannot be negative whatever the catalog."""
     return [
-        f"Input {key} of node {node_id} reads output {value[1]} of node {value[0]}, "
-        "which no node has."
+        f"Input {_safe(key)} of node {_safe(node_id)} reads output {value[1]} of node "
+        f"{_safe(value[0])}, which no node has."
         for node_id, node in graph.items()
         for key, value in node["inputs"].items()
         if is_connection(value) and value[1] < 0
@@ -608,7 +617,7 @@ def _negative_slots(graph: ApiWorkflow) -> list[str]:
 
 def _dangling(graph: ApiWorkflow) -> list[str]:
     return [
-        f"Input {key} of node {node_id} reads missing node {value[0]}."
+        f"Input {_safe(key)} of node {_safe(node_id)} reads missing node {_safe(value[0])}."
         for node_id, node in graph.items()
         for key, value in node["inputs"].items()
         if is_connection(value) and value[0] not in graph
@@ -631,13 +640,16 @@ def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> 
     for node_id, node in graph.items():
         spec = catalog.nodes.get(node["class_type"])
         if spec is None:
-            found.append(f"Node {node_id} has class {node['class_type']}, which is not installed.")
+            found.append(
+                f"Node {_safe(node_id)} has class {_safe(node['class_type'])}, "
+                "which is not installed."
+            )
             continue
         facts = {fact.name: fact for fact in spec.inputs}
         if node_id in reclassed or node_id in edited:
             found.extend(
-                f"Input {fact.name} of node {node_id} is required by class "
-                f"{node['class_type']} and is missing."
+                f"Input {_safe(fact.name)} of node {_safe(node_id)} is required by class "
+                f"{_safe(node['class_type'])} and is missing."
                 for fact in spec.inputs
                 if fact.required and fact.name not in node["inputs"]
             )
@@ -654,24 +666,25 @@ def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> 
             fact = facts.get(key)
             if fact is None:
                 found.append(
-                    f"Input {key} of node {node_id}: class {node['class_type']} declares "
-                    "no such input."
+                    f"Input {_safe(key)} of node {_safe(node_id)}: class "
+                    f"{_safe(node['class_type'])} declares no such input."
                 )
             elif link:
                 found.extend(_port(graph, catalog, node_id, key, value, fact.type))
             elif fact.kind == "link":
                 found.append(
-                    f"Input {key} of node {node_id} takes a connection of type {fact.type}, "
-                    "not a value."
+                    f"Input {_safe(key)} of node {_safe(node_id)} takes a connection of type "
+                    f"{fact.type}, not a value."
                 )
             elif not _real_type(value, fact):
                 found.append(
-                    f"Input {key} of node {node_id} is not a {fact.type} value, which "
-                    "ComfyUI declares for it."
+                    f"Input {_safe(key)} of node {_safe(node_id)} is not a {fact.type} value, "
+                    "which ComfyUI declares for it."
                 )
             elif _outside(value, fact):
                 found.append(
-                    f"Input {key} of node {node_id} is outside the range ComfyUI declares for it."
+                    f"Input {_safe(key)} of node {_safe(node_id)} is outside the range ComfyUI "
+                    "declares for it."
                 )
     return found
 
@@ -718,13 +731,13 @@ def _port(
         return []  # `_negative_slots` has objected
     if value[1] >= len(spec.outputs):
         return [
-            f"Input {key} of node {node_id} reads output {value[1]} of node {value[0]}, "
-            f"which class {spec.class_type} lacks."
+            f"Input {_safe(key)} of node {_safe(node_id)} reads output {value[1]} of node "
+            f"{_safe(value[0])}, which class {spec.class_type} lacks."
         ]
     actual = spec.outputs[value[1]]
     if expected is None or expected == actual:
         return []
     return [
-        f"Input {key} of node {node_id} takes {expected} but node {value[0]} "
-        f"outputs {actual} there."
+        f"Input {_safe(key)} of node {_safe(node_id)} takes {expected} but node "
+        f"{_safe(value[0])} outputs {actual} there."
     ]
