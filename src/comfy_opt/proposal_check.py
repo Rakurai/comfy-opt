@@ -29,6 +29,7 @@ from comfy_opt.core.platform_schemas import PlatformPolicy
 from comfy_opt.core.policy import POLICY_FILE
 from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import WORKFLOW_INPUTS_FILE
 
 GUIDANCE = (
     "The workflow is a ComfyUI graph kept as files. `template.json` holds the API-format graph: "
@@ -53,7 +54,7 @@ UNCHECKABLE_POLICY = (
     "Submit it again unchanged."
 )
 _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
-_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, BINDINGS_FILE, POLICY_FILE)
+_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, WORKFLOW_INPUTS_FILE, BINDINGS_FILE, POLICY_FILE)
 _Pair = tuple[str, str]
 
 

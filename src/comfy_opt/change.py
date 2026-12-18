@@ -30,11 +30,11 @@ from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, image_exists, load_
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, Goal, InputSlot, PinnedInput
-from comfy_opt.core.goal_files import load_optional_goal
+from comfy_opt.core.goal import GOAL_FILE, InputSlot, PinnedInput
 from comfy_opt.core.policy import POLICY_FILE, load_freezes
 from comfy_opt.core.seeds import detect_seed_identities
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import WorkflowInputs, read_declarations
 from comfy_opt.proposal_check import (
     UNCHECKABLE_POLICY,
     bound_nodes,
@@ -234,19 +234,18 @@ class _Committed:
 
 
 def _committed(target: Path) -> _Committed:
-    """The files of `target` at `HEAD`. No `goal.yaml` means no pins and no image slots."""
+    """The files of `target` at `HEAD`, with the slots and pins that version declares."""
     revision = head_revision(target)
     with tempfile.TemporaryDirectory(prefix="comfy-opt-version-") as scratch:
         base = Path(scratch)
         export_parent(target, base)
-        goal = load_optional_goal(base)
-        pins = goal.pinned_inputs if goal else ()
+        declared = read_declarations(base)
         return _Committed(
             revision=revision,
-            graph=assemble_with_pins(base, pins),
-            pins=pins,
+            graph=assemble_with_pins(base, declared.pins),
+            pins=declared.pins,
             freezes=frozenset((entry.node_id, entry.key) for entry in load_freezes(base)),
-            slots=goal.input_slots if goal else (),
+            slots=declared.slots,
             bindings=load_bindings(base),
         )
 
@@ -254,7 +253,8 @@ def _committed(target: Path) -> _Committed:
 def inspect_version(target: Path, source: CatalogSource) -> Inspection:
     """The committed version of `target`, with `source`'s facts about its nodes.
 
-    No `goal.yaml` means no pins and no image slots. A malformed committed file raises.
+    The slots and pins are those the version declares, in `workflow-inputs.yaml` or `goal.yaml`;
+    neither file means none. A malformed or conflicting committed file raises.
     """
     base = _committed(target)
     inspection = inspect_graph(
@@ -581,12 +581,12 @@ def _judge(
     # The committed freezes always hold: a weaker or missing caller policy cannot lift them.
     frozen = tuple(dict.fromkeys((*sorted(committed.freezes), *supplied)))
     try:
-        graph, goal = _proposed(target)
+        graph, declared = _proposed(target)
     except ComfyOptError as error:
         found.append(malformed_workflow(error))
         nothing = Difference(nodes=(), controls=(), links=(), preserved_links=())
         return Judged({}, committed.pins, nothing, tuple(found), False)
-    found.extend(_changed_goal(committed, goal))
+    found.extend(_changed_goal(committed, declared))
     found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
     difference = _difference(committed.graph, graph)
     if scope is not None:
@@ -604,17 +604,15 @@ def _judge(
     return Judged(graph, committed.pins, difference, tuple(found), True)
 
 
-def _proposed(target: Path) -> tuple[ApiWorkflow, Goal | None]:
-    goal = load_optional_goal(target)
-    pins = goal.pinned_inputs if goal else ()
-    return assemble_with_pins(target, pins), goal
+def _proposed(target: Path) -> tuple[ApiWorkflow, WorkflowInputs]:
+    declared = read_declarations(target)
+    return assemble_with_pins(target, declared.pins), declared
 
 
-def _changed_goal(committed: _Committed, goal: Goal | None) -> list[str]:
+def _changed_goal(committed: _Committed, declared: WorkflowInputs) -> list[str]:
     """Objections to a proposal that rewrites the goal's pins or its input slot definitions: both
     state what a run holds fixed, so no edit grant covers them."""
-    pins = goal.pinned_inputs if goal else ()
-    slots = goal.input_slots if goal else ()
+    pins, slots = declared.pins, declared.slots
     found: list[str] = []
     if pins != committed.pins:
         found.append(
