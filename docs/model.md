@@ -163,6 +163,14 @@ An image path is relative to the target, starts with `input/` and has no `..` se
 
 Loading bindings against the goal's slots and the files on disk reports three failures, each naming the slot or path: a declared slot with no binding, a binding for an undeclared slot, and a bound image that does not exist. An image exists when its path resolves to a regular file inside the target's `input/` directory, so a link that leaves `input/` counts as missing. A target that declares no slots needs no bindings file, and an absent file means no bindings. Uploading references and recording which one fed which slot belong to the run and are outside this feature.
 
+## Workflow input declarations
+
+A workflow can declare its input slots and pinned controls without a goal, so a workflow can be inspected, prepared and rendered before any assessment is chosen. `workflow-inputs.yaml` at the target root holds `version` (currently `1`, required), `input_slots` and `pinned_inputs`, and nothing else. Entries have the fields and rules of the goal's entries above: unique non-empty slot names, a `node_id` that reads as a string, a pin value of any JSON kind. A pinned zero is a pin like any other value. Node ids and keys are opaque strings, and a pin is identified by the pair, so `("a.b", "c")` and `("a", "b.c")` are different pins. A missing file means no declarations, and a workflow with none needs neither this file nor a goal.
+
+Each kind of declaration, slots or pins, comes from exactly one file. A kind that both `goal.yaml` and `workflow-inputs.yaml` declare fails the load with a structured error that names both files, even when the entries agree, and nothing is merged or chosen. One file may supply the slots and the other the pins. Bindings refer to the declared slots whichever file declares them. A goal-based project is read as before.
+
+Declarations belong to the version they are committed in. Inspecting or preparing a version, including an older detached one, reads that version's declarations and never a newer Main's. A proposal has no authority over them: any difference from the committed file, including adding or deleting it, is an objection that names the file, and a request for another value of a pinned input is an objection that names the file declaring the pin. Binding a reference image writes `bindings.yaml` only and changes neither a slot nor a pin.
+
 ## Import-time checks and findings
 
 Import runs the checks that need only the target's committed files, after the target is written, and reports what they find without removing or rolling back anything: the target is scaffolded, then warned about. A check is a function of the target directory alone, so it runs the same on a freshly imported target and on one the user has edited since. Import is the only caller in this feature; checking beyond import is optimus's scaffold check.
