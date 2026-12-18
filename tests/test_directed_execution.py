@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from comfy_opt.change import SetControl
+from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.assembler import assemble_target, graph_sha256
 from tests.support.execution import (
     REFERENCE_BYTES,
@@ -629,3 +630,49 @@ def test_a_stale_reader_resumes_after_another_recovery_settled_and_neither_fetch
     assert stale_slot.path is not None and settled_slot.path is not None
     assert stale_slot.path.read_bytes() == png_bytes(8, 4, (1, 0, 0))  # first fetch's bytes stand
     assert driver.service.enqueue_calls == 1
+
+
+# An image retained before the fetch failed stays the evidence; recovery fills only the gap
+
+
+class InterruptedFetchComfy(ScriptedComfy):
+    """A scripted service whose second fetch is lost to the wire. Every fetch that does arrive
+    returns a different valid image, so a retained image replaced by a later fetch is visible."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fetches = 0
+        self.lose_fetch_at: int | None = 2
+
+    def fetch_output(self, ref: Any, dest_dir: Path) -> Path:
+        self.fetches += 1
+        if self.fetches == self.lose_fetch_at:
+            raise ComfyUnreachableError("the connection dropped during the fetch")
+        path = super().fetch_output(ref, dest_dir)
+        path.write_bytes(png_bytes(8, 4, (self.fetches, 0, 0)))
+        return path
+
+
+def test_recovery_keeps_the_image_retained_before_a_fetch_failed_and_fills_only_the_gap(
+    tmp_path: Path,
+) -> None:
+    service = InterruptedFetchComfy()
+    driver = Driver(tmp_path, service, savers=2)
+
+    interrupted = driver.run()
+    kept = [s for s in interrupted.slots if s.status == "verified"]
+    assert interrupted.state == "uncertain" and len(kept) == 1  # one image retained, one not
+    (original,) = kept
+    assert original.path is not None
+    original_bytes = original.path.read_bytes()
+    shutil.rmtree(driver.target)
+
+    recovered = driver.reopen()
+
+    by_node = {s.node_id: s for s in recovered.slots}
+    assert recovered.state == "completed"
+    assert [s.status for s in by_node.values()] == ["verified", "verified"]
+    again = by_node[original.node_id]
+    assert (again.path, again.sha256) == (original.path, original.sha256)
+    assert again.path is not None and again.path.read_bytes() == original_bytes
+    assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
