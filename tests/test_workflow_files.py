@@ -138,13 +138,15 @@ def test_the_adjustable_grain_is_a_scalar_edit_of_the_written_version(tmp_path: 
     assert assemble_target(checkout) == edited
 
 
-def test_bindings_are_written_by_slot_and_no_image_is_copied_deleted_or_required(
+def test_bindings_supplied_after_a_saved_unbound_draft_are_written_by_slot_without_touching_images(
     tmp_path: Path,
 ) -> None:
     checkout = empty_checkout(tmp_path)
+    draft = three_input_draft()
+    assert write(checkout, draft, scope=granted(draft)) == ()
+    assert load_bindings(checkout).entries == ()
     (checkout / "input").mkdir()
     (checkout / IMAGES["Composition"]).write_bytes(b"composition pixels")
-    draft = three_input_draft()
     bindings = Bindings(
         entries=(
             Binding(slot="Composition", image=IMAGES["Composition"], purpose="the scene to keep"),
@@ -155,11 +157,17 @@ def test_bindings_are_written_by_slot_and_no_image_is_copied_deleted_or_required
     assert write(checkout, draft, scope=granted(draft), bindings=bindings) == ()
 
     assert load_bindings(checkout) == bindings
+    assert read_template(checkout) == draft.graph
     assert sorted(path.name for path in (checkout / "input").iterdir()) == ["composition.png"]
     assert (checkout / IMAGES["Composition"]).read_bytes() == b"composition pixels"
     commit_all(checkout)
-    unbound = [b.slot for b in inspect_version(checkout, image_catalog()).blockers]
-    assert sorted(slot for slot in unbound if slot) == ["Composition", "Palette", "Texture"]
+    inspection = inspect_version(checkout, image_catalog())
+    # Composition has a committed file; Palette's file is absent; Texture has no binding.
+    assert sorted(b.slot or "" for b in inspection.blockers if b.kind == "missing_image") == [
+        "Palette",
+        "Texture",
+    ]
+    assert sorted(inspection.inputs) == ["Composition"]
 
 
 _VALID = Binding(slot="Palette", image=IMAGES["Palette"], purpose="the colours to borrow")
@@ -333,6 +341,8 @@ def test_removing_a_role_drops_its_declaration_binding_and_values_and_keeps_the_
     before_template = read_template(base)
     before_graph = assemble_target(base)
     before_files = snapshot(base)
+    before_pins = read_declarations(base).pins
+    assert before_pins  # the pin on the match method is what the write must keep
     result = reviewed(base, TINT_EDIT)
     assert result.objections == ()
 
@@ -346,7 +356,7 @@ def test_removing_a_role_drops_its_declaration_binding_and_values_and_keeps_the_
     assert TEXTURE not in template and BLEND not in template and TINT in template
     declared = read_declarations(base)
     assert [slot.name for slot in declared.slots] == ["Composition", "Palette"]
-    assert declared.pins == read_declarations(tmp_path / "base").pins
+    assert declared.pins == before_pins
     assert [entry.slot for entry in load_bindings(base).entries] == ["Composition", "Palette"]
     named = {node for values in surface_files(base).values() for node in values}
     assert {TEXTURE, BLEND}.isdisjoint(named)
