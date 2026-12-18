@@ -19,16 +19,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from comfy_opt.core.assembler import assemble_target
+from comfy_opt.core.assembler import assemble_with_pins
 from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, load_bindings
 from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.goal import GOAL_FILE, InputSlot
-from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.platform_schemas import PlatformPolicy
 from comfy_opt.core.policy import POLICY_FILE
 from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import WORKFLOW_INPUTS_FILE, read_declarations
 
 GUIDANCE = (
     "The workflow is a ComfyUI graph kept as files. `template.json` holds the API-format graph: "
@@ -53,7 +53,7 @@ UNCHECKABLE_POLICY = (
     "Submit it again unchanged."
 )
 _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
-_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, BINDINGS_FILE, POLICY_FILE)
+_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, WORKFLOW_INPUTS_FILE, BINDINGS_FILE, POLICY_FILE)
 _Pair = tuple[str, str]
 
 
@@ -67,13 +67,12 @@ def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | Non
         with tempfile.TemporaryDirectory(prefix="comfy-opt-parent-") as scratch:
             parent_dir = Path(scratch)
             export_parent(worktree, parent_dir)
-            parent_graph = assemble_target(parent_dir)
-            bound = _bound_nodes(parent_dir)
+            parent_graph, bound = _assembled(parent_dir)
     except (ComfyOptError, OSError):
         return [_UNCHECKABLE_PARENT]
     try:
-        graph = assemble_target(worktree)
-        bound |= _bound_nodes(worktree)
+        graph, proposed_bound = _assembled(worktree)
+        bound |= proposed_bound
     except ComfyOptError as error:
         return [malformed_workflow(error)]
     return graph_objections(parent_graph, graph, frozen=frozen, bound=bound)
@@ -117,8 +116,12 @@ def bound_nodes(slots: Iterable[InputSlot], bindings: Bindings) -> set[str]:
     return {slot.node_id for slot in slots if slot.name in bound}
 
 
-def _bound_nodes(directory: Path) -> set[str]:
-    return bound_nodes(load_goal(directory).input_slots, load_bindings(directory))
+def _assembled(directory: Path) -> tuple[ApiWorkflow, set[str]]:
+    """The graph with the declared pins applied and the nodes a binding feeds, from the one
+    reading of the directory's declarations."""
+    declared = read_declarations(directory)
+    graph = assemble_with_pins(directory, declared.pins)
+    return graph, bound_nodes(declared.slots, load_bindings(directory))
 
 
 def _effective(graph: ApiWorkflow, node_id: str, key: str) -> Any:

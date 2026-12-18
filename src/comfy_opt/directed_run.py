@@ -295,7 +295,7 @@ def _uploads(prepared: Prepared, approved: Mapping[str, str]) -> tuple[Upload, .
 def _seeded(prepared: Prepared, approval: Approval) -> ApiWorkflow:
     """The judged graph with the approved seed of the one replica. The caller resolved every seed
     and none is drawn here, so a literal 0 is a seed like any other. Refuses unless the approved
-    seeds are exactly the graph's seed inputs and leave every goal pin as pinned. The graph is
+    seeds are exactly the graph's seed inputs and leave every declared pin as pinned. The graph is
     copied, so the committed version's own seed values are never what is submitted or changed."""
     if prepared.catalog is None:
         raise Refusal(_blocked(Blocker(kind="discovery_failed")))
@@ -309,7 +309,9 @@ def _seeded(prepared: Prepared, approval: Approval) -> ApiWorkflow:
     pinned = {f"{pin.node_id}.{pin.key}": pin.value for pin in prepared.pins}
     held = [name for name, value in seeds.items() if name in pinned and pinned[name] != value]
     if held:
-        raise Refusal(f"The goal pins {sorted(held)}, so the approved seed cannot replace it.")
+        raise Refusal(
+            f"{prepared.pins_file} pins {sorted(held)}, so the approved seed cannot replace it."
+        )
     seeded: ApiWorkflow = copy.deepcopy(prepared.graph)
     for name, value in seeds.items():
         node_id, key = name.split(".", 1)

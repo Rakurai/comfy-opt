@@ -26,7 +26,7 @@ _Avoid_: candidate, individual, genome.
 One ComfyUI execution of a **Surface configuration** with one seed-input tuple. The runner produces N replicas per execution (config: `seed_replicas`, default 4) to avoid over-correcting on a single random trial — replicas are not distinct candidates.
 
 **Seed input**:
-An INT-typed workflow input whose key name matches `seed | noise_seed | rand_seed` (case-insensitive) or whose catalog entry marks it `control_after_generate`. Detected by the runner; the union of detected seed inputs is the iteration's vary-domain. Each is resolved independently through the seed precedence chain (goal pin > surface override > runner draw).
+An INT-typed workflow input whose key name matches `seed | noise_seed | rand_seed` (case-insensitive) or whose catalog entry marks it `control_after_generate`. Detected by the runner; the union of detected seed inputs is the iteration's vary-domain. Each is resolved independently through the seed precedence chain (pin > surface override > runner draw).
 
 **Chain seed**:
 The deterministic seed-of-seeds for an optimus chain, derived from the target's first commit and overridable by `platform_config.chain_seed`. Per-input draws are deterministic from the chain seed, the run identity, the replica index and the input. An optimization attempt's run identity is the optimus run and experiment, so a repair keeps its seeds.
@@ -70,11 +70,14 @@ The finished run directory a **Re-score** reads: its manifest and retained decod
 **Status file**:
 `status.json` in a run directory: the run's state (`running`, `complete` or `failed`), replaced atomically as the run moves on. A consumer that restarts reads it and does not relaunch a run that is not `running`. A consumer interface, additive-only after first release.
 
+**Workflow inputs**:
+`workflow-inputs.yaml` in the **Experiment target**: the `input_slots` and `pinned_inputs` a workflow declares, committed with it independently of any assessment, so it needs no **Goal spec** to be inspected, prepared or rendered. Each kind of declaration has one source, this file or the **Goal spec**. A proposal never changes it.
+
 **Reference binding**:
-The mapping, in a bindings file in the **Experiment target**, from a named input slot declared in the **Goal spec** to a reference image and its operator-supplied purpose. Written by the consumer before a run; the manifest records which reference fed which slot.
+The mapping, in a bindings file in the **Experiment target**, from a named input slot declared in the **Workflow inputs** or the **Goal spec** to a reference image and its operator-supplied purpose. Written by the consumer before a run; the manifest records which reference fed which slot.
 
 **Experiment target**:
-A git-managed directory containing one optimization experiment: `goal.yaml`, `bindings.yaml`, `source.json`, `template.json`, `surfaces/`, `input/`, `output/` (gitignored), the setup brief `AGENTS.md`, plus optimus's `clo/manifest.json` + `clo/policy.yaml`. The target carries no scripts; the **Plugin runner** and **Plugin evaluator** are adapter modules. Distinct from comfy-opt itself, which is the goal-agnostic adapter.
+A git-managed directory containing one optimization experiment: `goal.yaml` (optional for a workflow that is only prepared and rendered), `workflow-inputs.yaml` (optional), `bindings.yaml`, `source.json`, `template.json`, `surfaces/`, `input/`, `output/` (gitignored), the setup brief `AGENTS.md`, plus optimus's `clo/manifest.json` + `clo/policy.yaml`. The target carries no scripts; the **Plugin runner** and **Plugin evaluator** are adapter modules. Distinct from comfy-opt itself, which is the goal-agnostic adapter.
 
 **Import finding**:
 A problem the import-time checks report about an **Experiment target**'s files: a severity, a code-owned rule, a message and the file, node or key it concerns. Never rolls back or fails the import.
@@ -109,7 +112,7 @@ The plugin-shape check that confirms a plugin can run at all: live ComfyUI reach
 The MCP server's structural check of an assembled API workflow against live ComfyUI's node catalog. Not ours; the facade owns the tool and action name. It reports in prose and does not check numeric ranges or value types, which ComfyUI's own submission check does. In comfy-opt prose, always called "the ComfyUI graph-shape check" — never "validation" alone.
 
 **Tunable / Frozen**:
-Per-parameter optimization status. Default tunable. Precedence: **Goal spec** pinned > `policy.yaml.platform_policy.tuning` frozen list > tunable. A pin is applied at assembly; a freeze is recorded and checked for existence at import, and nothing enforces it at edit time yet.
+Per-parameter optimization status. Default tunable. Precedence: pinned (in the **Workflow inputs** or the **Goal spec**) > `policy.yaml.platform_policy.tuning` frozen list > tunable. A pin is applied at assembly; a freeze is recorded and checked for existence at import, and nothing enforces it at edit time yet.
 
 **Evaluator pipeline**:
 The stages that turn retained outputs into evidence for an **Iteration**. The runner collects the outputs. The evaluator measures decoded images, groups identical images for analyst calls, computes output checks and aggregates the scores. The adapter maps that evidence into the evaluation result. **Re-score** uses the same evaluator on existing outputs.
