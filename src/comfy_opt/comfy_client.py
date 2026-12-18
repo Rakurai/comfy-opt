@@ -65,6 +65,7 @@ class Operation:
 
 OPERATIONS: tuple[Operation, ...] = (
     Operation("node_catalog", _NODE_INFO_TOOL, "node_info"),
+    Operation("node_matches", _NODE_INFO_TOOL, "node_info"),
     Operation("raw_node_info", _NODE_INFO_TOOL, "node_info"),
     Operation("submit", _ENQUEUE_TOOL, "enqueue"),
     Operation("await_completion", _QUEUE_TOOL, "status"),
