@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,6 +19,11 @@ class InputSpec(BaseModel):
     name: str
     kind: Literal["widget", "link"]
     control_after_generate: bool = False
+    type: str | None = None
+    default: Any = None
+    minimum: float | None = None
+    maximum: float | None = None
+    choices: tuple[str, ...] | None = None
 
 
 class NodeSpec(BaseModel):
@@ -26,6 +31,7 @@ class NodeSpec(BaseModel):
 
     class_type: str
     inputs: tuple[InputSpec, ...]
+    outputs: tuple[str, ...] = ()
 
 
 class NodeCatalog(BaseModel):
