@@ -70,10 +70,11 @@ def test_import_reports_the_conventional_and_the_catalog_only_seed_once_each(
 
     assert set(payload) == {"target", "commit", "nodes", "findings", "seed_inputs"}
     assert payload["nodes"] == 8
-    assert sorted(payload["seed_inputs"], key=lambda entry: entry["node_id"]) == [
-        SAMPLER_SEED,
-        NOISE_SEED,
-    ]
+    def identity(entry: dict[str, str]) -> tuple[str, str]:
+        return (entry["node_id"], entry["key"])
+
+    reported = sorted(payload["seed_inputs"], key=identity)
+    assert reported == sorted([SAMPLER_SEED, NOISE_SEED], key=identity)
     assert len(source.requested) == 1
 
 
