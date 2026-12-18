@@ -23,16 +23,11 @@ IMAGE_OUTPUT_CLASSES = frozenset({"SaveImage"})
 
 
 def _is_json_value(value: object) -> bool:
-    if value is None or isinstance(value, bool | int | float | str):
-        return True
-    if isinstance(value, list | tuple):
-        return all(_is_json_value(item) for item in value)
-    if isinstance(value, Mapping):
-        return all(
-            isinstance(key, str | int | float | bool | None) and _is_json_value(item)
-            for key, item in value.items()
-        )
-    return False
+    try:
+        json.dumps(value, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return True
 
 
 def _merge_surfaces(target: Path, graph: ApiWorkflow) -> None:
