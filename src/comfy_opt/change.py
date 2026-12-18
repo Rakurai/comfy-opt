@@ -30,11 +30,15 @@ from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, image_exists, load_
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, InputSlot, PinnedInput
+from comfy_opt.core.goal import InputSlot, PinnedInput
 from comfy_opt.core.policy import POLICY_FILE, load_freezes
 from comfy_opt.core.seeds import detect_seed_identities
 from comfy_opt.core.workflow_format import ApiWorkflow
-from comfy_opt.core.workflow_inputs import WorkflowInputs, read_declarations
+from comfy_opt.core.workflow_inputs import (
+    WORKFLOW_INPUTS_FILE,
+    WorkflowInputs,
+    read_declarations,
+)
 from comfy_opt.proposal_check import (
     UNCHECKABLE_POLICY,
     bound_nodes,
@@ -221,6 +225,8 @@ class Prepared:
     catalog: NodeCatalog | None
     pins: tuple[PinnedInput, ...]
     references: tuple[Reference, ...]
+    pins_file: str = WORKFLOW_INPUTS_FILE
+    """The file that declares `pins`, for the objection a refused change to them names."""
 
 
 @dataclass(frozen=True)
@@ -231,6 +237,8 @@ class _Committed:
     freezes: frozenset[_Pair]
     slots: tuple[InputSlot, ...]
     bindings: Bindings
+    slots_file: str
+    pins_file: str
 
 
 def _committed(target: Path) -> _Committed:
@@ -247,6 +255,8 @@ def _committed(target: Path) -> _Committed:
             freezes=frozenset((entry.node_id, entry.key) for entry in load_freezes(base)),
             slots=declared.slots,
             bindings=load_bindings(base),
+            slots_file=declared.slots_file,
+            pins_file=declared.pins_file,
         )
 
 
@@ -509,7 +519,7 @@ def prepare_materialization(
             objections=judged.objections,
             blockers=tuple(image_blockers),
         )
-        return Prepared(unloaded, {}, None, committed.pins, ())
+        return Prepared(unloaded, {}, None, committed.pins, (), committed.pins_file)
     graph = judged.graph
     catalog = _discover(graph, source)
     found = list(judged.objections)
@@ -528,7 +538,7 @@ def prepare_materialization(
         for slot in committed.slots
         if slot.name in contents
     )
-    return Prepared(candidate, graph, catalog, committed.pins, references)
+    return Prepared(candidate, graph, catalog, committed.pins, references, committed.pins_file)
 
 
 @dataclass(frozen=True)
@@ -586,8 +596,12 @@ def _judge(
         found.append(malformed_workflow(error))
         nothing = Difference(nodes=(), controls=(), links=(), preserved_links=())
         return Judged({}, committed.pins, nothing, tuple(found), False)
-    found.extend(_changed_goal(committed, declared))
-    found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
+    found.extend(_changed_declarations(committed, declared))
+    found.extend(
+        _apply_edits(
+            graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}, committed.pins_file
+        )
+    )
     difference = _difference(committed.graph, graph)
     if scope is not None:
         found.extend(_scope_objections(difference, scope))
@@ -609,28 +623,44 @@ def _proposed(target: Path) -> tuple[ApiWorkflow, WorkflowInputs]:
     return assemble_with_pins(target, declared.pins), declared
 
 
-def _changed_goal(committed: _Committed, declared: WorkflowInputs) -> list[str]:
-    """Objections to a proposal that rewrites the goal's pins or its input slot definitions: both
-    state what a run holds fixed, so no edit grant covers them."""
-    pins, slots = declared.pins, declared.slots
+def _changed_declarations(committed: _Committed, declared: WorkflowInputs) -> list[str]:
+    """Objections to a proposal that rewrites the declared pins or input slots, or moves them to
+    another file: they state what a run holds fixed and what a reference image feeds, so no edit
+    grant covers them. Each objection names the file that declares them in the committed version
+    and the file the proposal declares them in, when it is another."""
     found: list[str] = []
-    if pins != committed.pins:
-        found.append(
-            f"The pinned inputs in {GOAL_FILE} state what a run holds fixed and are not part "
-            "of a proposal; restore them."
-        )
-    if slots != committed.slots:
-        found.append(
-            f"The input slots in {GOAL_FILE} define what a reference image feeds and are not "
-            "part of a proposal; restore them."
-        )
+    kinds = (
+        ("pinned inputs", "state what a run holds fixed",
+         committed.pins, committed.pins_file, declared.pins, declared.pins_file),
+        ("input slots", "define what a reference image feeds",
+         committed.slots, committed.slots_file, declared.slots, declared.slots_file),
+    )  # fmt: skip
+    for kind, role, was, was_file, now, now_file in kinds:
+        if now != was:
+            files = list(dict.fromkeys(file for file, values in ((was_file, was), (now_file, now))
+                                       if values))
+            found.append(
+                f"The {kind} in {' and '.join(files)} {role} and are not part of a proposal; "
+                f"restore them in {was_file}."
+            )
+        elif was and now_file != was_file:
+            found.append(
+                f"The {kind} moved from {was_file} to {now_file}; they are not part of a "
+                f"proposal, so restore them in {was_file}."
+            )
     return found
 
 
 def _changed_permission_files(target: Path) -> list[str]:
-    """Objections to an edit of the files that bind images and freeze inputs."""
+    """Objections to an edit of the files that bind images, freeze inputs or declare slots and
+    pins. Each is compared byte for byte with the committed version, so a comment, an addition or
+    a removal counts as an edit."""
     found: list[str] = []
-    for name in (BINDINGS_FILE, POLICY_FILE):
+    for name, role in (
+        (BINDINGS_FILE, "states what a run may change"),
+        (POLICY_FILE, "states what a run may change"),
+        (WORKFLOW_INPUTS_FILE, "declares what a run holds fixed and what a reference image feeds"),
+    ):
         try:
             committed: bytes | None = committed_bytes(target, name)
         except ComfyOptError:
@@ -638,15 +668,12 @@ def _changed_permission_files(target: Path) -> list[str]:
         path = target / name
         current = path.read_bytes() if path.is_file() else None
         if committed != current:
-            found.append(
-                f"{name} states what a run may change and is not part of a proposal; "
-                "restore it."
-            )
+            found.append(f"{name} {role} and is not part of a proposal; restore it.")
     return found
 
 
 def _apply_edits(
-    graph: ApiWorkflow, edits: Sequence[SetControl], pinned: Collection[_Pair]
+    graph: ApiWorkflow, edits: Sequence[SetControl], pinned: Collection[_Pair], pins_file: str
 ) -> list[str]:
     """Set each edit on `graph` as a surface value would be. A pin has the last word: a request
     for another value is an objection and the pin keeps its value; the same value is no change."""
@@ -664,8 +691,8 @@ def _apply_edits(
             node["inputs"][edit.key] = copy.deepcopy(edit.value)
         elif _differs(node["inputs"][edit.key], edit.value):
             found.append(
-                f"The {where} is pinned in {GOAL_FILE}, so the edit is refused and the pin "
-                "keeps its value. Drop the edit, or change the pin in the goal."
+                f"The {where} is pinned in {pins_file}, so the edit is refused and the pin "
+                f"keeps its value. Drop the edit, or change the pin in {pins_file}."
             )
     return found
 

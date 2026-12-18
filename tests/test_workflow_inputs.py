@@ -338,3 +338,29 @@ def test_an_approved_seed_cannot_replace_the_pin_and_nothing_is_uploaded(driver:
     assert mentions(raised.value.objections, "3.seed")
     assert not mentions(raised.value.objections, "goal")
     assert driver.service.uploads == [] and driver.service.enqueue_calls == 0
+
+
+def test_moving_the_pins_to_the_goal_unchanged_is_still_a_rewrite_of_the_declaring_file(
+    driver: Driver,
+) -> None:
+    project = driver.target
+    bind(project)
+    write_workflow_inputs(project, slots=[SLOT], pins=[])
+    write_goal(project, pinned_inputs=[{"node_id": "3", "key": "seed", "value": 0}])
+
+    candidate = prepare_change(project, driver.service, scope=("3", "11"))
+
+    assert mentions(candidate.objections, "moved", FILE, "goal.yaml")
+    assert not candidate.ready
+
+
+def test_a_change_only_to_the_inputs_file_is_a_rewrite_of_it(driver: Driver) -> None:
+    project = driver.target
+    bind(project)
+    declared = (project / FILE).read_text()
+    (project / FILE).write_text("# a note, no declaration changed\n" + declared)
+
+    candidate = prepare_change(project, driver.service, scope=())
+
+    assert mentions(candidate.objections, FILE)
+    assert not candidate.ready

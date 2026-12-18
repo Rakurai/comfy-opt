@@ -3,7 +3,8 @@
 `workflow-inputs.yaml` and `goal.yaml` can each declare input slots and pinned inputs, and a
 workflow that is only prepared and rendered has no goal. `read_declarations` is the one reader of
 the effective declarations of a directory: every consumer that needs slots or pins reads them here,
-never from the goal directly. Each kind has one source; a kind both files declare is refused.
+never from the goal directly. Each kind has one source, named in `slots_file` and `pins_file`; a
+kind both files declare is refused.
 """
 
 from __future__ import annotations
@@ -32,6 +33,10 @@ class WorkflowInputs(BaseModel):
 
     slots: tuple[InputSlot, ...] = ()
     pins: tuple[PinnedInput, ...] = ()
+    slots_file: str = WORKFLOW_INPUTS_FILE
+    """The file that declares `slots`; `workflow-inputs.yaml` when no file declares any."""
+    pins_file: str = WORKFLOW_INPUTS_FILE
+    """The file that declares `pins`; `workflow-inputs.yaml` when no file declares any."""
 
 
 def parse_workflow_inputs(document: Mapping[str, Any]) -> WorkflowInputs:
@@ -79,5 +84,8 @@ def read_declarations(directory: Path) -> WorkflowInputs:
                 {"files": [WORKFLOW_INPUTS_FILE, GOAL_FILE], "kind": kind},
             )
     return WorkflowInputs(
-        slots=declared.slots or goal.input_slots, pins=declared.pins or goal.pinned_inputs
+        slots=declared.slots or goal.input_slots,
+        pins=declared.pins or goal.pinned_inputs,
+        slots_file=GOAL_FILE if goal.input_slots else WORKFLOW_INPUTS_FILE,
+        pins_file=GOAL_FILE if goal.pinned_inputs else WORKFLOW_INPUTS_FILE,
     )
