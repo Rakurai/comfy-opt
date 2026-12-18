@@ -206,9 +206,10 @@ def _render(graph: Mapping[str, Any]) -> bytes:
     return png_bytes(8, 4, (digest[0], digest[1], digest[2]))
 
 
-def tint_target(tmp_path: Path) -> Path:
+def tint_target(tmp_path: Path, *, reference: bool = True) -> Path:
     """The recorded text-to-image graph with an available checkpoint, a tint node between the
-    decoder and the saver (strength 0, so no tint yet) and one bound reference image."""
+    decoder and the saver (strength 0, so no tint yet) and, unless `reference` is false, one
+    bound reference image. Without it the target is goal-free: it has no `goal.yaml`."""
     target = recorded_target(tmp_path)
     use_available_checkpoint(target)
     add_node(target, "20", "ImageTint", {"strength": 0.0, "colour": "#ff0000"})
@@ -218,10 +219,13 @@ def tint_target(tmp_path: Path) -> Path:
         template["9"]["inputs"]["images"] = ["20", 0]
 
     edit_template(target, rewire)
-    add_image_loader(target, "11")
-    declare_slots(target, ("subject", "11"))
-    place_image(target)
-    write_bindings(target, ("subject", "input/ref.png", "the subject to match"))
+    if reference:
+        add_image_loader(target, "11")
+        declare_slots(target, ("subject", "11"))
+        place_image(target)
+        write_bindings(target, ("subject", "input/ref.png", "the subject to match"))
+    else:
+        (target / "goal.yaml").unlink()
     commit_parent(target)
     return target
 
@@ -315,15 +319,18 @@ def _seen(raw: Any, approval: Any = None) -> Seen:
     )
 
 
-def _refused(error: ComfyOptError) -> Seen:
-    return Seen(state="refused", objections=(error.message,))
+def _refused(error: ComfyOptError | Exception) -> Seen:
+    objections = getattr(error, "objections", None) or (str(error),)
+    return Seen(state="refused", objections=tuple(objections))
 
 
 class Driver:
     """Reviews, approves and dispatches one change against a scripted service, and reopens it."""
 
-    def __init__(self, tmp_path: Path, service: ScriptedComfy | None = None) -> None:
-        self.target = tint_target(tmp_path)
+    def __init__(
+        self, tmp_path: Path, service: ScriptedComfy | None = None, *, reference: bool = True
+    ) -> None:
+        self.target = tint_target(tmp_path, reference=reference)
         self.store = tmp_path / "store"
         self.service = service or ScriptedComfy()
 
@@ -366,8 +373,8 @@ class Driver:
         request = self.request()
         if approval == "new":
             try:
-                approval = module.approve(self.candidate(edits), **request)
-            except ComfyOptError as error:
+                approval = module.approve(self.candidate(edits), **ids.kwargs(), **request)
+            except (ComfyOptError, module.Refusal) as error:
                 return _refused(error)
         if tamper is not None:
             tamper(self)
@@ -383,7 +390,7 @@ class Driver:
                 **ids.kwargs(),
                 **current,
             )
-        except ComfyOptError as error:
+        except (ComfyOptError, module.Refusal) as error:
             return _refused(error)
         except Interrupted:
             return Seen(state="interrupted", approval=approval)

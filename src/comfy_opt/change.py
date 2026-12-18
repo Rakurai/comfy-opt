@@ -435,6 +435,15 @@ def prepare_change(
     )
 
 
+def effective_graph(target: Path, edits: Sequence[SetControl] = ()) -> ApiWorkflow:
+    """The graph `prepare_change` judged for the same `target` and `edits`: its files, then the
+    edits. Objections are not reported here, so call it only for a ready candidate."""
+    graph, goal = _proposed(target)
+    pins = goal.pinned_inputs if goal else ()
+    _apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in pins})
+    return graph
+
+
 def _proposed(target: Path) -> tuple[ApiWorkflow, Goal | None]:
     goal = load_optional_goal(target)
     pins = goal.pinned_inputs if goal else ()
