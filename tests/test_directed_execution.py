@@ -676,3 +676,28 @@ def test_recovery_keeps_the_image_retained_before_a_fetch_failed_and_fills_only_
     assert (again.path, again.sha256) == (original.path, original.sha256)
     assert again.path is not None and again.path.read_bytes() == original_bytes
     assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
+
+
+def test_a_second_interruption_keeps_the_image_retained_by_the_first_attempt(
+    tmp_path: Path,
+) -> None:
+    service = InterruptedFetchComfy()
+    driver = Driver(tmp_path, service, savers=2)
+    (original,) = [s for s in driver.run().slots if s.status == "verified"]
+    assert original.path is not None
+    original_bytes = original.path.read_bytes()
+    shutil.rmtree(driver.target)
+
+    service.lose_fetch_at = service.fetches + 1  # the recovery's only fetch is lost too
+    again = driver.reopen()
+    assert again.state == "uncertain"
+    (still,) = [s for s in again.slots if s.status == "verified"]
+    assert (still.path, still.sha256) == (original.path, original.sha256)
+    assert still.path is not None and still.path.read_bytes() == original_bytes
+
+    service.lose_fetch_at = None
+    settled = driver.reopen()
+    assert settled.state == "completed"
+    assert [s.status for s in settled.slots] == ["verified", "verified"]
+    assert {s.node_id: s.sha256 for s in settled.slots}[original.node_id] == original.sha256
+    assert service.enqueue_calls == 1

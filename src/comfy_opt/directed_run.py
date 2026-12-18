@@ -659,10 +659,12 @@ def _recover(
         outcome = source.await_completion(record.prompt_id, timeout_s=timeout_s)
     except ComfyOptError:
         return record
-    outputs = missing_slots(expected)
+    outputs = record.outputs or missing_slots(expected)  # earlier retained evidence stands
     failure = outcome_failure(outcome)
     if failure is None:
-        outputs, failure, unfinished = collect_outputs(source, run, 0, record.prompt_id, expected)
+        outputs, failure, unfinished = collect_outputs(
+            source, run, 0, record.prompt_id, expected, record.outputs
+        )
         if unfinished:
             partial = record.model_copy(update={"outputs": outputs, "failure": failure})
             run.write_record(RECORD_FILE, partial)
