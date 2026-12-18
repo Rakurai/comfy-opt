@@ -1,6 +1,6 @@
 # ComfyUI support for the Claude Agent SDK
 
-Requirements for the [image workflow story](../../docs/stories/sdk-port/story.md). Branch `feature/sdk-integration/main` starts at `682d60aa9ba1bcf11d79a2c281d8c833b9f5b0a6`. Use the [reviewed adapter interface](https://github.com/Rakurai/optimus/blob/e0ff3fb28e553c76d4e63b3e221bf5575555ae8d/docs/adapter-interface.md) on Python 3.12 or 3.13 with claude-agent-sdk 0.1.48. The [plan](plan.md) moves beside the story at completion.
+Requirements for the [image workflow story](../../docs/stories/sdk-port/story.md). Branch `feature/sdk-integration/main` starts at `682d60aa9ba1bcf11d79a2c281d8c833b9f5b0a6`. Use the [reviewed adapter interface](https://github.com/Rakurai/optimus/blob/07668d9a99321519ed9cb10e7eaba8cde39ef1a6/docs/adapter-interface.md) on Python 3.12 or 3.13 with claude-agent-sdk 0.1.48. The [plan](plan.md) moves beside the story at completion.
 
 ## One optimizer
 
