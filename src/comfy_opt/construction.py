@@ -36,6 +36,7 @@ from comfy_opt.change import (
     inspect_graph,
     scope_objections,
 )
+from comfy_opt.core.assembler import expected_outputs
 from comfy_opt.core.bindings import IMAGE_LOADER_CLASSES, Bindings
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
@@ -347,21 +348,18 @@ def restructure(
         kept.remove(slot)
         entries = [entry for entry in entries if entry.slot != slot.name]
         found.extend(_remove(result, removal, slot.node_id))
-    difference = graph_difference(graph, result)
-    found.extend(scope_objections(difference, set(scope)))
-    found.extend(dangling_links(result))
-    found.extend(catalog_objections(result, catalog, difference))
     new_bindings = Bindings(entries=tuple(entries))
-    found.extend(
-        graph_objections(graph, result, frozen=frozen, bound=bound_nodes(kept, new_bindings))
+    difference, judged = _judge(
+        graph,
+        result,
+        kept=kept,
+        bindings=new_bindings,
+        catalog=catalog,
+        scope=scope,
+        pins=pins,
+        frozen=frozen,
     )
-    for pin in pins:
-        held = result.get(pin.node_id, {"inputs": {}})["inputs"].get(pin.key, _UNSET)
-        if held is _UNSET or canonical(held) != canonical(pin.value):
-            found.append(
-                f"Input {pin.key} of node {pin.node_id} is pinned by the goal and the change "
-                "removes or alters it; keep the pinned input."
-            )
+    found.extend(judged)
     return Restructured(
         graph=result,
         slots=tuple(kept),
@@ -369,6 +367,37 @@ def restructure(
         difference=difference,
         objections=tuple(dict.fromkeys(found)),
     )
+
+
+def _judge(
+    before: ApiWorkflow,
+    after: ApiWorkflow,
+    *,
+    kept: Iterable[InputSlot],
+    bindings: Bindings,
+    catalog: NodeCatalog,
+    scope: Collection[str],
+    pins: Iterable[PinnedInput],
+    frozen: Collection[tuple[str, str]],
+) -> tuple[Difference, list[str]]:
+    """The difference of `after` against `before` and the objections every in-memory edit shares:
+    the node-id `scope` grant, dangling links, the `catalog`, `frozen` inputs, `pins` and the
+    images bound to the `kept` slots."""
+    difference = graph_difference(before, after)
+    found = scope_objections(difference, set(scope))
+    found.extend(dangling_links(after))
+    found.extend(catalog_objections(after, catalog, difference))
+    found.extend(
+        graph_objections(before, after, frozen=frozen, bound=bound_nodes(kept, bindings))
+    )
+    for pin in pins:
+        held = after.get(pin.node_id, {"inputs": {}})["inputs"].get(pin.key, _UNSET)
+        if held is _UNSET or canonical(held) != canonical(pin.value):
+            found.append(
+                f"Input {pin.key} of node {pin.node_id} is pinned by the goal and the change "
+                "removes or alters it; keep the pinned input."
+            )
+    return difference, found
 
 
 _UNSET = object()
@@ -414,4 +443,202 @@ def _remove(graph: ApiWorkflow, removal: Removal, loader: str) -> list[str]:
             for input_name, value in node["inputs"].items():
                 if is_connection(value) and value[0] == node_id:
                     node["inputs"][input_name] = list(source)
+    return found
+
+
+@dataclass(frozen=True)
+class Selection:
+    """The editor's choice of one effect in a source workflow. `nodes` maps each selected source
+    node id to the id it takes in the current version. `feeds` maps (selected node, input) of each
+    connection that leaves the selection to the (current node, output slot) it reads instead.
+    `result` is the (selected node, output slot) the effect produces, and `on` the (consumer,
+    input) connection of the current version that reads it."""
+
+    nodes: Mapping[str, str]
+    feeds: Mapping[tuple[str, str], tuple[str, int]]
+    result: tuple[str, int]
+    on: tuple[str, str]
+
+
+def adapt(
+    source: ApiWorkflow,
+    selection: Selection,
+    current: ApiWorkflow,
+    *,
+    slots: Iterable[InputSlot],
+    bindings: Bindings,
+    catalog: NodeCatalog,
+    scope: Collection[str],
+    pins: Iterable[PinnedInput] = (),
+    frozen: Collection[tuple[str, str]] = (),
+) -> Restructured:
+    """`current` with only the `selection` from `source` brought in, judged as `restructure`
+    judges an edit. A selection that cannot be applied comes back as objections with `current`
+    unchanged. Neither workflow nor the selection is edited."""
+    kept = tuple(slots)
+    result = copy.deepcopy(current)
+    placed, problems = _place(source, selection, current)
+    _bring_over(result, source, selection, placed)
+    problems.extend(_selection_objections(source, selection, current))
+    problems.extend(_loop_objections(result, selection, placed))
+    difference, judged = _judge(
+        current,
+        result,
+        kept=kept,
+        bindings=bindings,
+        catalog=catalog,
+        scope=scope,
+        pins=pins,
+        frozen=frozen,
+    )
+    return Restructured(
+        graph=result,
+        slots=kept,
+        bindings=bindings,
+        difference=difference,
+        objections=tuple(dict.fromkeys([*problems, *judged])),
+    )
+
+
+def _place(
+    source: ApiWorkflow, selection: Selection, current: ApiWorkflow
+) -> tuple[dict[str, str], list[str]]:
+    """The selected nodes that can be copied safely, as source id to new id, and an objection for
+    each that cannot: one the source lacks, an image loader, an output, or a new id that the
+    current version or an earlier selected node already uses."""
+    placed: dict[str, str] = {}
+    taken: dict[str, str] = {}
+    found: list[str] = []
+    for old, new in selection.nodes.items():
+        node = source.get(old)
+        if node is None:
+            found.append(f"Selected node {old} is not in the source workflow; select one it has.")
+        elif node["class_type"] in IMAGE_LOADER_CLASSES:
+            found.append(
+                f"Selected node {old} is an image loader; feed its consumers from an image "
+                "input of the current version instead of copying it."
+            )
+        elif expected_outputs({old: node}):
+            found.append(
+                f"Selected node {old} is an output, and the selection must not add one; select "
+                "only the nodes that produce the effect."
+            )
+        elif new in current:
+            found.append(
+                f"Node {new} already exists in the current version, so selected node {old} "
+                "cannot take that id; choose an unused one."
+            )
+        elif new in taken:
+            found.append(
+                f"Selected nodes {taken[new]} and {old} both take id {new}; give each its own."
+            )
+        else:
+            placed[old] = new
+            taken[new] = old
+    return placed, found
+
+
+def _bring_over(
+    graph: ApiWorkflow, source: ApiWorkflow, selection: Selection, placed: Mapping[str, str]
+) -> None:
+    """Copy the `placed` nodes into `graph`. A connection that leaves the selection reads its
+    feed; one with no feed is left out, which the catalog then objects to."""
+    for old, new in placed.items():
+        node = copy.deepcopy(source[old])
+        for key, value in list(node["inputs"].items()):
+            if not is_connection(value):
+                continue
+            if value[0] in selection.nodes:
+                if value[0] in placed:
+                    node["inputs"][key] = [placed[value[0]], value[1]]
+                else:
+                    del node["inputs"][key]
+            elif (old, key) in selection.feeds:
+                node["inputs"][key] = list(selection.feeds[(old, key)])
+            else:
+                del node["inputs"][key]
+        graph[new] = node
+    produced, slot = selection.result
+    consumer, key = selection.on
+    if produced in placed and is_connection(graph.get(consumer, {"inputs": {}})["inputs"].get(key)):
+        graph[consumer]["inputs"][key] = [placed[produced], slot]
+
+
+def _selection_objections(
+    source: ApiWorkflow, selection: Selection, current: ApiWorkflow
+) -> list[str]:
+    """What the selection leaves unresolved: connections out of it with no feed, feeds that name
+    no connection of a selected node or read no output, and a result or `on` that does not
+    exist."""
+    found: list[str] = []
+    chosen = selection.nodes
+    present = {old: source[old] for old in chosen if old in source}
+    for old, node in present.items():
+        for key, value in node["inputs"].items():
+            if not is_connection(value):
+                continue
+            if value[1] < 0:
+                found.append(
+                    f"Input {key} of selected node {old} reads output {value[1]}, which no "
+                    "node has."
+                )
+            if value[0] not in chosen and (old, key) not in selection.feeds:
+                found.append(
+                    f"Input {key} of selected node {old} reads node {value[0]}, outside the "
+                    "selection; feed it from a node of the current version."
+                )
+    for (old, key), (fed, slot) in selection.feeds.items():
+        value = present.get(old, {"inputs": {}})["inputs"].get(key)
+        if old not in chosen:
+            found.append(f"Feed for input {key} of node {old}: {old} is not selected.")
+        elif old in present and not is_connection(value):
+            found.append(f"Selected node {old} has no connection {key} to feed; name one it has.")
+        elif old in present and value[0] in chosen:
+            found.append(
+                f"Input {key} of selected node {old} reads another selected node, so it is not "
+                "fed from the current version; remove that feed."
+            )
+        if not _is_slot(slot):
+            found.append(
+                f"Feed for input {key} of selected node {old} reads output {slot} of node "
+                f"{fed}, which no node has."
+            )
+    produced, slot = selection.result
+    if produced not in chosen:
+        found.append(f"Result node {produced} is not selected; name a selected node.")
+    if not _is_slot(slot):
+        found.append(f"Result reads output {slot} of node {produced}, which no node has.")
+    consumer, key = selection.on
+    if not is_connection(current.get(consumer, {"inputs": {}})["inputs"].get(key)):
+        found.append(
+            f"Node {consumer} has no connection {key} to read the result; choose an existing one."
+        )
+    return found
+
+
+def _is_slot(slot: Any) -> bool:
+    return isinstance(slot, int) and not isinstance(slot, bool) and slot >= 0
+
+
+def _loop_objections(
+    graph: ApiWorkflow, selection: Selection, placed: Mapping[str, str]
+) -> list[str]:
+    """A new node that comes to read its own output, as when a feed comes from downstream of the
+    connection that reads the result."""
+    consumer, key = selection.on
+    found: list[str] = []
+    for new in placed.values():
+        pending = [new]
+        seen: set[str] = set()
+        while pending:
+            node = graph.get(pending.pop(), {"inputs": {}})
+            for value in node["inputs"].values():
+                if is_connection(value) and value[0] not in seen:
+                    seen.add(value[0])
+                    pending.append(value[0])
+        if new in seen:
+            found.append(
+                f"Node {new} would read its own output through input {key} of node {consumer}; "
+                "feed the effect from a node upstream of that connection."
+            )
     return found

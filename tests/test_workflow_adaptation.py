@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from comfy_opt.construction import (  # type: ignore[attr-defined]  # entry points land with #182
+from comfy_opt.construction import (
     Selection,
     adapt,
 )

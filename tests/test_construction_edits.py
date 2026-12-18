@@ -9,6 +9,8 @@ from comfy_opt.construction import (
     Insertion,
     Operation,
     Restructured,
+    Selection,
+    adapt,
     construct,
     restructure,
 )
@@ -155,3 +157,81 @@ def test_a_value_cannot_clobber_the_connection_an_insertion_reads() -> None:
     refused = tint_with({"image": ["2", 0]})
 
     assert mentions(refused.objections, "image")
+
+
+_TINT = {"cyan_red": 0.1, "magenta_green": 0, "yellow_blue": 0}
+_SAVE = {"filename_prefix": "ComfyUI"}
+
+
+def _adapted(selection: Selection, *, extra: bool = False) -> Restructured:
+    """Adapt the tint of a small source onto a current version that tints then saves."""
+    tint = {"class_type": "LayerColor: ColorBalance", "inputs": {"image": ["10", 0], **_TINT}}
+    source = {
+        "10": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
+        "11": tint,
+        "12": {"class_type": "SaveImage", "inputs": {"images": ["11", 0], **_SAVE}},
+    }
+    if extra:
+        source["13"] = {
+            "class_type": "LayerColor: ColorBalance",
+            "inputs": {"image": ["10", 0], **_TINT},
+        }
+    current = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
+        "2": {"class_type": "LayerColor: ColorBalance", "inputs": {"image": ["1", 0], **_TINT}},
+        "3": {"class_type": "SaveImage", "inputs": {"images": ["2", 0], **_SAVE}},
+    }
+    return adapt(
+        source,
+        selection,
+        current,
+        slots=(),
+        bindings=Bindings(entries=()),
+        catalog=image_catalog().node_catalog(
+            {"LoadImage", "SaveImage", "LayerColor: ColorBalance"}
+        ),
+        scope={"2", "3", "4", "5"},
+    )
+
+
+def _tint(**changes: object) -> Selection:
+    chosen = {
+        "nodes": {"11": "4"},
+        "feeds": {("11", "image"): ("1", 0)},
+        "result": ("11", 0),
+        "on": ("3", "images"),
+    }
+    return Selection(**{**chosen, **changes})  # type: ignore[arg-type]
+
+
+def test_an_adaptation_reading_a_valid_feed_has_no_objection() -> None:
+    result = _adapted(_tint())
+
+    assert result.objections == ()
+    assert result.graph["3"]["inputs"]["images"] == ["4", 0]
+
+
+def test_a_feed_from_a_negative_output_is_objected_to() -> None:
+    result = _adapted(_tint(feeds={("11", "image"): ("1", -1)}))
+
+    assert mentions(result.objections, "-1")
+
+
+def test_a_feed_from_downstream_of_the_reading_connection_is_a_loop_and_is_objected_to() -> None:
+    result = _adapted(_tint(feeds={("11", "image"): ("2", 0)}, on=("2", "image")))
+
+    assert mentions(result.objections, "4", "own output")
+
+
+def test_two_selected_nodes_taking_one_id_are_objected_to_and_only_one_is_copied() -> None:
+    result = _adapted(_tint(nodes={"11": "4", "13": "4"}), extra=True)
+
+    assert mentions(result.objections, "4", "13")
+    assert result.graph["4"]["inputs"]["image"] == ["1", 0]
+
+
+def test_a_selection_cannot_add_an_output() -> None:
+    result = _adapted(_tint(nodes={"11": "4", "12": "5"}))
+
+    assert mentions(result.objections, "12", "output")
+    assert "5" not in result.graph
