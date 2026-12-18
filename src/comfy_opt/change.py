@@ -30,8 +30,7 @@ from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, image_exists, load_
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, InputSlot, PinnedInput
-from comfy_opt.core.goal_files import load_optional_goal
+from comfy_opt.core.goal import InputSlot, PinnedInput
 from comfy_opt.core.policy import POLICY_FILE, load_freezes
 from comfy_opt.core.seeds import detect_seed_identities
 from comfy_opt.core.workflow_format import ApiWorkflow
@@ -231,15 +230,6 @@ class Prepared:
 
 
 @dataclass(frozen=True)
-class _Declared:
-    """The slots and pins of a directory with the file that declares each kind."""
-
-    inputs: WorkflowInputs
-    slots_file: str
-    pins_file: str
-
-
-@dataclass(frozen=True)
 class _Committed:
     revision: str
     graph: ApiWorkflow
@@ -251,31 +241,19 @@ class _Committed:
     pins_file: str
 
 
-def _read_declared(directory: Path) -> _Declared:
-    """`read_declarations` with the file each kind comes from. A kind nothing declares is named
-    for `workflow-inputs.yaml`, the file a new declaration belongs in."""
-    inputs = read_declarations(directory)  # raises for a malformed file or a kind in both
-    goal = load_optional_goal(directory)
-    slots_file = pins_file = WORKFLOW_INPUTS_FILE
-    if goal is not None:
-        slots_file = GOAL_FILE if goal.input_slots else slots_file
-        pins_file = GOAL_FILE if goal.pinned_inputs else pins_file
-    return _Declared(inputs, slots_file, pins_file)
-
-
 def _committed(target: Path) -> _Committed:
     """The files of `target` at `HEAD`, with the slots and pins that version declares."""
     revision = head_revision(target)
     with tempfile.TemporaryDirectory(prefix="comfy-opt-version-") as scratch:
         base = Path(scratch)
         export_parent(target, base)
-        declared = _read_declared(base)
+        declared = read_declarations(base)
         return _Committed(
             revision=revision,
-            graph=assemble_with_pins(base, declared.inputs.pins),
-            pins=declared.inputs.pins,
+            graph=assemble_with_pins(base, declared.pins),
+            pins=declared.pins,
             freezes=frozenset((entry.node_id, entry.key) for entry in load_freezes(base)),
-            slots=declared.inputs.slots,
+            slots=declared.slots,
             bindings=load_bindings(base),
             slots_file=declared.slots_file,
             pins_file=declared.pins_file,
@@ -640,12 +618,12 @@ def _judge(
     return Judged(graph, committed.pins, difference, tuple(found), True)
 
 
-def _proposed(target: Path) -> tuple[ApiWorkflow, _Declared]:
-    declared = _read_declared(target)
-    return assemble_with_pins(target, declared.inputs.pins), declared
+def _proposed(target: Path) -> tuple[ApiWorkflow, WorkflowInputs]:
+    declared = read_declarations(target)
+    return assemble_with_pins(target, declared.pins), declared
 
 
-def _changed_declarations(committed: _Committed, declared: _Declared) -> list[str]:
+def _changed_declarations(committed: _Committed, declared: WorkflowInputs) -> list[str]:
     """Objections to a proposal that rewrites the declared pins or input slots, or moves them to
     another file: they state what a run holds fixed and what a reference image feeds, so no edit
     grant covers them. Each objection names the file that declares them in the committed version
@@ -653,9 +631,9 @@ def _changed_declarations(committed: _Committed, declared: _Declared) -> list[st
     found: list[str] = []
     kinds = (
         ("pinned inputs", "state what a run holds fixed",
-         committed.pins, committed.pins_file, declared.inputs.pins, declared.pins_file),
+         committed.pins, committed.pins_file, declared.pins, declared.pins_file),
         ("input slots", "define what a reference image feeds",
-         committed.slots, committed.slots_file, declared.inputs.slots, declared.slots_file),
+         committed.slots, committed.slots_file, declared.slots, declared.slots_file),
     )  # fmt: skip
     for kind, role, was, was_file, now, now_file in kinds:
         if now != was:
@@ -674,9 +652,15 @@ def _changed_declarations(committed: _Committed, declared: _Declared) -> list[st
 
 
 def _changed_permission_files(target: Path) -> list[str]:
-    """Objections to an edit of the files that bind images and freeze inputs."""
+    """Objections to an edit of the files that bind images, freeze inputs or declare slots and
+    pins. Each is compared byte for byte with the committed version, so a comment, an addition or
+    a removal counts as an edit."""
     found: list[str] = []
-    for name in (BINDINGS_FILE, POLICY_FILE):
+    for name, role in (
+        (BINDINGS_FILE, "states what a run may change"),
+        (POLICY_FILE, "states what a run may change"),
+        (WORKFLOW_INPUTS_FILE, "declares what a run holds fixed and what a reference image feeds"),
+    ):
         try:
             committed: bytes | None = committed_bytes(target, name)
         except ComfyOptError:
@@ -684,10 +668,7 @@ def _changed_permission_files(target: Path) -> list[str]:
         path = target / name
         current = path.read_bytes() if path.is_file() else None
         if committed != current:
-            found.append(
-                f"{name} states what a run may change and is not part of a proposal; "
-                "restore it."
-            )
+            found.append(f"{name} {role} and is not part of a proposal; restore it.")
     return found
 
 

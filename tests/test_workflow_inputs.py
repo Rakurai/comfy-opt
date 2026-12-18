@@ -352,3 +352,15 @@ def test_moving_the_pins_to_the_goal_unchanged_is_still_a_rewrite_of_the_declari
 
     assert mentions(candidate.objections, "moved", FILE, "goal.yaml")
     assert not candidate.ready
+
+
+def test_a_change_only_to_the_inputs_file_is_a_rewrite_of_it(driver: Driver) -> None:
+    project = driver.target
+    bind(project)
+    declared = (project / FILE).read_text()
+    (project / FILE).write_text("# a note, no declaration changed\n" + declared)
+
+    candidate = prepare_change(project, driver.service, scope=())
+
+    assert mentions(candidate.objections, FILE)
+    assert not candidate.ready
