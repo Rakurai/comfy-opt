@@ -10,22 +10,39 @@ the nodes after it.
 
 What the catalog cannot honor is returned on the draft as `objections`, and a required input
 nothing supplies as `unresolved`: both leave the draft reviewable and never raise.
+
+`restructure` edits an existing version in memory instead: it inserts an operation on a chosen
+connection and removes an image input with the nodes only that input fed. The supplied graph,
+slots and bindings are never changed. The result carries the new ones, the graph difference
+taken from the two graphs, and objections (the grant, the catalog, frozen inputs, pins and bound
+images); an objection leaves the result reviewable and never raises.
 """
 
 from __future__ import annotations
 
+import copy
 from collections import deque
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from comfy_opt.change import Blocker, Inspection, inspect_graph
-from comfy_opt.core.bindings import IMAGE_LOADER_CLASSES
+from comfy_opt.change import (
+    Blocker,
+    Difference,
+    Inspection,
+    catalog_objections,
+    dangling_links,
+    graph_difference,
+    inspect_graph,
+    scope_objections,
+)
+from comfy_opt.core.bindings import IMAGE_LOADER_CLASSES, Bindings
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import InputSlot
+from comfy_opt.core.goal import InputSlot, PinnedInput
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.proposal_check import bound_nodes, canonical, graph_objections
 
 
 @dataclass(frozen=True)
@@ -264,3 +281,137 @@ def _loader_class(catalog: NodeCatalog) -> str:
         "the catalog has no image loader that outputs IMAGE",
         {"expected": sorted(IMAGE_LOADER_CLASSES)},
     )
+
+
+@dataclass(frozen=True)
+class Insertion:
+    """A new node `node_id` of `class_type` on the connection `on` (consumer id, input name): its
+    `input` reads what that connection read, and the consumer then reads the new node. Unchosen
+    inputs take the catalog default."""
+
+    node_id: str
+    class_type: str
+    on: tuple[str, str]
+    input: str
+    values: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Removal:
+    """Removal of a slot with its binding and loader. Each node in `bypass` goes too, and its
+    consumers read what the named input of that node read."""
+
+    slot: str
+    bypass: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Edit:
+    insertions: tuple[Insertion, ...] = ()
+    removals: tuple[Removal, ...] = ()
+
+
+@dataclass(frozen=True)
+class Restructured:
+    graph: ApiWorkflow
+    slots: tuple[InputSlot, ...]
+    bindings: Bindings
+    difference: Difference
+    objections: tuple[str, ...]
+
+
+def restructure(
+    graph: ApiWorkflow,
+    edit: Edit,
+    *,
+    slots: Iterable[InputSlot],
+    bindings: Bindings,
+    catalog: NodeCatalog,
+    scope: Collection[str],
+    pins: Iterable[PinnedInput] = (),
+    frozen: Collection[tuple[str, str]] = (),
+) -> Restructured:
+    """`graph` with `edit` applied, judged against the caller's node-id `scope` grant, the
+    `catalog`, the `frozen` inputs, the `pins` and the bound images of the slots it keeps."""
+    result = copy.deepcopy(graph)
+    kept = list(slots)
+    entries = list(bindings.entries)
+    found: list[str] = []
+    for insertion in edit.insertions:
+        found.extend(_insert(result, insertion, catalog))
+    for removal in edit.removals:
+        slot = next((s for s in kept if s.name == removal.slot), None)
+        if slot is None:
+            found.append(f"The version has no slot {removal.slot}; remove one of its slots.")
+            continue
+        kept.remove(slot)
+        entries = [entry for entry in entries if entry.slot != slot.name]
+        found.extend(_remove(result, removal, slot.node_id))
+    difference = graph_difference(graph, result)
+    found.extend(scope_objections(difference, set(scope)))
+    found.extend(dangling_links(result))
+    found.extend(catalog_objections(result, catalog, difference))
+    new_bindings = Bindings(entries=tuple(entries))
+    found.extend(
+        graph_objections(graph, result, frozen=frozen, bound=bound_nodes(kept, new_bindings))
+    )
+    for pin in pins:
+        held = result.get(pin.node_id, {"inputs": {}})["inputs"].get(pin.key, _UNSET)
+        if held is _UNSET or canonical(held) != canonical(pin.value):
+            found.append(
+                f"Input {pin.key} of node {pin.node_id} is pinned by the goal and the change "
+                "removes or alters it; keep the pinned input."
+            )
+    return Restructured(
+        graph=result,
+        slots=tuple(kept),
+        bindings=new_bindings,
+        difference=difference,
+        objections=tuple(dict.fromkeys(found)),
+    )
+
+
+_UNSET = object()
+
+
+def _insert(graph: ApiWorkflow, insertion: Insertion, catalog: NodeCatalog) -> list[str]:
+    consumer, key = insertion.on
+    current = graph.get(consumer, {"inputs": {}})["inputs"].get(key)
+    if insertion.node_id in graph:
+        return [f"Node {insertion.node_id} already exists; choose an unused node id."]
+    if not is_connection(current):
+        return [f"Node {consumer} has no connection {key} to insert on; choose an existing one."]
+    for name, value in insertion.values.items():
+        if name == insertion.input or is_connection(value):
+            return [
+                f"Input {name} of new node {insertion.node_id} takes the connection being "
+                "inserted on, not a chosen value; leave connections out of the values."
+            ]
+    spec = catalog.nodes.get(insertion.class_type)
+    chosen = copy.deepcopy(dict(insertion.values))
+    inputs: dict[str, Any] = {insertion.input: list(current), **chosen}
+    for fact in spec.inputs if spec else ():
+        if fact.name not in inputs and fact.default is not None:
+            inputs[fact.name] = fact.default
+    graph[insertion.node_id] = {"class_type": insertion.class_type, "inputs": inputs}
+    graph[consumer]["inputs"][key] = [insertion.node_id, 0]
+    return []
+
+
+def _remove(graph: ApiWorkflow, removal: Removal, loader: str) -> list[str]:
+    found: list[str] = []
+    graph.pop(loader, None)
+    for node_id, name in removal.bypass.items():
+        source = graph.get(node_id, {"inputs": {}})["inputs"].get(name)
+        if not is_connection(source):
+            found.append(
+                f"Node {node_id} has no connection {name} to continue through; "
+                f"name an input of {node_id} that reads another node."
+            )
+            continue
+        del graph[node_id]
+        for node in graph.values():
+            for input_name, value in node["inputs"].items():
+                if is_connection(value) and value[0] == node_id:
+                    node["inputs"][input_name] = list(source)
+    return found
