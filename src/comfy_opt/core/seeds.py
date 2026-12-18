@@ -80,7 +80,15 @@ def draw_seed(chain: int, run_identity: str, replica: int, seed_input: str) -> i
 def detect_seed_inputs(
     graph: ApiWorkflow, catalog: NodeCatalog | None
 ) -> tuple[tuple[str, ...], SeedDetection]:
-    """Seed inputs of `graph` as `"<node_id>.<key>"` in graph order, and how they were found.
+    """Seed inputs of `graph` as `"<node_id>.<key>"` in graph order, and how they were found."""
+    identities, detection = detect_seed_identities(graph, catalog)
+    return tuple(f"{node_id}.{key}" for node_id, key in identities), detection
+
+
+def detect_seed_identities(
+    graph: ApiWorkflow, catalog: NodeCatalog | None
+) -> tuple[tuple[tuple[str, str], ...], SeedDetection]:
+    """Seed inputs of `graph` as exact `(node_id, key)` pairs in graph order, and how found.
 
     An integer (not a boolean, not a connection) is a seed input when its key is in `SEED_NAMES`
     or the catalog marks that input of the node's class `control_after_generate`. Without a
@@ -92,14 +100,14 @@ def detect_seed_inputs(
             class_type: frozenset(i.name for i in spec.inputs if i.control_after_generate)
             for class_type, spec in catalog.nodes.items()
         }
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     for node_id, node in graph.items():
         by_catalog = marked.get(node.get("class_type", ""), frozenset())
         for key, value in node.get("inputs", {}).items():
             if not _is_integer(value) or is_connection(value):
                 continue
             if key.lower() in SEED_NAMES or key in by_catalog:
-                found.append(f"{node_id}.{key}")
+                found.append((node_id, key))
     return tuple(found), "names_only" if catalog is None else "catalog"
 
 
