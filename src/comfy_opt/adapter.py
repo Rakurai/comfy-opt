@@ -130,7 +130,13 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 execution = _execution_identity(config)
                 run_dir = RunDirectory.claim(leaf, execution)
                 identity = f"{execution.run_id}/{execution.experiment_id}"
-            return self._run(plugin_dir, platform, run_dir, identity, url)
+            output = self._run(plugin_dir, platform, run_dir, identity, url)
+            failure = _evidence(output).failure
+            if leaf is not None and failure is not None and failure.phase == "unreachable":
+                # Inside an optimization the server lost mid-run is an environment fault, not a
+                # verdict on the candidate: halt without a repair. Standalone keeps its outcome.
+                raise ComfyUnreachableError(failure.message)
+            return output
         except ComfyUnreachableError:
             raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
         except ComfyOptError as error:

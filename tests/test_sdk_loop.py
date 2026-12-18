@@ -321,12 +321,11 @@ def test_an_unreachable_server_at_the_probe_halts_without_a_repair_turn_or_a_rec
     scripted.assert_clean()
 
 
-def test_a_mid_run_unreachable_answer_is_released_as_an_environment_fault_and_charges_a_repair(
+def test_a_server_lost_after_the_probe_halts_without_a_repair_or_a_charge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Contested (reported with this slice): only the reachability probe halts the run. A server
-    lost between the probe and the submission reaches the conversation as repair feedback, worded
-    as an environment fault, and the repair is charged. This pins what happens today."""
+    """An unavailable environment is not a workflow fault: a server lost between the probe and
+    the submission halts as infrastructure, with no repair turn, no charge and no record."""
     comfy = ScriptedComfy(fault_at={"submit": (2, ComfyUnreachableError("refused"))})
     project = build_project(
         tmp_path, monkeypatch, [Judgment(0.0), Judgment(0.3)], comfy=comfy, max_iterations=1
@@ -337,11 +336,12 @@ def test_a_mid_run_unreachable_answer_is_released_as_an_environment_fault_and_ch
     with scripted_run(monkeypatch, project.path, {"exp-001": [cfg, prompt]}) as scripted:
         result = optimize(project.path)
 
-    assert result.exit_code == 0, result.stderr
-    assert json.loads(result.stdout)["status"] == "completed"
-    [repair] = scripted.model.text_of("exp-001", "repair")
-    assert "phase: unreachable" in repair and "environment fault, not a verdict" in repair
-    assert "refused" not in repair
-    [record] = json.loads(result.stdout)["experiments"]
-    assert (record["repairs"], record["output_subpath"]) == (1, "sdk-run/exp-001/attempt-002")
+    assert result.exit_code == 2
+    error = json.loads(result.stderr.strip().splitlines()[-1])
+    assert error["code"] == "infrastructure_halt"
+    assert "unreachable" in error["message"]
+    assert "refused" not in result.stderr
+    assert scripted.model.turns_of("exp-001") == ["opening"]  # not told to repair the workflow
+    recorded = git(project.path, "log", "--format=%s", RECORDED)
+    assert "exp-001" not in recorded and "baseline" in recorded
     scripted.assert_clean()
