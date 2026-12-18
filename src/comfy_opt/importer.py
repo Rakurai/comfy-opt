@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from comfy_opt.core.catalog import CatalogSource
 from comfy_opt.core.checks import Finding, check_target
+from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.workflow_format import required_node_types, ui_to_api
 from comfy_opt.goal_scaffold import write_goal_scaffold
@@ -104,6 +105,7 @@ def _git(repo: Path, *args: str) -> str:
             capture_output=True,
             text=True,
             check=True,
+            env=git_environment(),
         )
     except (OSError, subprocess.CalledProcessError) as error:
         detail = getattr(error, "stderr", None) or str(error)

@@ -68,8 +68,8 @@ def validate_run_id(candidate: str) -> str:
     if _RUN_ID.fullmatch(candidate) is None:
         raise ComfyOptError(
             "invalid_run_id",
-            "A run id is 1 to 64 characters of letters, digits, '.', '_' and '-', "
-            "starting with a letter or digit.",
+            f"Run id {candidate!r} is invalid: a run id is 1 to 64 characters of letters, "
+            "digits, '.', '_' and '-', starting with a letter or digit.",
             {"run_id": candidate},
         )
     return candidate

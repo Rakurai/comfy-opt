@@ -100,13 +100,14 @@ def test_live_standalone_evaluation_of_an_imported_target(
     assert manifest["analyst_skipped"] == {"reason": "analyst_not_configured", "variable": None}
     assert evaluation["details"]["run_id"] == first
     assert evaluation["aggregate_metrics"] == {}
+    assert evaluation["judgment"] == "unjudged"
 
     report["seeds"] = manifest["replicas"][0]["seeds"]
     assert FIXED_SEED in report["seeds"].values()
 
     again = evaluate(target, first, monkeypatch)
-    assert again.exit_code != 0
-    assert getattr(again.exception, "code", None) == "run_id_reused"
+    assert again.exit_code == 1
+    assert json.loads(again.stderr)["code"] == "PLATFORM_FAILED"
     report["reused_id"] = "refused"
 
     broken = json.loads((target / "template.json").read_text())
@@ -127,20 +128,18 @@ def test_live_standalone_evaluation_of_an_imported_target(
             path.write_text(yaml.safe_dump(document, sort_keys=False))
     rejected = f"smoke-{uuid.uuid4().hex[:8]}"
     result = evaluate(target, rejected, monkeypatch)
-    assert result.exit_code == 0, result.output
-    report["rejected"] = {
-        "evaluation": json.loads(result.stdout),
-        "status": read(run_dir(target, rejected) / "status.json"),
-    }
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stderr)["code"] == "RUN_FAILED"
+    report["rejected"] = {"status": read(run_dir(target, rejected) / "status.json")}
     assert report["rejected"]["status"]["state"] == "failed"
     assert report["rejected"]["status"]["failure"]["phase"] == "submit"
-    assert report["rejected"]["evaluation"]["aggregate_metrics"] == {}
 
     set_manifest_url(target, UNREACHABLE_URL)
     down = f"smoke-{uuid.uuid4().hex[:8]}"
     result = evaluate(target, down, monkeypatch)
-    assert result.exit_code != 0
-    assert getattr(result.exception, "code", None) == "comfy_unreachable"
+    assert result.exit_code == 1
+    error = json.loads(result.stderr)
+    assert error["code"] == "PLATFORM_FAILED" and "unreachable" in error["message"].lower()
     status = read(run_dir(target, down) / "status.json")
     report["unreachable"] = status
     assert status["state"] == "failed" and status["failure"]["phase"] == "unreachable"

@@ -16,8 +16,9 @@ DEFAULT_BIMODALITY_THRESHOLD = 0.3
 DEFAULT_ANALYST_TIMEOUT_S = 120
 
 
-class RoleEndpoint(BaseModel):
-    """One model endpoint. The key is read from the named environment variable, never stored."""
+class AnalystEndpoint(BaseModel):
+    """The visual analyst's endpoint. The key is read from the named environment variable, which
+    the manifest declares for the evaluator; it is never stored."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -26,26 +27,20 @@ class RoleEndpoint(BaseModel):
     api_key_env: str = Field(min_length=1)
 
 
-class RoleEndpoints(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    local: RoleEndpoint
-
-
 class PlatformConfig(BaseModel):
     """`output_root` is resolved against the target when relative and defaults to `output/`;
     `run_timeout_s` bounds the wait for one run, in seconds.
     `seed_replicas` is the number of replicas per evaluation, `chain_seed` overrides the derived
     chain seed, and `bimodality_threshold` is the instability flag cutoff in (0, 1].
     `analyst_timeout_s` bounds one visual-analyst request, in seconds.
-    `role_endpoints.local` is the visual analyst's endpoint."""
+    `analyst` is the optional visual analyst's endpoint; without it images are retained unjudged."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     comfyui_url: str | None = None
     output_root: str | None = None
     run_timeout_s: StrictInt | StrictFloat = Field(default=DEFAULT_RUN_TIMEOUT_S, gt=0)
-    role_endpoints: RoleEndpoints | None = None
+    analyst: AnalystEndpoint | None = None
     seed_replicas: StrictInt = Field(default=DEFAULT_SEED_REPLICAS, ge=1)
     chain_seed: StrictInt | None = None
     bimodality_threshold: StrictInt | StrictFloat = Field(

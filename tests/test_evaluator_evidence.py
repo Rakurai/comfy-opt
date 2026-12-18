@@ -21,12 +21,11 @@ from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import Failure, ResultsManifest
 from comfy_opt.evaluator import evaluate_run
-from tests.support.analyst_endpoint import configure_analyst
+from tests.support.analyst_endpoint import ANALYST_MODEL, configure_analyst
 from tests.support.checks import fresh_target, write_goal
 from tests.support.critics import ScriptedCritic
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_replicas, build_run
 from tests.support.goals import axis
-from tests.support.optimize import LOCAL_MODEL
 from tests.support.run_source import FakeRunSource
 from tests.support.scoring import ScriptedScorer
 from tests.support.standalone import evaluated, use
@@ -57,7 +56,7 @@ SHIPPED_IDENTITY = {
     "kind": "pipeline",
     "components": {
         "analyst": "chat-vision",
-        "analyst_model": LOCAL_MODEL,
+        "analyst_model": ANALYST_MODEL,
         "analyst_prompt_version": "analyst-1",
         "metrics": "metrics-1",
     },

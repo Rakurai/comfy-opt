@@ -9,6 +9,7 @@ and no optimus type is imported.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -34,7 +35,6 @@ from comfy_opt.core.run_record import (
 )
 from comfy_opt.evaluator import evaluate_run
 from comfy_opt.standalone_run import (
-    ANALYST_TIER,
     analyst_skip,
     claim_standalone_run,
     output_root,
@@ -42,6 +42,7 @@ from comfy_opt.standalone_run import (
     select_analyst,
 )
 
+RUN_ID_ENV = "COMFY_OPT_RUN_ID"
 REPLICA_FAULT_MESSAGE = "The replica failed in the source run."
 
 
@@ -70,17 +71,17 @@ def rescore_run(target: Path, source_dir: Path) -> RescoreResult:
     A run whose analyst gives up is still claimed and written `failed`."""
     platform = read_target_platform(target)
     load_goal(target)
-    skipped = analyst_skip(platform)
+    skipped = analyst_skip(platform, os.environ)
     if skipped is not None:
         raise _analyst_refusal(skipped.reason, skipped.variable)
     source = read_source_run(source_dir)
     root = output_root(target, platform)
     reference = _source_reference(source_dir, root, source)
 
-    run = claim_standalone_run(target, platform)
+    run = claim_standalone_run(target, platform, os.environ.get(RUN_ID_ENV))
     _copy_outputs(run, source)
     evidence = _evidence(run, source, reference)
-    analyst, client = select_analyst(platform)
+    analyst, client = select_analyst(platform, os.environ)
     try:
         evaluation = evaluate_run(
             target,
@@ -110,13 +111,13 @@ def rescore_run(target: Path, source_dir: Path) -> RescoreResult:
 def _analyst_refusal(reason: str, variable: str | None) -> ComfyOptError:
     if reason == "analyst_not_configured":
         return ComfyOptError(
-            "role_endpoints_missing",
-            f"platform_config has no role_endpoints; rescoring needs the {ANALYST_TIER} endpoint",
+            "analyst_not_configured",
+            "platform_config has no analyst; rescoring needs the analyst endpoint",
         )
     return ComfyOptError(
         "endpoint_key_missing",
-        f"the {ANALYST_TIER} endpoint's key variable {variable} is unset or empty",
-        {"role": ANALYST_TIER, "variable": variable},
+        f"the analyst's key variable {variable} is unset or empty",
+        {"variable": variable},
     )
 
 

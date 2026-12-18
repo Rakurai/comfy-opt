@@ -12,8 +12,7 @@ import pytest
 
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.checks import fresh_target
-from tests.support.optimize import configure_target, git, role_endpoints
-from tests.support.targets import commit_all
+from tests.support.targets import commit_all, git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -32,9 +31,7 @@ def refusal(target: Path) -> ComfyOptError:
 
 @pytest.fixture
 def target(tmp_path: Path) -> Path:
-    target = fresh_target(tmp_path)
-    configure_target(target, endpoints=role_endpoints())
-    return target
+    return fresh_target(tmp_path)
 
 
 def test_a_configured_clean_target_with_an_ignored_output_directory_passes(target: Path) -> None:

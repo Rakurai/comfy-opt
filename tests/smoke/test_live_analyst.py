@@ -37,10 +37,9 @@ def configure(target: Path, url: str, model: str) -> None:
     manifest = read(path)
     manifest["platform_config"] = {
         "comfyui_url": comfyui_url(),
-        "role_endpoints": {
-            "local": {"base_url": url, "model": model, "api_key_env": "COMFY_OPT_ANALYST_KEY"},
-        },
+        "analyst": {"base_url": url, "model": model, "api_key_env": "COMFY_OPT_ANALYST_KEY"},
     }
+    manifest["secrets"]["evaluator"] = {"required": [], "optional": ["COMFY_OPT_ANALYST_KEY"]}
     path.write_text(json.dumps(manifest))
 
 

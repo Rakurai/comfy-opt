@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 
 
@@ -34,7 +35,7 @@ def _git(
 ) -> subprocess.CompletedProcess[bytes]:
     try:
         command = ["git", "-C", str(plugin_dir), *args]
-        done = subprocess.run(command, capture_output=True, check=False)
+        done = subprocess.run(command, capture_output=True, check=False, env=git_environment())
     except OSError as error:
         raise ComfyOptError("git_failed", f"git {args[0]} failed: {error}") from error
     if done.returncode not in ok:

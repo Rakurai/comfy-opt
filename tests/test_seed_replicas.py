@@ -24,7 +24,7 @@ from tests.support.checks import add_node, edit_surface, fresh_target, write_goa
 from tests.support.goals import axis
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
-from tests.support.standalone import evaluated, set_platform_config, use
+from tests.support.standalone import evaluate, evaluated, set_platform_config, use
 from tests.support.targets import commit_all, load_yaml
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -38,6 +38,13 @@ def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("COMFYUI_URL", raising=False)
     monkeypatch.delenv("COMFY_OPT_RUN_ID", raising=False)
     return fresh_target(tmp_path)
+
+
+def state_of(target: Path) -> dict[str, Any]:
+    """The `status.json` of the one run the target holds."""
+    [run] = (target / "output" / "evaluations").iterdir()
+    status: dict[str, Any] = json.loads((run / "status.json").read_text())
+    return status
 
 
 def sampler_seeds(source: FakeRunSource) -> list[int]:
@@ -330,11 +337,15 @@ def test_every_replica_failing_at_runtime_fails_the_run_with_the_runtime_phase(
     source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
     use(monkeypatch, source)
 
-    evaluation, manifest = evaluated(target)
+    result = evaluate(target)
 
+    assert result.exit_code == 1
+    assert json.loads(result.stderr)["code"] == "RUN_FAILED"
     assert len(source.submitted) == 4
-    assert (manifest["state"], manifest["failure"]["phase"]) == ("failed", "runtime")
-    assert evaluation["aggregate_metrics"] == {}
+    assert (state_of(target)["state"], state_of(target)["failure"]["phase"]) == (
+        "failed",
+        "runtime",
+    )
 
 
 def test_a_submission_rejected_part_way_is_a_run_level_failure_and_stops_the_run(
@@ -344,15 +355,15 @@ def test_a_submission_rejected_part_way_is_a_run_level_failure_and_stops_the_run
     source = FakeRunSource(fault_at={"submit": (2, rejection)})
     use(monkeypatch, source)
 
-    evaluation, manifest = evaluated(target)
+    result = evaluate(target)
 
+    assert result.exit_code == 1
+    assert json.loads(result.stderr)["code"] == "RUN_FAILED"
     assert source.count("submit") == 2
-    assert (manifest["state"], manifest["failure"]["phase"]) == ("failed", "submit")
-    assert evaluation["aggregate_metrics"] == {}
-    assert [o["status"] for r in manifest["replicas"] for o in r["outputs"]] == [
-        "evaluator_failed_with_image",
-        "missing",
-    ]
+    assert (state_of(target)["state"], state_of(target)["failure"]["phase"]) == (
+        "failed",
+        "submit",
+    )
 
 
 def test_identical_outputs_share_a_dedupe_group_and_every_output_carries_scores(

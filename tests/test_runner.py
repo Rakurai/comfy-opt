@@ -29,7 +29,6 @@ from tests.support.checks import (
     edit_surface,
     fresh_target,
     write_bindings,
-    write_goal,
 )
 from tests.support.png import png_bytes, truncated_png
 from tests.support.run_source import FakeRunSource
@@ -364,38 +363,3 @@ def test_the_failure_the_runner_records_never_carries_inputs_of_the_failed_node(
 
     blobs: list[Any] = [evidence.model_dump_json(), (run.path / "status.json").read_text()]
     assert all(PROMPT_TEXT not in blob for blob in blobs)
-
-
-# An iteration runs in a worktree, which holds tracked files only, and records an unreachable
-# start as evidence so the iteration takes the failure path instead of ending the chain.
-
-
-def test_an_unreachable_start_can_be_recorded_as_evidence_instead_of_raised(
-    tmp_path: Path,
-) -> None:
-    source = FakeRunSource(faults={"check_reachable": ComfyUnreachableError("refused")})
-    target = fresh_target(tmp_path)
-    run = RunDirectory.create(tmp_path / "root", "r1")
-
-    evidence = run_evaluation(target, source, run, ONE_REPLICA, raise_when_unreachable=False)
-
-    assert source.calls == ["check_reachable"]
-    assert evidence.failure is not None and evidence.failure.phase == "unreachable"
-    assert evidence.comparable is False
-    assert evidence.logs is None and evidence.prompt_id is None
-    assert [(o.node_id, o.missing) for o in evidence.replicas[0].outputs] == [("9", True)]
-    status = run.read_status()
-    assert status.state == "failed" and status.failure is not None
-    assert status.failure.phase == "unreachable"
-
-
-def test_a_local_fault_still_raises_when_an_unreachable_start_is_recorded(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    write_goal(target, pinned_inputs=[{"node_id": "99", "key": "seed", "value": 1}])
-    run = RunDirectory.create(tmp_path / "root", "r1")
-
-    with pytest.raises(ComfyOptError) as raised:
-        run_evaluation(target, FakeRunSource(), run, ONE_REPLICA, raise_when_unreachable=False)
-
-    assert raised.value.code == "invalid_template"
-
