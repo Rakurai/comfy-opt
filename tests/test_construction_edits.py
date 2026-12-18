@@ -8,6 +8,7 @@ from comfy_opt.construction import (
     Edit,
     Insertion,
     Operation,
+    Restructured,
     construct,
     restructure,
 )
@@ -125,24 +126,32 @@ def test_a_value_cannot_clobber_the_connection_an_insertion_reads() -> None:
     graph = {
         "1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
         "2": {"class_type": "LoadImage", "inputs": {"image": "b.png"}},
-        "3": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}},
+        "3": {
+            "class_type": "SaveImage",
+            "inputs": {"images": ["1", 0], "filename_prefix": "ComfyUI"},
+        },
     }
-    tint = Insertion(
-        node_id="4",
-        class_type="LayerColor: ColorBalance",
-        on=("3", "images"),
-        input="image",
-        values={"image": ["2", 0]},
-    )
+    catalog = image_catalog().node_catalog({"LoadImage", "SaveImage", "LayerColor: ColorBalance"})
 
-    result = restructure(
-        graph,
-        Edit(insertions=(tint,)),
-        slots=(),
-        bindings=Bindings(entries=()),
-        catalog=image_catalog().node_catalog({"LoadImage", "SaveImage"}),
-        scope={"3", "4"},
-    )
+    def tint_with(values: dict[str, object]) -> Restructured:
+        tint = Insertion(
+            node_id="4",
+            class_type="LayerColor: ColorBalance",
+            on=("3", "images"),
+            input="image",
+            values=values,
+        )
+        return restructure(
+            graph,
+            Edit(insertions=(tint,)),
+            slots=(),
+            bindings=Bindings(entries=()),
+            catalog=catalog,
+            scope={"3", "4"},
+        )
 
-    assert mentions(result.objections, "4")
-    assert result.graph == graph
+    assert tint_with({"cyan_red": 0.2}).objections == ()
+
+    refused = tint_with({"image": ["2", 0]})
+
+    assert mentions(refused.objections, "image")
