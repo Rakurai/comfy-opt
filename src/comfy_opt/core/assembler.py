@@ -22,6 +22,19 @@ IMAGE_OUTPUT_CLASSES = frozenset({"SaveImage"})
 """Class types whose nodes are the expected outputs of an image run."""
 
 
+def _is_json_value(value: object) -> bool:
+    if value is None or isinstance(value, bool | int | float | str):
+        return True
+    if isinstance(value, list | tuple):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, Mapping):
+        return all(
+            isinstance(key, str | int | float | bool | None) and _is_json_value(item)
+            for key, item in value.items()
+        )
+    return False
+
+
 def _merge_surfaces(target: Path, graph: ApiWorkflow) -> None:
     for path in sorted((target / SURFACES_DIR).glob("*.yaml")):
         file = f"{SURFACES_DIR}/{path.name}"
@@ -40,6 +53,8 @@ def _merge_surfaces(target: Path, graph: ApiWorkflow) -> None:
                     raise invalid_template(
                         f"names {node_id}.{key}, which is not a value input", file
                     )
+                if not _is_json_value(value):
+                    raise invalid_template("holds a value that is not json data", file)
                 inputs[key] = value
 
 
