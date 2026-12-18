@@ -14,7 +14,7 @@ Keep the pure modules (`goal`, `workflow_format`, `decomposition`, `assembler`, 
 
 Substitute at established seams only:
 - the `comfy_client` facade, with a fake ComfyUI HTTP fixture (recorded `/prompt`, `/object_info`, `/history/<id>` and output retrieval) covering success, graph rejection, runtime error and unreachable or timeout;
-- the optimus LLM client boundary, mocked, per optimus's convention. Never make real LLM calls in routine tests;
+- the SDK conversation boundary, with scripted responses and real platform hooks. Keep model calls out of routine tests;
 - the vision-model HTTP client behind `ChatVisionAnalyst`, faked with httpx's mock transport.
 
 Use the real local dependency when the claim is about it: PIL for objective metrics and image decoding, and git for the chain-start checks.

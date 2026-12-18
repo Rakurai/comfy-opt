@@ -10,7 +10,7 @@ Prefer deep modules: a caller should not have to reconstruct sequencing or domai
 
 ## Contracts with optimus
 
-Import optimus's wire types (`RunnerOutput`, `EvaluationResult` and the role schemas); never redefine or subclass them to add fields. Richer structure comfy-opt wants lives off-wire: in `EvaluationResult.details`, in `output_dir`, or in adapter-internal types. A field is a wire field only when optimus routes, scores or commits on it.
+Import optimus's wire types (`RunnerOutput`, `EvaluationResult` and the SDK platform contracts); never redefine or subclass them to add fields. Richer structure comfy-opt wants lives off-wire: in `EvaluationResult.details`, in `output_dir`, or in adapter-internal types. A field is a wire field only when optimus routes, scores or commits on it.
 
 `RunnerOutput.artifacts` is `dict[str, str]`: encode every structured value as JSON under a stable key and decode it at the single reading site. Pass native lists or dicts and the model rejects them at runtime.
 
@@ -32,7 +32,7 @@ Validate process and manifest configuration at startup through the declared Pyda
 
 ## Prompts and model calls
 
-Treat prompts and skill markdown as product artifacts that live under `comfy_opt/skills/`. Render them with typed inputs and derive requested output fields from the schema that validates the response. The visual analyst calls its endpoint through comfy-opt's own client and derives its response schema from the view that validates it (ADR-0018). Do not add adapter-internal LLM calls through optimus's `typed_call` or role runner; the SDK-native loop retires them. Contain SDK types where the call crosses into the model runtime.
+Treat prompts and skill markdown as product artifacts that live under `comfy_opt/skills/`. Render them with typed inputs and derive requested output fields from the schema that validates the response. The visual analyst calls its endpoint through comfy-opt's own client and derives its response schema from the view that validates it (ADR-0018). Optimus owns the SDK experiment conversation. Use the adapter hooks for guidance and objections. Contain SDK types where the call crosses into the model runtime.
 
 ## Logging
 
