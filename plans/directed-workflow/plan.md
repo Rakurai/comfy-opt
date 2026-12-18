@@ -2,8 +2,12 @@
 
 18 December 2026 · [Approved agreement](spec.md) · [Recorded example](notes.md)
 
-1. **Approved — inspect and prepare.** On a recorded catalog, review one direct setting change and the tiled decoder change from both drivers. Show typed dependencies, the changed controls and the unavailable checkpoint without enqueueing. Repeat with an available example. Verify an edit beyond scope produces an actionable objection. This tests requirements 1–4 without requiring live services.
+1. **Accepted on the feature branch — inspect and prepare.** [#137](https://github.com/Rakurai/comfy-opt/issues/137) merged through [#141](https://github.com/Rakurai/comfy-opt/pull/141) at `9bd13bb`. The recorded catalog and disposable targets showed typed dependencies, four new decoder controls, nine preserved links, missing resources and safe objections. Exact and file-based edits share preparation under caller-supplied scope. This is local domain behavior. No execution or editor transport was added.
 2. **Proposed — render and reopen.** After agreement on operation identity and retention, use a scripted service to verify the authorized tint, one submission, durable unscored output and expected Main. Interrupt before and after acknowledgement and publication. Confirm an intentional repeat differs from a reconnect. Cover requirements 5–8.
 3. **Proposed — assess retained results.** With no rendering service, exercise two assessments and a failure, then verify a search can consume an eligible measurement. Cover requirement 9 and regression checks on previous results.
 
-Preparation uses the reviewed [SDK integration](https://github.com/Rakurai/comfy-opt/pull/135) at `718d232` together with the merged planning revision. Only the first slice is approved for delivery. SDK release and agreement on an Optimus interface remain separate decisions.
+Preparation uses the reviewed [SDK integration](https://github.com/Rakurai/comfy-opt/pull/135) at `718d232` together with the merged planning revision. Only the first slice was approved for delivery. SDK release and agreement on an Optimus interface remain separate decisions.
+
+## Next review
+
+Before authorizing execution, agree how Optimus supplies the reviewed base, input identities and edit grant. Preparation checks staleness only when given the comparison identities. A ready candidate carries no execution authority. Confirm recovery after a lost acknowledgement and retention of failed baseline artifacts with the producer. Link checks currently require equal port types. Confirm any wildcard or multi-type port with a recorded example before expanding support.
