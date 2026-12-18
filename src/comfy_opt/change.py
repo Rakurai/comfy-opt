@@ -29,7 +29,7 @@ from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, image_exists, load_
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import InputSlot, PinnedInput
+from comfy_opt.core.goal import GOAL_FILE, Goal, InputSlot, PinnedInput
 from comfy_opt.core.goal_files import load_optional_goal
 from comfy_opt.core.policy import POLICY_FILE, load_freezes
 from comfy_opt.core.seeds import detect_seed_identities
@@ -392,12 +392,14 @@ def prepare_change(
         )
     found.extend(_changed_permission_files(target))
     try:
-        frozen = frozen_inputs(platform_policy)
+        supplied = frozen_inputs(platform_policy)
     except ValidationError:
-        frozen = ()
+        supplied = ()
         found.append(UNCHECKABLE_POLICY)
+    # The committed freezes always hold: a weaker or missing caller policy cannot lift them.
+    frozen = tuple(dict.fromkeys((*sorted(committed.freezes), *supplied)))
     try:
-        graph, pins = _proposed(target)
+        graph, goal = _proposed(target)
     except ComfyOptError as error:
         found.append(malformed_workflow(error))
         return Candidate(
@@ -406,7 +408,8 @@ def prepare_change(
             objections=tuple(found),
             blockers=tuple(image_blockers),
         )
-    found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in pins}))
+    found.extend(_changed_goal(committed, goal))
+    found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
     difference = _difference(committed.graph, graph)
     catalog = _discover(graph, source)
     found.extend(_scope_objections(difference, set(scope)))
@@ -419,6 +422,7 @@ def prepare_change(
         )
     )
     found.extend(_dangling(graph))
+    found.extend(_negative_slots(graph))
     if catalog:
         found.extend(_unfit(graph, catalog, difference))
     description = _describe(graph, catalog, committed.revision, (), ())
@@ -430,10 +434,29 @@ def prepare_change(
     )
 
 
-def _proposed(target: Path) -> tuple[ApiWorkflow, tuple[PinnedInput, ...]]:
+def _proposed(target: Path) -> tuple[ApiWorkflow, Goal | None]:
     goal = load_optional_goal(target)
     pins = goal.pinned_inputs if goal else ()
-    return assemble_with_pins(target, pins), pins
+    return assemble_with_pins(target, pins), goal
+
+
+def _changed_goal(committed: _Committed, goal: Goal | None) -> list[str]:
+    """Objections to a proposal that rewrites the goal's pins or its input slot definitions: both
+    state what a run holds fixed, so no edit grant covers them."""
+    pins = goal.pinned_inputs if goal else ()
+    slots = goal.input_slots if goal else ()
+    found: list[str] = []
+    if pins != committed.pins:
+        found.append(
+            f"The pinned inputs in {GOAL_FILE} state what a run holds fixed and are not part "
+            "of a proposal; restore them."
+        )
+    if slots != committed.slots:
+        found.append(
+            f"The input slots in {GOAL_FILE} define what a reference image feeds and are not "
+            "part of a proposal; restore them."
+        )
+    return found
 
 
 def _changed_permission_files(target: Path) -> list[str]:
@@ -572,6 +595,17 @@ def _scope_objections(difference: Difference, scope: Collection[str]) -> list[st
     return found
 
 
+def _negative_slots(graph: ApiWorkflow) -> list[str]:
+    """A link reads an output by its position, which cannot be negative whatever the catalog."""
+    return [
+        f"Input {key} of node {node_id} reads output {value[1]} of node {value[0]}, "
+        "which no node has."
+        for node_id, node in graph.items()
+        for key, value in node["inputs"].items()
+        if is_connection(value) and value[1] < 0
+    ]
+
+
 def _dangling(graph: ApiWorkflow) -> list[str]:
     return [
         f"Input {key} of node {node_id} reads missing node {value[0]}."
@@ -586,10 +620,10 @@ def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> 
     its class does not declare, values outside their range and links of the wrong port type."""
     found: list[str] = []
     touched = {change.node_id for change in difference.nodes}
-    for change in difference.nodes:
-        if change.after is not None and change.after not in catalog.nodes:
+    for node_id, node in graph.items():
+        if node["class_type"] not in catalog.nodes:
             found.append(
-                f"Node {change.node_id} has class {change.after}, which is not installed."
+                f"Node {node_id} has class {node['class_type']}, which is not installed."
             )
     changed_links = {(change.node_id, change.key) for change in difference.links}
     for node_id, node in graph.items():
@@ -616,11 +650,31 @@ def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> 
                 )
             elif link:
                 found.extend(_port(graph, catalog, node_id, key, value, fact.type))
+            elif not _real_type(value, fact):
+                found.append(
+                    f"Input {key} of node {node_id} is not a {fact.type} value, which "
+                    "ComfyUI declares for it."
+                )
             elif _outside(value, fact):
                 found.append(
                     f"Input {key} of node {node_id} is outside the range ComfyUI declares for it."
                 )
     return found
+
+
+def _real_type(value: Any, fact: InputSpec) -> bool:
+    """Whether `value` is of the scalar type the catalog declares; other types are not judged."""
+    match fact.type:
+        case "INT":
+            return isinstance(value, int) and not isinstance(value, bool)
+        case "FLOAT":
+            return isinstance(value, int | float) and not isinstance(value, bool)
+        case "BOOLEAN":
+            return isinstance(value, bool)
+        case "STRING":
+            return isinstance(value, str)
+        case _:
+            return True
 
 
 def _outside(value: Any, fact: InputSpec) -> bool:
@@ -643,6 +697,8 @@ def _port(
     spec = catalog.nodes.get(producer["class_type"]) if producer else None
     if spec is None:
         return []
+    if value[1] < 0:
+        return []  # `_negative_slots` has objected
     if value[1] >= len(spec.outputs):
         return [
             f"Input {key} of node {node_id} reads output {value[1]} of node {value[0]}, "

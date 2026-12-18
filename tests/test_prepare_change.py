@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from comfy_opt.change import SetControl, inspect_version, prepare_change
+from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.checks import edit_surface, write_bindings, write_goal
 from tests.support.directed import (
@@ -23,7 +24,7 @@ from tests.support.directed import (
     two_image_slots_one_bound,
     use_available_checkpoint,
 )
-from tests.support.fakes import UnreachableSource
+from tests.support.fakes import FakeCatalogSource, UnreachableSource
 from tests.support.proposals import (
     commit_parent,
     edit_template,
@@ -32,7 +33,7 @@ from tests.support.proposals import (
     objections,
     set_surface,
 )
-from tests.support.recorded import CHECKPOINT_CHOICES, recorded_source
+from tests.support.recorded import CHECKPOINT_CHOICES, recorded_catalog, recorded_source
 from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -390,3 +391,163 @@ def test_a_scope_beyond_the_edited_nodes_does_not_hide_an_unrelated_objection(
     found = prepare_change(target, recorded_source(), scope=scope("3")).objections
 
     assert mentions(found, "8", "scope") and mentions(found, "8", "VAEDecodeNoSuch")
+
+
+# Results that were falsely ready
+
+def ready_target(target: Path, *committed_freezes: tuple[str, str]) -> None:
+    use_available_checkpoint(target)
+    if committed_freezes:
+        freeze(target, *committed_freezes)
+        commit_parent(target)
+
+
+def test_a_committed_freeze_holds_when_the_caller_supplies_no_policy(target: Path) -> None:
+    ready_target(target, ("3", "cfg"))
+
+    candidate = prepare_change(
+        target,
+        recorded_source(),
+        scope=scope("3"),
+        edits=[SetControl(node_id="3", key="cfg", value=5)],
+    )
+
+    assert mentions(candidate.objections, "3", "cfg", "frozen")
+    assert candidate.ready is False
+
+
+def test_a_committed_freeze_holds_beside_a_policy_that_freezes_something_else(
+    target: Path,
+) -> None:
+    ready_target(target, ("3", "cfg"))
+    policy = {"tuning": {"frozen": [{"node_id": "3", "key": "steps"}]}}
+    set_surface(target, "sampler.yaml", "3", cfg=5)
+
+    found = prepare_change(
+        target, recorded_source(), scope=scope("3"), platform_policy=policy
+    ).objections
+
+    assert mentions(found, "3", "cfg", "frozen")
+
+
+def test_a_link_to_a_negative_output_is_refused_even_on_the_decoder_it_reads(
+    target: Path,
+) -> None:
+    ready_target(target)
+    edit_template(target, lambda graph: graph["9"]["inputs"].update(images=["8", -1]))
+
+    candidate = prepare_change(target, recorded_source(), scope=scope("9"))
+
+    assert mentions(candidate.objections, "9", "images", "-1")
+    assert candidate.ready is False
+
+
+def test_a_negative_output_is_refused_without_discovery_too(target: Path) -> None:
+    edit_template(target, lambda graph: graph["9"]["inputs"].update(images=["8", -1]))
+
+    found = prepare_change(
+        target, UnreachableSource(ComfyOptError("comfy_unreachable", "x")), scope=scope("9")
+    ).objections
+
+    assert mentions(found, "9", "images", "-1")
+
+
+@pytest.mark.parametrize(
+    ("node_id", "key", "value", "kind"),
+    [
+        ("3", "cfg", "wrong", "FLOAT"),
+        ("3", "cfg", True, "FLOAT"),
+        ("3", "steps", 2.5, "INT"),
+        ("3", "steps", "20", "INT"),
+        ("3", "steps", True, "INT"),
+        ("9", "filename_prefix", 5, "STRING"),
+    ],
+)
+def test_a_changed_scalar_must_have_the_type_the_catalog_declares(
+    target: Path, node_id: str, key: str, value: Any, kind: str
+) -> None:
+    ready_target(target)
+
+    candidate = prepare_change(
+        target,
+        recorded_source(),
+        scope=scope(node_id),
+        edits=[SetControl(node_id=node_id, key=key, value=value)],
+    )
+
+    assert mentions(candidate.objections, node_id, key, kind)
+    assert candidate.ready is False
+
+
+def test_a_changed_boolean_must_be_a_boolean() -> None:
+    from comfy_opt.change import _real_type
+    from comfy_opt.core.catalog import InputSpec
+
+    fact = InputSpec(name="flag", kind="widget", type="BOOLEAN")
+
+    assert _real_type(True, fact) and not _real_type("true", fact) and not _real_type(1, fact)
+
+
+def test_an_integer_value_is_a_valid_float(
+    target: Path,
+) -> None:
+    ready_target(target)
+
+    candidate = prepare_change(
+        target,
+        recorded_source(),
+        scope=scope("3"),
+        edits=[SetControl(node_id="3", key="cfg", value=5)],
+    )
+
+    assert candidate.objections == () and candidate.ready is True
+
+
+def test_an_installed_class_missing_from_a_successful_catalog_is_refused_though_unchanged(
+    target: Path,
+) -> None:
+    ready_target(target)
+    catalog = recorded_catalog()
+    nodes = {name: spec for name, spec in catalog.nodes.items() if name != "VAEDecode"}
+
+    candidate = prepare_change(
+        target,
+        FakeCatalogSource(NodeCatalog(nodes=nodes)),
+        scope=scope("3"),
+        edits=[SetControl(node_id="3", key="cfg", value=5)],
+    )
+
+    assert mentions(candidate.objections, "8", "VAEDecode", "not installed")
+    assert candidate.ready is False
+
+
+@pytest.mark.parametrize("rewrite", ["pin", "slot"])
+def test_a_proposal_cannot_rewrite_the_goals_pins_or_slots_under_a_node_grant(
+    target: Path, rewrite: str
+) -> None:
+    ready_target(target)
+    write_goal(target, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 8}])
+    commit_parent(target)
+    if rewrite == "pin":
+        write_goal(target, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 2}])
+    else:
+        write_goal(
+            target,
+            pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 8}],
+            input_slots=[{"name": "subject", "node_id": "9"}],
+        )
+
+    found = prepare_change(target, recorded_source(), scope=scope("3", "9")).objections
+
+    assert mentions(found, "goal.yaml", "pinned" if rewrite == "pin" else "slots")
+
+
+def test_an_untouched_goal_is_not_objected_to(target: Path) -> None:
+    ready_target(target)
+    write_goal(target, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 8}])
+    commit_parent(target)
+    set_surface(target, "sampler.yaml", "3", steps=25)
+
+    found = prepare_change(target, recorded_source(), scope=scope("3")).objections
+
+    assert found == ()
