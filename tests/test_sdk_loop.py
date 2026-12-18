@@ -372,13 +372,20 @@ def test_a_baseline_lost_to_scoring_keeps_its_image_and_an_explicit_retry_adds_a
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = build_project(
-        tmp_path, monkeypatch, [Judgment(0.5)], analyst_replies=["http_500"] * 60
+        tmp_path,
+        monkeypatch,
+        [Judgment(0.5), Judgment(0.6)],  # the retried baseline, then its one experiment
+        analyst_replies=["http_500"] * 60,
+        max_iterations=1,
     )
+    # The retry continues into the loop, so the conversation needs one precise turn to take.
+    one_edit = {"exp-001": [edited("surfaces/sampler.yaml", lambda d: d["3"].update(cfg=7))]}
 
-    with scripted_run(monkeypatch, project.path, {}) as scripted:
+    with scripted_run(monkeypatch, project.path, one_edit) as scripted:
         halted = optimize(project.path)
         (first,) = baseline_attempts(project.path)
         retained = image_of(first)
+        baseline_renders = len(project.comfy.submitted)
         project.analyst.replies.clear()  # the operator fixed the cause and repeats the command
         retried = optimize(project.path)
 
@@ -389,5 +396,9 @@ def test_a_baseline_lost_to_scoring_keeps_its_image_and_an_explicit_retry_adds_a
     assert first_leaf == first
     assert image_of(first_leaf) == retained  # the first image is untouched
     assert image_of(second_leaf) == rendering(1)  # the retry rendered anew
-    assert len(project.comfy.submitted) == 2
+    # Baseline attempts and experiment renders are counted apart.
+    assert baseline_renders == 1
+    experiment_renders = len(project.comfy.submitted) - baseline_renders - 1
+    assert experiment_renders == 1
+    assert len(baseline_attempts(project.path)) == 2
     scripted.assert_clean()
