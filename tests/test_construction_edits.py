@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
+
 from comfy_opt.construction import (
     Choices,
     Draft,
@@ -194,14 +197,24 @@ def _adapted(selection: Selection, *, extra: bool = False) -> Restructured:
     )
 
 
-def _tint(**changes: object) -> Selection:
-    chosen = {
-        "nodes": {"11": "4"},
-        "feeds": {("11", "image"): ("1", 0)},
-        "result": ("11", 0),
-        "on": ("3", "images"),
-    }
-    return Selection(**{**chosen, **changes})  # type: ignore[arg-type]
+def _tint(
+    *,
+    nodes: Mapping[str, str] | None = None,
+    feeds: Mapping[tuple[str, str], tuple[str, int]] | None = None,
+    on: tuple[str, str] = ("3", "images"),
+) -> Selection:
+    chosen = Selection(
+        nodes={"11": "4"},
+        feeds={("11", "image"): ("1", 0)},
+        result=("11", 0),
+        on=("3", "images"),
+    )
+    return replace(
+        chosen,
+        nodes=chosen.nodes if nodes is None else nodes,
+        feeds=chosen.feeds if feeds is None else feeds,
+        on=on,
+    )
 
 
 def test_an_adaptation_reading_a_valid_feed_has_no_objection() -> None:
@@ -227,7 +240,19 @@ def test_two_selected_nodes_taking_one_id_are_objected_to_and_only_one_is_copied
     result = _adapted(_tint(nodes={"11": "4", "13": "4"}), extra=True)
 
     assert mentions(result.objections, "4", "13")
-    assert result.graph["4"]["inputs"]["image"] == ["1", 0]
+    assert set(result.graph) == {"1", "2", "3", "4"}
+
+
+def test_a_feed_from_a_node_only_the_adaptation_adds_is_objected_to() -> None:
+    result = _adapted(
+        _tint(
+            nodes={"11": "4", "13": "5"},
+            feeds={("11", "image"): ("1", 0), ("13", "image"): ("4", 0)},
+        ),
+        extra=True,
+    )
+
+    assert mentions(result.objections, "13", "4", "current version")
 
 
 def test_a_selection_cannot_add_an_output() -> None:

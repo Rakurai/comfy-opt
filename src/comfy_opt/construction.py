@@ -598,6 +598,11 @@ def _selection_objections(
                 f"Input {key} of selected node {old} reads another selected node, so it is not "
                 "fed from the current version; remove that feed."
             )
+        if fed not in current:
+            found.append(
+                f"Feed for input {key} of selected node {old} reads node {fed}, which is not in "
+                "the current version; feed it from a node the current version has."
+            )
         if not _is_slot(slot):
             found.append(
                 f"Feed for input {key} of selected node {old} reads output {slot} of node "
