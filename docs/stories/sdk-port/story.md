@@ -16,6 +16,7 @@ The operator can retain unjudged images or configure a visual analyst for scorin
 4. A repair preserves the experiment's seeds. Earlier attempts remain distinguishable and the recorded result resolves to the actual measured images after worktree removal.
 5. An explicit failed or unverified constraint can exclude a measured revision from automatic use. The operator can still inspect and select it. Warnings and poor scores alone never exclude it.
 6. A fresh clone shows the actual parent, workflow diff and measurements even without local media. The operator can distinguish completion, abort, refusal, interruption and halt.
+7. Import identifies every editable seed input, including custom widgets, so an operator can pin a chosen seed without guessing input names.
 
 ## Scope boundaries
 

@@ -10,6 +10,10 @@ Use one `goal.yaml`. Replace `platform_config.role_endpoints` with optional `pla
 
 Keep optimizer credentials out of the analyst, ComfyUI and MCP processes. Pass each child only its declared inputs and required runtime environment. Keep secrets out of feedback, logs, arguments and history. Check the scaffold without resolving credentials.
 
+## Import for explicit seed selection
+
+Every successful import reports a top-level `seed_inputs` array on stdout. Return each editable seed once as a string `node_id` and string `key` pair, or an empty array when there are none. Use the same detection as the runner on the converted graph with the already fetched node catalog. Preserve the rest of the response and avoid extra discovery. The caller can then pin every reported input to the approved seed.
+
 ## Standalone execution
 
 Honor `COMFYUI_URL`, `COMFY_OPT_RUN_ID` and an absolute `platform_config.output_root`. Claim a new directory under `evaluations/<provided-id>` for standalone runs. Preserve [status and manifest semantics](../../docs/architecture.md#consumer-interfaces), relative media paths and digests. Preserve [replica and rescoring behavior](../../docs/stories/evaluator-pipeline/story.md). Unjudged success has retained evidence and empty score metrics. Broken execution reports a failure with a cause.
