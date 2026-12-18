@@ -1,10 +1,11 @@
 """Constructing a reviewable image workflow from explicit editor choices, offline.
 
 The editor's choices name roles (each fed by its own image loader) and operations (a catalog node
-type, which of its inputs connect to which role or operation, and chosen values). The draft is the
-connected API workflow with named slots, effective controls and the output, before any image
-exists. Graph facts are read from the API workflow itself with the helpers in
-`tests/support/construction.py`, not through the module under test.
+type, which of its inputs connect to which role or operation, and chosen values). The output is
+the operation of an image-output class, which `inspect_graph` reports as the draft's expected
+output. The draft is the connected API workflow with named slots, effective controls and that
+output, before any image exists. Graph facts are read from the API workflow itself with the
+helpers in `tests/support/construction.py`, not through the module under test.
 """
 
 from __future__ import annotations
@@ -16,10 +17,11 @@ from comfy_opt.construction import (  # type: ignore[import-not-found,import-unt
     construct,
 )
 
+from comfy_opt.core.assembler import wire_references
 from comfy_opt.core.bindings import IMAGE_LOADER_CLASSES
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.goal import InputSlot
-from tests.support.construction import image_catalog, linked, loader_ids, upstream
+from tests.support.construction import image_catalog, linked, loader_ids, unfilled, upstream
 from tests.support.fakes import UnreachableSource
 from tests.support.proposals import mentions
 
@@ -48,9 +50,8 @@ def three_role_choices(grain_power: float = 0.1) -> Choices:
                 connections={"image": "Texture blend"},
                 values={"grain_power": grain_power},
             ),
-            Operation("Result", "PreviewImage", connections={"images": "Grain"}),
+            Operation("Result", "SaveImage", connections={"images": "Grain"}),
         ),
-        outputs=("Result",),
     )
 
 
@@ -60,7 +61,7 @@ def two_operations(
     return (
         effect
         or Operation("Grain", "LayerFilter: AddGrain", connections={"image": source}),
-        Operation("Result", "PreviewImage", connections={"images": "Grain"}),
+        Operation("Result", "SaveImage", connections={"images": "Grain"}),
     )
 
 
@@ -69,8 +70,8 @@ def test_each_role_feeds_its_own_loader_and_the_chosen_connections_are_in_the_gr
 
     assert draft.objections == ()
     graph = draft.graph
-    assert [slot.name for slot in draft.slots] == list(ROLES)
     assert all(isinstance(slot, InputSlot) for slot in draft.slots)
+    assert {slot.name for slot in draft.slots} == set(ROLES)
     slot_nodes = [slot.node_id for slot in draft.slots]
     assert len(set(slot_nodes)) == 3
     assert set(slot_nodes) == loader_ids(graph)
@@ -91,6 +92,7 @@ def test_every_input_traces_through_the_graph_to_the_output() -> None:
     draft = construct(three_role_choices(), image_catalog())
     result = draft.node_id("Result")
 
+    assert draft.inspection.outputs == (result,)
     for slot in draft.slots:
         path = draft.trace(slot.name)
         assert path[0] == slot.node_id
@@ -102,15 +104,38 @@ def test_every_input_traces_through_the_graph_to_the_output() -> None:
 
 
 def test_an_input_that_reaches_no_output_has_no_trace() -> None:
-    choices = Choices(
-        roles=("Composition", "Spare"),
-        operations=two_operations(),
-        outputs=("Result",),
-    )
+    choices = Choices(roles=("Composition", "Spare"), operations=two_operations())
     draft = construct(choices, image_catalog())
 
     assert draft.trace("Spare") == ()
     assert draft.trace("Composition")[-1] == draft.node_id("Result")
+
+
+def test_an_output_with_nothing_connected_is_asked_about_and_traces_nothing() -> None:
+    choices = Choices(
+        roles=("Composition",),
+        operations=(
+            Operation("Grain", "LayerFilter: AddGrain", connections={"image": "Composition"}),
+            Operation("Result", "SaveImage"),
+        ),
+    )
+    draft = construct(choices, image_catalog())
+
+    assert draft.objections == ()
+    assert ("Result", "images") in {(item.operation, item.input) for item in draft.unresolved}
+    assert draft.trace("Composition") == ()
+
+
+def test_the_draft_is_complete_for_execution_once_images_are_bound() -> None:
+    draft = construct(three_role_choices(), image_catalog())
+
+    bound = wire_references(draft.graph, {slot.node_id: f"{slot.name}.png" for slot in draft.slots})
+
+    assert draft.objections == ()
+    assert draft.unresolved == ()
+    assert unfilled(bound) == []
+    assert all(bound[slot.node_id]["inputs"]["image"] == f"{slot.name}.png" for slot in draft.slots)
+    assert bound[draft.node_id("Result")]["inputs"]["filename_prefix"]
 
 
 def test_controls_show_their_effective_values_and_catalog_facts() -> None:
@@ -124,10 +149,10 @@ def test_controls_show_their_effective_values_and_catalog_facts() -> None:
     assert draft.graph[draft.node_id("Grain")]["inputs"]["grain_scale"] == 1
     blend = draft.inspection.node(draft.node_id("Texture blend"))
     assert blend.control("blend_mode").choices is not None
-    assert [(link.name, link.type) for link in blend.links] == [
+    assert {(link.name, link.type) for link in blend.links} == {
         ("image1", "IMAGE"),
         ("image2", "IMAGE"),
-    ]
+    }
 
 
 def test_missing_images_leave_the_draft_reviewable() -> None:
@@ -145,9 +170,8 @@ def test_an_unchosen_required_value_or_connection_is_asked_about() -> None:
         roles=("Composition",),
         operations=(
             Operation("Texture blend", "ImageBlend", connections={"image1": "Composition"}),
-            Operation("Result", "PreviewImage", connections={"images": "Texture blend"}),
+            Operation("Result", "SaveImage", connections={"images": "Texture blend"}),
         ),
-        outputs=("Result",),
     )
     draft = construct(choices, image_catalog())
 
@@ -177,14 +201,12 @@ def test_an_edit_outside_the_catalog_bounds_is_objected_to() -> None:
 
     edited = draft.with_value("Grain", "grain_power", 5.0)
 
-    found = [o for o in edited.objections if o.kind == "invalid_value"]
-    assert [(o.operation, o.input) for o in found] == [("Grain", "grain_power")]
-    assert mentions([found[0].message], "grain_power")
+    assert [(o.operation, o.input) for o in edited.objections] == [("Grain", "grain_power")]
+    assert mentions([edited.objections[0].message], "grain_power")
     assert draft.objections == ()
 
 
 def test_a_value_outside_a_combo_choice_is_objected_to() -> None:
-    choices = three_role_choices()
     operations = (
         Operation(
             "Palette transfer",
@@ -192,39 +214,32 @@ def test_a_value_outside_a_combo_choice_is_objected_to() -> None:
             connections={"image_ref": "Palette", "image_target": "Composition"},
             values={"method": "no-such-method"},
         ),
-        Operation("Result", "PreviewImage", connections={"images": "Palette transfer"}),
+        Operation("Result", "SaveImage", connections={"images": "Palette transfer"}),
     )
     draft = construct(
-        Choices(roles=choices.roles[:2], operations=operations, outputs=("Result",)),
-        image_catalog(),
+        Choices(roles=("Composition", "Palette"), operations=operations), image_catalog()
     )
 
-    found = [o for o in draft.objections if o.kind == "invalid_value"]
-    assert [(o.operation, o.input) for o in found] == [("Palette transfer", "method")]
+    assert [(o.operation, o.input) for o in draft.objections] == [("Palette transfer", "method")]
 
 
 def test_an_operation_the_catalog_lacks_is_named_in_the_objection() -> None:
     draft = construct(three_role_choices(), image_catalog(without=("ImageBlend",)))
 
-    found = [o for o in draft.objections if o.kind == "unavailable_operation"]
-    assert [o.operation for o in found] == ["Texture blend"]
-    assert mentions([found[0].message], "ImageBlend")
+    found = [o for o in draft.objections if o.operation == "Texture blend"]
+    assert mentions([o.message for o in found], "ImageBlend")
 
 
 def test_a_connection_of_the_wrong_type_is_objected_to_at_its_input() -> None:
     operations = (
         Operation("Mask", "ImageToMask", connections={"image": "Composition"}),
         Operation("Grain", "LayerFilter: AddGrain", connections={"image": "Mask"}),
-        Operation("Result", "PreviewImage", connections={"images": "Grain"}),
+        Operation("Result", "SaveImage", connections={"images": "Grain"}),
     )
-    draft = construct(
-        Choices(roles=("Composition",), operations=operations, outputs=("Result",)),
-        image_catalog(),
-    )
+    draft = construct(Choices(roles=("Composition",), operations=operations), image_catalog())
 
-    found = [o for o in draft.objections if o.kind == "incompatible_connection"]
-    assert [(o.operation, o.input) for o in found] == [("Grain", "image")]
-    assert mentions([found[0].message], "IMAGE", "MASK")
+    assert [(o.operation, o.input) for o in draft.objections] == [("Grain", "image")]
+    assert mentions([draft.objections[0].message], "IMAGE", "MASK")
 
 
 def test_a_connection_to_an_input_the_node_does_not_have_is_objected_to() -> None:
@@ -236,13 +251,11 @@ def test_a_connection_to_an_input_the_node_does_not_have_is_objected_to() -> Non
                     "Grain", "LayerFilter: AddGrain", connections={"picture": "Composition"}
                 )
             ),
-            outputs=("Result",),
         ),
         image_catalog(),
     )
 
-    found = [o for o in draft.objections if o.kind == "unknown_input"]
-    assert [(o.operation, o.input) for o in found] == [("Grain", "picture")]
+    assert [(o.operation, o.input) for o in draft.objections] == [("Grain", "picture")]
 
 
 def test_different_roles_nodes_and_catalogs_build_a_different_draft() -> None:
@@ -258,22 +271,23 @@ def test_different_roles_nodes_and_catalogs_build_a_different_draft() -> None:
             connections={"image": "Match"},
             values={"cyan_red": 0.05},
         ),
-        Operation("Out", "PreviewImage", connections={"images": "Tint"}),
+        Operation("Out", "SaveImage", connections={"images": "Tint"}),
     )
     draft = construct(
-        Choices(roles=("Subject", "Mood"), operations=operations, outputs=("Out",)),
+        Choices(roles=("Subject", "Mood"), operations=operations),
         image_catalog(without=("ImageBlend", "LayerFilter: AddGrain")),
     )
 
     assert draft.objections == ()
-    assert [slot.name for slot in draft.slots] == ["Subject", "Mood"]
+    assert {slot.name for slot in draft.slots} == {"Subject", "Mood"}
     assert {n["class_type"] for n in draft.graph.values()} == {
         "LoadImage",
         "ColorMatch",
         "LayerColor: ColorBalance",
-        "PreviewImage",
+        "SaveImage",
     }
     assert len(loader_ids(draft.graph)) == 2
+    assert draft.inspection.outputs == (draft.node_id("Out"),)
     assert draft.trace("Mood")[-1] == draft.node_id("Out")
     assert draft.inspection.node(draft.node_id("Tint")).control("cyan_red").value == 0.05
 

@@ -78,22 +78,32 @@ COLOR_BALANCE = _node(
 IMAGE_TO_MASK = _node(
     "ImageToMask", ("MASK",), _image("image"), _combo("channel", ("red", "green", "blue"))
 )
-PREVIEW_IMAGE = _node("PreviewImage", (), _image("images"))
+SAVE_IMAGE = _node(
+    "SaveImage",
+    (),
+    _image("images"),
+    InputSpec(name="filename_prefix", kind="widget", type="STRING", default="ComfyUI"),
+)
+
+
+NODES = (LOAD_IMAGE, COLOR_MATCH, IMAGE_BLEND, ADD_GRAIN, COLOR_BALANCE, IMAGE_TO_MASK, SAVE_IMAGE)
 
 
 def image_catalog(*, without: tuple[str, ...] = ()) -> FakeCatalogSource:
-    nodes = (
-        LOAD_IMAGE,
-        COLOR_MATCH,
-        IMAGE_BLEND,
-        ADD_GRAIN,
-        COLOR_BALANCE,
-        IMAGE_TO_MASK,
-        PREVIEW_IMAGE,
-    )
     return FakeCatalogSource(
-        NodeCatalog(nodes={n.class_type: n for n in nodes if n.class_type not in without})
+        NodeCatalog(nodes={n.class_type: n for n in NODES if n.class_type not in without})
     )
+
+
+def unfilled(graph: ApiWorkflow) -> list[tuple[str, str]]:
+    """`(node id, input name)` of each input the catalog requires that the graph leaves absent."""
+    specs = {n.class_type: n for n in NODES}
+    return [
+        (node_id, spec.name)
+        for node_id, node in graph.items()
+        for spec in specs[node["class_type"]].inputs
+        if spec.required and spec.name not in node["inputs"]
+    ]
 
 
 def links(node: dict[str, Any]) -> Iterator[tuple[str, str, int]]:
