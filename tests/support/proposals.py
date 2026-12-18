@@ -38,7 +38,8 @@ def bind_reference(target: Path, node_id: str = "10") -> None:
 
 def commit_parent(target: Path) -> str:
     """Commit the target's files as the measured parent; return its revision."""
-    commit_all(target)
+    if git(target, "status", "--porcelain"):  # an unchanged target is already its own parent
+        commit_all(target)
     return git(target, "rev-parse", "HEAD")
 
 
