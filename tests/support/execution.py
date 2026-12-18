@@ -225,11 +225,14 @@ def _render(graph: Mapping[str, Any]) -> bytes:
     return png_bytes(8, 4, (digest[0], digest[1], digest[2]))
 
 
-def tint_target(tmp_path: Path, *, reference: bool = True, savers: int = 1) -> Path:
+def tint_target(
+    tmp_path: Path, *, reference: bool = True, savers: int = 1, tracked: bool = True
+) -> Path:
     """The recorded text-to-image graph with an available checkpoint, a tint node between the
     decoder and the saver (strength 0, so no tint yet) and, unless `reference` is false, one
     bound reference image. Without it the target is goal-free: it has no `goal.yaml`. With
-    `savers` of 2 the tinted image is also saved by a second node, "12"."""
+    `savers` of 2 the tinted image is also saved by a second node, "12". With `tracked` false
+    the bound image sits in the project but was never added to Git."""
     target = recorded_target(tmp_path)
     use_available_checkpoint(target)
     add_node(target, "20", "ImageTint", {"strength": 0.0, "colour": "#ff0000"})
@@ -246,11 +249,14 @@ def tint_target(tmp_path: Path, *, reference: bool = True, savers: int = 1) -> P
     if reference:
         add_image_loader(target, "11")
         declare_slots(target, ("subject", "11"))
-        place_image(target)
+        if tracked:
+            place_image(target)
         write_bindings(target, ("subject", "input/ref.png", "the subject to match"))
     else:
         (target / "goal.yaml").unlink()
     commit_parent(target)
+    if reference and not tracked:
+        place_image(target)
     return target
 
 
@@ -363,9 +369,10 @@ class Driver:
         *,
         reference: bool = True,
         savers: int = 1,
+        tracked: bool = True,
     ) -> None:
         self.savers = savers
-        self.target = tint_target(tmp_path, reference=reference, savers=savers)
+        self.target = tint_target(tmp_path, reference=reference, savers=savers, tracked=tracked)
         self.store = tmp_path / "store"
         self.service = service or ScriptedComfy()
 
