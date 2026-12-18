@@ -24,6 +24,8 @@ CLASS_TYPES = (
     "VAEDecode",
     "VAEDecodeTiled",
 )
+SEED_MAXIMUM = 18446744073709552000
+"""The `KSampler` seed maximum as the recording writes it; `float` rounds it to 2**64."""
 CHECKPOINT_CHOICES = (
     "Illustrious-XL-v2.0.safetensors",
     "ltx-2-19b-dev-fp8.safetensors",

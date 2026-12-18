@@ -26,6 +26,7 @@ from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.goal import GOAL_FILE
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.platform_schemas import PlatformPolicy
+from comfy_opt.core.policy import POLICY_FILE
 from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE
 from comfy_opt.core.workflow_format import ApiWorkflow
 
@@ -52,7 +53,7 @@ _UNCHECKABLE_POLICY = (
     "Submit it again unchanged."
 )
 _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
-_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, BINDINGS_FILE)
+_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, BINDINGS_FILE, POLICY_FILE)
 _Pair = tuple[str, str]
 
 
@@ -65,7 +66,7 @@ def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | Non
     try:
         with tempfile.TemporaryDirectory(prefix="comfy-opt-parent-") as scratch:
             parent_dir = Path(scratch)
-            _export_parent(worktree, parent_dir)
+            export_parent(worktree, parent_dir)
             parent_graph = assemble_target(parent_dir)
             bound = _bound_nodes(parent_dir)
     except (ComfyOptError, OSError):
@@ -121,15 +122,24 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def _export_parent(worktree: Path, destination: Path) -> None:
-    """Write the workflow files of `HEAD` under `destination`, the surface files included."""
+def head_revision(worktree: Path) -> str:
+    return _git(worktree, "rev-parse", "HEAD").decode().strip()
+
+
+def committed_bytes(worktree: Path, name: str) -> bytes:
+    """The content of `name` at `HEAD`; `git_failed` when `HEAD` has no such file."""
+    return _git(worktree, "show", f"HEAD:{name}")
+
+
+def export_parent(worktree: Path, destination: Path) -> None:
+    """Write the workflow and policy files of `HEAD` under `destination`, surfaces included."""
     listing = _git(worktree, "ls-tree", "-r", "--name-only", "-z", "HEAD")
     for name in listing.decode("utf-8", "replace").split("\0"):
         in_surfaces = name.startswith(f"{SURFACES_DIR}/") and name.endswith(".yaml")
         if name in _WORKFLOW_FILES or in_surfaces:
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(_git(worktree, "show", f"HEAD:{name}"))
+            target.write_bytes(committed_bytes(worktree, name))
 
 
 def _git(worktree: Path, *arguments: str) -> bytes:

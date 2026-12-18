@@ -1,25 +1,36 @@
 """Inspect an accepted workflow version and prepare a proposed change to it, before any render.
 
-Interface only: the behavior is specified by `tests/test_inspect_version.py`,
-`tests/test_prepare_change.py` and `tests/test_catalog_facts.py`.
-
 A version is a target's committed files; a proposal is its uncommitted edit, as the Check hook
-receives it. Both a person and a scripted search call `prepare_change` with the platform policy
-that grants them freezes and scope (`tuning.frozen`, `tuning.scope.nodes`), so they see the same
-difference and objections. `catalog` facts reach `InputSpec` and `NodeSpec` through the facade's
-single `node_info` parser. Unavailable resources and missing images are blockers: they leave the
-candidate inspectable and never alter it.
+receives it. Inspection reads only the committed files and bytes, so an uncommitted edit is never
+attributed to the version. `inspect_graph` describes any assembled graph against a catalog source
+and is the helper preparation reuses for the candidate; `inspect_version` adds what only the
+committed files know (pins, freezes, image bindings). Both return blockers instead of raising:
+unavailable resources, missing images and failed discovery leave the version inspectable and never
+alter it. `prepare_change` is specified by `tests/test_prepare_change.py` and not yet implemented.
+`catalog` facts reach `InputSpec` and `NodeSpec` through the facade's single `node_info` parser.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+import tempfile
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from comfy_opt.core.catalog import CatalogSource
+from comfy_opt.core.assembler import assemble_with_pins, expected_outputs
+from comfy_opt.core.bindings import Bindings, image_exists, load_bindings
+from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
+from comfy_opt.core.decomposition import is_connection
+from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.goal import InputSlot
+from comfy_opt.core.goal_files import load_optional_goal
+from comfy_opt.core.policy import load_freezes
+from comfy_opt.core.seeds import detect_seed_identities
+from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.proposal_check import committed_bytes, export_parent, head_revision
 
 type BlockerKind = Literal["missing_image", "missing_resource", "discovery_failed"]
 type ChangeKind = Literal["added", "removed", "changed"]
@@ -45,9 +56,10 @@ class Control(_Value):
     value: Any
     type: str | None
     default: Any
-    minimum: float | None
-    maximum: float | None
+    minimum: int | float | None
+    maximum: int | float | None
     choices: tuple[str, ...] | None
+    description: str | None
     seed: bool
     frozen: bool
     pinned: bool
@@ -56,11 +68,12 @@ class Control(_Value):
 class InspectedNode(_Value):
     node_id: str
     class_type: str
+    description: str | None
     controls: tuple[Control, ...]
     links: tuple[Link, ...]
 
     def control(self, name: str) -> Control:
-        raise NotImplementedError
+        return next(c for c in self.controls if c.name == name)
 
 
 class Blocker(_Value):
@@ -79,10 +92,12 @@ class Inspection(_Value):
     outputs: tuple[str, ...]
     blockers: tuple[Blocker, ...]
     inputs: Mapping[str, str]
-    """Bound slot name to the sha256 of its image: the input identities a review saw."""
+    """Bound slot name to the sha256 of its committed image: the input identities a review saw."""
+    purposes: Mapping[str, str]
+    """Bound slot name to the purpose its binding states."""
 
     def node(self, node_id: str) -> InspectedNode:
-        raise NotImplementedError
+        return next(n for n in self.nodes if n.node_id == node_id)
 
 
 class NodeChange(_Value):
@@ -133,8 +148,155 @@ class Candidate(_Value):
         raise NotImplementedError
 
 
+_NO_FACTS = InputSpec(name="", kind="widget")
+_Pair = tuple[str, str]
+
+
 def inspect_version(target: Path, source: CatalogSource) -> Inspection:
-    raise NotImplementedError
+    """The committed version of `target`, with `source`'s facts about its nodes.
+
+    No `goal.yaml` means no pins and no image slots. A malformed committed file raises.
+    """
+    revision = head_revision(target)
+    with tempfile.TemporaryDirectory(prefix="comfy-opt-version-") as scratch:
+        base = Path(scratch)
+        export_parent(target, base)
+        goal = load_optional_goal(base)
+        pins = goal.pinned_inputs if goal else ()
+        graph = assemble_with_pins(base, pins)
+        frozen = {(entry.node_id, entry.key) for entry in load_freezes(base)}
+        bindings = load_bindings(base)
+    inspection = inspect_graph(
+        graph,
+        source,
+        revision=revision,
+        frozen=frozen,
+        pinned={(pin.node_id, pin.key) for pin in pins},
+    )
+    blockers, inputs, purposes = _images(target, goal.input_slots if goal else (), bindings)
+    return inspection.model_copy(
+        update={
+            "blockers": (*inspection.blockers, *blockers),
+            "inputs": inputs,
+            "purposes": purposes,
+        }
+    )
+
+
+def inspect_graph(
+    graph: ApiWorkflow,
+    source: CatalogSource,
+    *,
+    revision: str,
+    frozen: Collection[_Pair] = (),
+    pinned: Collection[_Pair] = (),
+) -> Inspection:
+    """What `source` says about `graph`'s nodes, as (node id, key) facts the caller supplies.
+
+    A failed discovery is the blocker `discovery_failed`, and no resource is then judged. Image
+    inputs are the caller's: the result has none and no image blockers.
+    """
+    blockers: list[Blocker] = []
+    catalog: NodeCatalog | None = None
+    try:
+        catalog = source.node_catalog({node["class_type"] for node in graph.values()})
+    except ComfyOptError:
+        blockers.append(Blocker(kind="discovery_failed"))
+    seeds = set(detect_seed_identities(graph, catalog)[0])
+    nodes: list[InspectedNode] = []
+    for node_id, node in graph.items():
+        spec = catalog.nodes.get(node["class_type"]) if catalog else None
+        facts = {i.name: i for i in spec.inputs} if spec else {}
+        controls: list[Control] = []
+        links: list[Link] = []
+        for name, value in node["inputs"].items():
+            fact = facts.get(name, _NO_FACTS)
+            if is_connection(value):
+                links.append(
+                    Link(name=name, source_node=value[0], source_slot=value[1], type=fact.type)
+                )
+                continue
+            controls.append(
+                Control(
+                    name=name,
+                    value=value,
+                    type=fact.type,
+                    default=fact.default,
+                    minimum=fact.minimum,
+                    maximum=fact.maximum,
+                    choices=fact.choices,
+                    description=fact.description,
+                    seed=(node_id, name) in seeds,
+                    frozen=(node_id, name) in frozen,
+                    pinned=(node_id, name) in pinned,
+                )
+            )
+            if fact.choices is not None and isinstance(value, str) and value not in fact.choices:
+                blockers.append(
+                    Blocker(
+                        kind="missing_resource",
+                        node_id=node_id,
+                        key=name,
+                        alternatives=fact.choices,
+                    )
+                )
+        nodes.append(
+            InspectedNode(
+                node_id=node_id,
+                class_type=node["class_type"],
+                description=spec.description if spec else None,
+                controls=tuple(controls),
+                links=tuple(links),
+            )
+        )
+    return Inspection(
+        revision=revision,
+        nodes=tuple(nodes),
+        outputs=expected_outputs(graph),
+        blockers=tuple(blockers),
+        inputs={},
+        purposes={},
+    )
+
+
+def _images(
+    target: Path, slots: tuple[InputSlot, ...], bindings: Bindings
+) -> tuple[list[Blocker], dict[str, str], dict[str, str]]:
+    """Blockers for slots without a usable image, and the identity and purpose of the others."""
+    declared = {slot.name for slot in slots}
+    for binding in bindings.entries:
+        if binding.slot not in declared:
+            raise ComfyOptError(
+                "invalid_bindings",
+                f"binding for slot {binding.slot!r} names no declared input slot",
+                {"slot": binding.slot},
+            )
+    bound = {entry.slot: entry for entry in bindings.entries}
+    blockers: list[Blocker] = []
+    inputs: dict[str, str] = {}
+    purposes: dict[str, str] = {}
+    for slot in slots:
+        entry = bound.get(slot.name)
+        content = _committed_image(target, entry.image) if entry else None
+        if entry:
+            purposes[slot.name] = entry.purpose
+        if content is None:
+            blockers.append(Blocker(kind="missing_image", node_id=slot.node_id, slot=slot.name))
+        else:
+            inputs[slot.name] = hashlib.sha256(content).hexdigest()
+    return blockers, inputs, purposes
+
+
+def _committed_image(target: Path, image: str) -> bytes | None:
+    """The committed bytes of `image`, only while the checkout still holds exactly those bytes:
+    a run uploads the checkout's file, so a deleted or edited one is not the version's image."""
+    try:
+        committed = committed_bytes(target, image)
+    except ComfyOptError:
+        return None
+    if not image_exists(target, image) or (target / image).read_bytes() != committed:
+        return None
+    return committed
 
 
 def prepare_change(

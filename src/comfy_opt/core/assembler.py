@@ -61,17 +61,22 @@ def _apply_pins(graph: ApiWorkflow, pins: tuple[PinnedInput, ...]) -> None:
         node["inputs"][pin.key] = pin.value
 
 
-def assemble_target(target: Path) -> ApiWorkflow:
-    """The API graph for `target`'s current files.
+def assemble_with_pins(target: Path, pins: tuple[PinnedInput, ...]) -> ApiWorkflow:
+    """The API graph for `target`'s template and surfaces with `pins` applied.
 
-    Merges every `surfaces/*.yaml` value into `template.json` by node ID, then applies each goal
-    pin. Output is a pure function of the files, so unchanged files give a byte-identical graph.
-    A surface entry naming a missing node or a connection input raises `invalid_template`.
+    Merges every `surfaces/*.yaml` value into `template.json` by node ID, then applies each pin.
+    Output is a pure function of the files and pins, so unchanged files give a byte-identical
+    graph. A surface entry naming a missing node or a connection input raises `invalid_template`.
     """
     graph = read_template(target)
     _merge_surfaces(target, graph)
-    _apply_pins(graph, load_goal(target).pinned_inputs)
+    _apply_pins(graph, pins)
     return graph
+
+
+def assemble_target(target: Path) -> ApiWorkflow:
+    """The API graph for `target`'s current files, pinned by its `goal.yaml`."""
+    return assemble_with_pins(target, load_goal(target).pinned_inputs)
 
 
 def graph_sha256(graph: Mapping[str, object]) -> str:

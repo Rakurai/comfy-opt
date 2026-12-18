@@ -19,8 +19,8 @@ from tests.support.directed import (
     use_available_checkpoint,
 )
 from tests.support.fakes import UnreachableSource
-from tests.support.proposals import commit_parent, freeze
-from tests.support.recorded import CHECKPOINT_CHOICES, recorded_source
+from tests.support.proposals import commit_parent, freeze, set_surface
+from tests.support.recorded import CHECKPOINT_CHOICES, SEED_MAXIMUM, recorded_source
 from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -48,6 +48,15 @@ def test_a_node_shows_its_typed_connections_and_its_controls_with_their_facts(
     assert inspection.node("3").control("seed").seed is True
     assert inspection.node("3").control("cfg").seed is False
     assert inspection.outputs == ("9",)
+
+
+def test_the_recorded_seed_maximum_survives_the_catalog_and_inspection_exactly(
+    target: Path,
+) -> None:
+    seed = inspect_version(target, recorded_source()).node("3").control("seed")
+
+    assert seed.maximum == SEED_MAXIMUM
+    assert isinstance(seed.maximum, int)  # a float field would give 18446744073709551616
 
 
 def test_an_unavailable_checkpoint_is_a_missing_resource_with_the_installed_alternatives(
@@ -117,3 +126,14 @@ def test_pins_freezes_and_effective_values_are_shown_independent_of_assessment_s
 
     assert inspection.node("3").control("cfg").frozen is True
     assert inspection.node("3").control("steps").frozen is False
+
+
+def test_a_committed_version_ignores_uncommitted_edits_and_needs_no_goal(target: Path) -> None:
+    (target / "goal.yaml").unlink()
+    commit_parent(target)
+    set_surface(target, "sampler.yaml", "3", steps=99)
+
+    inspection = inspect_version(target, recorded_source())
+
+    assert inspection.node("3").control("steps").value == 20
+    assert inspection.inputs == {}

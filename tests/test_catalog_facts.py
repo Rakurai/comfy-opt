@@ -6,7 +6,7 @@ defines `VAEDecodeTiled` with four value inputs, and `CheckpointLoaderSimple` wi
 
 from __future__ import annotations
 
-from tests.support.recorded import CHECKPOINT_CHOICES, recorded_catalog
+from tests.support.recorded import CHECKPOINT_CHOICES, SEED_MAXIMUM, recorded_catalog
 
 
 def test_a_link_input_carries_its_port_type_and_a_node_its_output_types() -> None:
@@ -33,3 +33,10 @@ def test_a_choice_input_lists_the_installed_resources() -> None:
     (checkpoint,) = recorded_catalog().nodes["CheckpointLoaderSimple"].inputs
 
     assert checkpoint.choices == CHECKPOINT_CHOICES
+
+
+def test_an_integer_bound_keeps_the_exact_value_the_server_declared() -> None:
+    seed = {spec.name: spec for spec in recorded_catalog().nodes["KSampler"].inputs}["seed"]
+
+    assert seed.maximum == SEED_MAXIMUM
+    assert isinstance(seed.maximum, int)

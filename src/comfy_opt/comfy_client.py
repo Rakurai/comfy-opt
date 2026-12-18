@@ -660,7 +660,7 @@ def _output_types(declared: Any) -> tuple[str, ...]:
     return ()
 
 
-def _number(value: Any) -> float | None:
+def _number(value: Any) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value

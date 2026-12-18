@@ -95,6 +95,13 @@ def parse_policy(document: Mapping[str, Any]) -> Policy:
     return Policy(primary_metric=metric, freezes=_freezes(document))
 
 
+def load_freezes(directory: Path) -> tuple[FreezeEntry, ...]:
+    """The freezes in `clo/policy.yaml` whatever its objective says; no file freezes nothing."""
+    if not (directory / POLICY_FILE).exists():
+        return ()
+    return _freezes(read_mapping(directory / POLICY_FILE, "invalid_policy", POLICY_FILE))
+
+
 def load_policy(directory: Path) -> Policy:
     """Read and validate `clo/policy.yaml` under `directory`."""
     return parse_policy(read_mapping(directory / POLICY_FILE, "invalid_policy", POLICY_FILE))

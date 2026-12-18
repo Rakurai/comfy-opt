@@ -16,3 +16,10 @@ def load_goal(directory: Path) -> Goal:
             "goal_not_found", f"{GOAL_FILE}: not found in {directory}", {"file": GOAL_FILE}
         )
     return parse_goal(read_mapping(path, "invalid_goal", GOAL_FILE))
+
+
+def load_optional_goal(directory: Path) -> Goal | None:
+    """The goal under `directory`, `None` without a `goal.yaml`; a malformed one raises."""
+    if not os.path.lexists(directory / GOAL_FILE):
+        return None
+    return load_goal(directory)
