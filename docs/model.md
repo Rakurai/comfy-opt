@@ -38,7 +38,7 @@ An iteration is comparable when no iteration-level fault was recorded and at lea
 
 ## Standalone evaluation runs
 
-One `clo evaluate` call is one run: the plugin runner collects evidence from one replica, then the plugin evaluator scores it and writes the manifest. Optimus passes no output directory and no run identity to `clo evaluate`, so comfy-opt supplies both.
+Each `clo evaluate` call creates one run. The runner collects the configured batch of seed replicas, using one replica when no seed is drawn. The evaluator scores the batch and writes one manifest. Optimus passes no output directory and no run identity to `clo evaluate`, so comfy-opt supplies both.
 
 **Run identity.** A run id is 1 to 64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit. A consumer that must know the id before the run ends supplies it in the environment variable `COMFY_OPT_RUN_ID`; otherwise comfy-opt mints one that sorts by start time. The id is claimed by creating the run directory, which fails when it already exists, so a reused id is refused without touching the first run, and a malformed one is refused before anything is written. The evaluation's `details` report the id and the run directory. Iteration runs under `clo optimize` pass an output directory and are described under Iteration runs.
 
