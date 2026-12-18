@@ -1,0 +1,211 @@
+"""Preparing a proposed change to the recorded workflow: its complete difference and objections.
+
+The proposal is the target's uncommitted edit against its committed base, as the adapter's Check
+hook receives it. A person's request and a scripted search's differ only in who supplies the
+platform policy (freezes and granted scope), so both go through the same preparation.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from comfy_opt.change import inspect_version, prepare_change
+from tests.support.checks import edit_surface, write_bindings, write_goal
+from tests.support.directed import (
+    TILED_DEFAULTS,
+    recorded_target,
+    replace_decoder_with_tiled,
+    source_with_image_loader,
+    two_image_slots_one_bound,
+    use_available_checkpoint,
+)
+from tests.support.proposals import (
+    commit_parent,
+    edit_template,
+    freeze,
+    mentions,
+    objections,
+    set_surface,
+)
+from tests.support.recorded import CHECKPOINT_CHOICES, recorded_source
+from tests.support.targets import git
+
+pytestmark = pytest.mark.usefixtures("isolated_git")
+
+NINE_LINKS = {
+    ("6", "clip"), ("7", "clip"),
+    ("3", "model"), ("3", "positive"), ("3", "negative"), ("3", "latent_image"),
+    ("8", "samples"), ("8", "vae"), ("9", "images"),
+}
+
+
+@pytest.fixture
+def target(tmp_path: Path) -> Path:
+    return recorded_target(tmp_path)
+
+
+def scope(*nodes: str) -> dict[str, Any]:
+    return {"tuning": {"scope": {"nodes": list(nodes)}}}
+
+
+# The recorded structural example
+
+
+def test_the_tiled_decoder_shows_its_class_its_four_new_controls_and_nine_kept_links(
+    target: Path,
+) -> None:
+    replace_decoder_with_tiled(target)
+
+    candidate = prepare_change(target, recorded_source(), platform_policy=scope("8"))
+
+    difference = candidate.difference
+    assert candidate.base == git(target, "rev-parse", "HEAD")
+    assert candidate.objections == ()
+    assert [(c.node_id, c.before, c.after) for c in difference.nodes] == [
+        ("8", "VAEDecode", "VAEDecodeTiled")
+    ]
+    assert {(c.node_id, c.key, c.kind, c.after) for c in difference.controls} == {
+        ("8", key, "added", value) for key, value in TILED_DEFAULTS.items()
+    }
+    assert difference.links == ()
+    assert {(link.node_id, link.key) for link in difference.preserved_links} == NINE_LINKS
+
+
+def test_the_unavailable_checkpoint_blocks_execution_but_not_review_and_is_never_replaced(
+    target: Path,
+) -> None:
+    replace_decoder_with_tiled(target)
+
+    candidate = prepare_change(target, recorded_source(), platform_policy=scope("8"))
+
+    (blocker,) = candidate.blockers
+    assert (blocker.kind, blocker.node_id, blocker.alternatives) == (
+        "missing_resource", "4", CHECKPOINT_CHOICES,
+    )
+    assert candidate.ready is False
+    assert not [c for c in candidate.difference.controls if c.node_id == "4"]
+
+
+def test_the_same_change_on_an_available_checkpoint_is_ready(target: Path) -> None:
+    use_available_checkpoint(target)
+    replace_decoder_with_tiled(target)
+
+    candidate = prepare_change(target, recorded_source(), platform_policy=scope("8"))
+
+    assert candidate.blockers == () and candidate.objections == ()
+    assert candidate.ready is True
+
+
+def test_a_direct_setting_change_is_the_only_difference(target: Path) -> None:
+    set_surface(target, "sampler.yaml", "3", cfg=6.5)
+
+    candidate = prepare_change(target, recorded_source(), platform_policy=scope("3"))
+
+    changes = candidate.difference.controls
+    assert [(c.node_id, c.key, c.kind, c.before, c.after) for c in changes] == [
+        ("3", "cfg", "changed", 8, 6.5)
+    ]
+    assert candidate.difference.nodes == () and candidate.difference.links == ()
+    assert len(candidate.difference.preserved_links) == 9
+
+
+# One request, either driver
+
+
+@pytest.mark.parametrize(
+    "propose",
+    [
+        pytest.param(lambda t: set_surface(t, "sampler.yaml", "3", steps=30), id="out_of_scope"),
+        pytest.param(lambda t: edit_template(t, lambda g: g.pop("8")), id="removed_decoder"),
+        pytest.param(lambda t: set_surface(t, "sampler.yaml", "3", cfg=5), id="frozen"),
+    ],
+)
+def test_a_person_and_a_scripted_search_get_the_same_objections(target: Path, propose: Any) -> None:
+    freeze(target, ("3", "cfg"))
+    commit_parent(target)
+    propose(target)
+    policy = {"tuning": {**scope("8", "9")["tuning"], "frozen": [{"node_id": "3", "key": "cfg"}]}}
+
+    directed = prepare_change(target, recorded_source(), platform_policy=policy).objections
+    searched = tuple(objections(target, platform_policy=policy))
+
+    assert directed == searched
+    assert directed
+
+
+# Objections
+
+
+def test_an_edit_outside_the_granted_scope_is_refused_by_node_and_key_without_its_value(
+    target: Path,
+) -> None:
+    set_surface(target, "sampler.yaml", "3", steps=31)
+
+    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+
+    (message,) = mentions(found, "3", "steps", "scope")
+    assert "31" not in message
+
+
+def test_a_proposal_cannot_widen_its_scope_by_pinning_an_input_in_the_goal(target: Path) -> None:
+    write_goal(target, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 3}])
+
+    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+
+    assert mentions(found, "3", "cfg", "scope")
+
+
+def test_removing_a_node_that_another_still_reads_is_a_dangling_edge(target: Path) -> None:
+    edit_template(target, lambda graph: graph.pop("8"))
+
+    found = prepare_change(target, recorded_source(), platform_policy=scope("8", "9")).objections
+
+    assert mentions(found, "9", "images", "missing node")
+
+
+def test_a_link_to_the_wrong_port_type_is_refused_with_both_types(target: Path) -> None:
+    edit_template(target, lambda graph: graph["8"]["inputs"].update(samples=["4", 0]))
+
+    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+
+    assert mentions(found, "8", "samples", "LATENT", "MODEL")
+
+
+def test_a_node_class_the_catalog_lacks_is_refused(target: Path) -> None:
+    edit_template(target, lambda graph: graph["8"].update(class_type="VAEDecodeNoSuch"))
+
+    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+
+    assert mentions(found, "8", "VAEDecodeNoSuch")
+
+
+def test_a_bound_input_changed_after_review_is_stale(target: Path) -> None:
+    use_available_checkpoint(target)
+    two_image_slots_one_bound(target)
+    reviewed = inspect_version(target, source_with_image_loader()).inputs
+    (target / "input" / "ref.png").write_bytes(b"replaced after review")
+    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update(cfg=6))
+
+    found = prepare_change(
+        target, source_with_image_loader(), platform_policy=scope("3"), inputs=reviewed
+    ).objections
+
+    (message,) = mentions(found, "subject", "stale")
+    assert "replaced after review" not in message
+
+
+def test_a_proposal_cannot_rewrite_its_own_bindings_or_permissions(target: Path) -> None:
+    use_available_checkpoint(target)
+    freeze(target, ("3", "cfg"))
+    two_image_slots_one_bound(target)
+    write_bindings(target, ("subject", "input/other.png", "a different subject"))
+    (target / "clo" / "policy.yaml").write_text("objective:\n  primary_metric: score\n")
+
+    found = prepare_change(
+        target, source_with_image_loader(), platform_policy=scope("8")
+    ).objections
+
+    assert mentions(found, "bindings.yaml") and mentions(found, "clo/policy.yaml")
