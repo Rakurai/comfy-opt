@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.models.evaluation import RunnerOutput
+from clo.models.evaluation import ExecutionConfig, RunnerOutput
 
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.evaluator import evaluate_run
@@ -73,7 +73,9 @@ def test_the_adapter_passes_the_manifest_threshold_to_the_evaluator(
         exit_code=0, stdout=evidence.logs, stderr=None, artifacts=evidence.to_artifacts()
     )
 
-    result = make_adapter().evaluate(output, target, optimus_context(target).manifest)
+    config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
+
+    result = make_adapter().evaluate(output, target, optimus_context(target).manifest, config)
 
     assert seen["bimodality_threshold"] == 0.2
     assert result.details["instability"]["bimodal"] is True

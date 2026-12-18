@@ -2,28 +2,27 @@
 
 `clo evaluate` (through the adapter) and `comfy-opt rescore` each claim a run under the target's
 output root and score it with the configured visual analyst. This module owns the output root, the
-run id and its claim, and the analyst selection, so the two callers cannot drift. It imports no
-optimus code.
+run id and its claim, and the analyst selection, so the two callers cannot drift. A caller passes
+the environment it holds: the adapter the recipient's declared values, the rescore command its own
+process environment. This module reads no ambient variable and imports no optimus code.
 """
 
 from __future__ import annotations
 
 import json
-import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
 
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.platform_schemas import PlatformConfig, RoleEndpoint
+from comfy_opt.core.platform_schemas import AnalystEndpoint, PlatformConfig
 from comfy_opt.core.run_files import RunDirectory, mint_run_id, validate_run_id
 from comfy_opt.core.run_record import AnalystSkipped
 from comfy_opt.evaluator import MediaCritic
 from comfy_opt.vision_analyst import ChatVisionAnalyst
 
 DEFAULT_OUTPUT_ROOT = "output"
-RUN_ID_ENV = "COMFY_OPT_RUN_ID"
-ANALYST_TIER = "local"
 
 
 def output_root(plugin_dir: Path, platform: PlatformConfig) -> Path:
@@ -32,12 +31,14 @@ def output_root(plugin_dir: Path, platform: PlatformConfig) -> Path:
     return plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
 
 
-def claim_standalone_run(plugin_dir: Path, platform: PlatformConfig) -> RunDirectory:
-    """Claim a run for a standalone command: the id in `COMFY_OPT_RUN_ID` when set, else a minted
-    one. A malformed id raises `invalid_run_id` and a claimed one `run_id_reused`; nothing is
-    overwritten."""
-    run_id = validate_run_id(os.environ.get(RUN_ID_ENV) or mint_run_id())
-    return RunDirectory.create(output_root(plugin_dir, platform), run_id)
+def claim_standalone_run(
+    plugin_dir: Path, platform: PlatformConfig, run_id: str | None = None
+) -> RunDirectory:
+    """Claim a run for a standalone command: `run_id` when given, else a minted one. A malformed
+    id raises `invalid_run_id` and a claimed one `run_id_reused`; nothing is overwritten."""
+    return RunDirectory.create(
+        output_root(plugin_dir, platform), validate_run_id(run_id or mint_run_id())
+    )
 
 
 def open_analyst_http(timeout_s: float) -> httpx.Client:
@@ -46,15 +47,13 @@ def open_analyst_http(timeout_s: float) -> httpx.Client:
     return httpx.Client(timeout=timeout_s)
 
 
-def analyst_skip(platform: PlatformConfig) -> AnalystSkipped | None:
-    """Why no analyst can run: no `role_endpoints` (`analyst_not_configured`), or an unset or
-    empty key variable on the analyst's tier (`analyst_key_missing`, naming the variable). `None`
-    when one can."""
-    if platform.role_endpoints is None:
+def analyst_skip(platform: PlatformConfig, env: Mapping[str, str]) -> AnalystSkipped | None:
+    """Why no analyst can run: none is configured (`analyst_not_configured`), or its key variable
+    is unset or empty in `env` (`analyst_key_missing`, naming the variable). `None` when one can."""
+    if platform.analyst is None:
         return AnalystSkipped(reason="analyst_not_configured")
-    endpoint: RoleEndpoint = getattr(platform.role_endpoints, ANALYST_TIER)
-    if not os.environ.get(endpoint.api_key_env):
-        return AnalystSkipped(reason="analyst_key_missing", variable=endpoint.api_key_env)
+    if not env.get(platform.analyst.api_key_env):
+        return AnalystSkipped(reason="analyst_key_missing", variable=platform.analyst.api_key_env)
     return None
 
 
@@ -80,15 +79,19 @@ def read_target_platform(target: Path) -> PlatformConfig:
 
 
 def select_analyst(
-    platform: PlatformConfig,
+    platform: PlatformConfig, env: Mapping[str, str]
 ) -> tuple[MediaCritic | AnalystSkipped, httpx.Client | None]:
-    """The analyst the configuration selects, with the HTTP client it owns, or the record of why
-    none runs (`analyst_skip`). The caller closes the client."""
-    skipped = analyst_skip(platform)
+    """The analyst the configuration and `env` select, with the HTTP client it owns, or the record
+    of why none runs (`analyst_skip`). The caller closes the client."""
+    skipped = analyst_skip(platform, env)
     if skipped is not None:
         return skipped, None
-    endpoint: RoleEndpoint = getattr(platform.role_endpoints, ANALYST_TIER)
-    key = os.environ[endpoint.api_key_env]
+    endpoint: AnalystEndpoint = _configured(platform)
     client = open_analyst_http(float(platform.analyst_timeout_s))
-    analyst = ChatVisionAnalyst(endpoint, key, client=client)
+    analyst = ChatVisionAnalyst(endpoint, env[endpoint.api_key_env], client=client)
     return analyst, client
+
+
+def _configured(platform: PlatformConfig) -> AnalystEndpoint:
+    assert platform.analyst is not None  # `analyst_skip` found one
+    return platform.analyst

@@ -1,8 +1,8 @@
 """E8 to E11, E14 (partial) and the degraded-evaluation decision, through `clo evaluate`.
 
-The analyst is role `visual_analyst` on the local tier of `platform_config.role_endpoints`. With
-no endpoint, or an unset or empty key, `clo evaluate` still renders, decodes and measures and
-judges nothing. ComfyUI is a scripted facade and the vision endpoint a fake behind httpx's mock
+The analyst is the optional `platform_config.analyst`. With none, or with its key unset or empty
+for the evaluator, `clo evaluate` still renders, decodes and measures and reports the images
+unjudged. ComfyUI is a scripted facade and the vision endpoint a fake behind httpx's mock
 transport, so nothing leaves the process.
 """
 
@@ -16,18 +16,16 @@ from typing import Any
 import pytest
 
 from tests.support.analyst_endpoint import (
+    ANALYST_KEY,
+    ANALYST_KEY_ENV,
+    ANALYST_MODEL,
     ANALYST_TEXTS,
+    ANALYST_URL,
     FakeAnalystEndpoint,
     configure_analyst,
 )
 from tests.support.checks import fresh_target, write_goal
 from tests.support.goals import axis
-from tests.support.optimize import (
-    LOCAL_KEY,
-    LOCAL_KEY_ENV,
-    LOCAL_MODEL,
-    LOCAL_URL,
-)
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, use
@@ -42,13 +40,13 @@ NO_MISSING = {
     "not_judged": 0,
 }
 # The goal below has two checks (apple required, text forbidden); an unjudged run leaves both
-# unverified, so the result carries those counts and still no axis aggregate or blend.
-UNJUDGED_CHECK_COUNTS = {"checks.required_failed": 0.0, "checks.required_unverified": 2.0}
+# unverified and carries no metric of any kind.
+UNVERIFIED = {"required.apple": "unverified", "forbidden.text": "unverified"}
 
 
 @pytest.fixture
 def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", LOCAL_KEY_ENV):
+    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", ANALYST_KEY_ENV):
         monkeypatch.delenv(name, raising=False)
     target = fresh_target(tmp_path)
     write_goal(
@@ -88,7 +86,7 @@ def outputs_of(manifest: dict[str, Any]) -> list[dict[str, Any]]:
 # No analyst
 
 
-def test_without_role_endpoints_clo_evaluate_renders_measures_and_judges_nothing(
+def test_without_an_analyst_clo_evaluate_renders_measures_and_reports_the_images_unjudged(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = two_images(monkeypatch)
@@ -96,7 +94,10 @@ def test_without_role_endpoints_clo_evaluate_renders_measures_and_judges_nothing
     evaluation, manifest, run_dir = run(target, monkeypatch)
 
     assert len(source.submitted) == 4
-    assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
+    assert evaluation["judgment"] == "unjudged"
+    assert evaluation["aggregate_metrics"] == {}
+    assert evaluation["constraints"] == UNVERIFIED
+    assert evaluation["evidence_ref"] == "evaluations/run-1"
     assert (manifest["state"], manifest["failure"], manifest["aggregates"]) == (
         "complete",
         None,
@@ -121,17 +122,18 @@ def test_an_unset_or_empty_key_skips_the_analyst_and_names_only_the_variable(
     two_images(monkeypatch)
     endpoint = configure_analyst(target, monkeypatch)
     if key is None:
-        monkeypatch.delenv(LOCAL_KEY_ENV)
+        monkeypatch.delenv(ANALYST_KEY_ENV)
     else:
-        monkeypatch.setenv(LOCAL_KEY_ENV, key)
+        monkeypatch.setenv(ANALYST_KEY_ENV, key)
 
     evaluation, manifest, run_dir = run(target, monkeypatch)
 
     assert endpoint.requests == []
-    skipped = {"reason": "analyst_key_missing", "variable": LOCAL_KEY_ENV}
+    skipped = {"reason": "analyst_key_missing", "variable": ANALYST_KEY_ENV}
     assert manifest["analyst_skipped"] == skipped
     assert manifest["state"] == "complete"
-    assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
+    assert evaluation["judgment"] == "unjudged"
+    assert evaluation["aggregate_metrics"] == {}
     assert all(
         o["missing_evidence"] == [{"kind": "analyst_not_configured", "target": None}]
         for o in outputs_of(manifest)
@@ -156,9 +158,9 @@ def test_a_configured_analyst_scores_every_axis_and_detects_every_element_once_p
     evaluation, manifest, run_dir = run(target, monkeypatch)
 
     assert len(endpoint.requests) == 2
-    assert all(url == f"{LOCAL_URL}/chat/completions" for url in endpoint.urls)
-    assert all(h["authorization"] == f"Bearer {LOCAL_KEY}" for h in endpoint.headers)
-    assert all(body["model"] == LOCAL_MODEL for body in endpoint.requests)
+    assert all(url == f"{ANALYST_URL}/chat/completions" for url in endpoint.urls)
+    assert all(h["authorization"] == f"Bearer {ANALYST_KEY}" for h in endpoint.headers)
+    assert all(body["model"] == ANALYST_MODEL for body in endpoint.requests)
     for output in outputs_of(manifest):
         assert output["status"] == "scored"
         assert output["scores"] == {"adherence": 0.8, "realism": 0.4}
@@ -169,16 +171,16 @@ def test_a_configured_analyst_scores_every_axis_and_detects_every_element_once_p
             "realism": 0.4,
             "weighted_blend": 0.7,
             "weighted_blend_std": 0.0,
-            "checks.required_failed": 0.0,
-            "checks.required_unverified": 0.0,
         }
     )
+    assert evaluation["judgment"] is None
+    assert evaluation["constraints"] == {"required.apple": "passed", "forbidden.text": "passed"}
     assert manifest["evaluator"] == {
         "version": "pipeline-1",
         "kind": "pipeline",
         "components": {
             "analyst": "chat-vision",
-            "analyst_model": LOCAL_MODEL,
+            "analyst_model": ANALYST_MODEL,
             "analyst_prompt_version": "analyst-1",
             "metrics": "metrics-1",
         },
@@ -187,7 +189,7 @@ def test_a_configured_analyst_scores_every_axis_and_detects_every_element_once_p
     assert sorted(p.name for p in (run_dir / "analysis").iterdir()) == ["0.json", "1.json"]
 
 
-def test_an_unreachable_analyst_leaves_every_output_unscored_and_the_run_failed(
+def test_an_unreachable_analyst_is_an_unavailable_judgment_not_an_unjudged_success(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     two_images(monkeypatch)
@@ -196,17 +198,22 @@ def test_an_unreachable_analyst_leaves_every_output_unscored_and_the_run_failed(
     )
     waits: list[float] = []
     monkeypatch.setattr(time, "sleep", waits.append)
+    monkeypatch.setenv("COMFY_OPT_RUN_ID", "run-1")
 
-    evaluation, manifest, run_dir = run(target, monkeypatch)
+    result = evaluate(target)
 
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stderr)["code"] in {"NO_MEASUREMENT", "EVALUATOR_FAILED"}
     assert len(endpoint.requests) == 6
     assert waits == [2.0, 4.0, 2.0, 4.0]
+    run_dir = target / "output" / "evaluations" / "run-1"
+    manifest = json.loads((run_dir / "manifest.json").read_text())
     for output in outputs_of(manifest):
         assert output["status"] == "evaluator_failed_with_image"
         assert output["missing_evidence"] == [{"kind": "analyst_unavailable", "target": None}]
+        assert (run_dir / output["file"]).is_file()
     assert manifest["state"] == "failed"
     assert manifest["failure"]["code"] == "evaluator_failed"
-    assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
 
 
 def test_the_result_carries_its_evidence_reference_and_evaluator_version(
@@ -218,8 +225,9 @@ def test_the_result_carries_its_evidence_reference_and_evaluator_version(
     evaluation, _, _ = run(target, monkeypatch, run_id="consumer-7")
 
     assert evaluation["evaluator_version"] == "pipeline-1"
-    assert evaluation["details"]["evaluator_version"] == "pipeline-1"
-    assert evaluation["details"]["evidence_ref"] == "evaluations/consumer-7"
+    assert evaluation["evidence_ref"] == "evaluations/consumer-7"
+    assert "evaluator_version" not in evaluation["details"]
+    assert "evidence_ref" not in evaluation["details"]
 
 
 def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
@@ -237,7 +245,7 @@ def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
         assert text not in numeric
         assert text not in json.dumps(evaluation)
     for record in (numeric, json.dumps(evaluation)):
-        assert LOCAL_KEY not in record
+        assert ANALYST_KEY not in record
 
 
 def test_the_analyst_request_timeout_comes_from_platform_config(

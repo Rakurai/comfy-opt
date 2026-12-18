@@ -85,7 +85,6 @@ def run_evaluation(
     settings: ReplicaSettings,
     *,
     timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
-    raise_when_unreachable: bool = True,
 ) -> RunEvidence:
     """Run `target`'s current state as seed replicas, one after another, and return what happened.
 
@@ -100,9 +99,8 @@ def run_evaluation(
     decoded, the run's failure is the first replica's. The status stays `running` on a clean run
     until the evaluator completes it.
 
-    With `raise_when_unreachable` false, an unreachable probe is returned as evidence with phase
-    `unreachable` instead of raised; the status is marked failed either way. The log capture is
-    the window between a tail read just before the first submission and one after the last run.
+    The log capture is the window between a tail read just before the first submission and one
+    after the last run.
     """
     started = time.monotonic()
     _LOG.info("run %s started", run.run_id)
@@ -117,12 +115,7 @@ def run_evaluation(
     except ComfyOptError as error:
         run.write_status("failed", _fault(error))
         _LOG.warning("run %s failed to start (%s), %.1fs", run.run_id, error.code, _since(started))
-        if raise_when_unreachable:
-            raise
-        return _evidence(
-            run, references=[], failure=_fault(error), logs=None,
-            replicas=[_unrun_replica(0, graph, {})],
-        )  # fmt: skip
+        raise
     plan = plan_seeds(
         graph,
         template,
@@ -213,6 +206,7 @@ def _evidence(
         logs=logs,
         seed_strategy=None if plan is None else SeedStrategy(**plan.strategy.as_mapping()),
         seed_detection=None if plan is None else plan.detection,
+        execution=run.execution,
     )
 
 
