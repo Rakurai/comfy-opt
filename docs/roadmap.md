@@ -14,6 +14,10 @@ As of 18 December 2026, the next image milestone is a directed edit that renders
 3. **Construct and restructure workflows.** Prepare an empty project for three images. Remove one dependency from a later version. Validate the graph, controls, slots and bindings together. Preserve older versions.
 4. **Use the same operations in exploration and Integration.** Add measurements to retained outputs, verify search can use them for the next decision, and adapt a selected effect onto changed Main. Optimus supplies the history and publication checks.
 
+### Joint capability review
+
+Bring the three-input example, a before-and-after dependency trace and one unavailable-node case to the Optimus editor designers. Have comfy-opt demonstrate what the editor must learn from the catalog and which graph changes must be grouped. Ask Optimus to trace the exact version, edit grant, operation receipt and recovery of an uncertain enqueue. Ask the client to reconstruct the change and outcome using only the returned evidence. Record unresolved gaps, then agree a minimum capability set with examples for success, refusal and recovery before choosing signatures.
+
 These are planning dependencies. No new adapter contract or feature implementation is scheduled here.
 
 ## Four proofs
@@ -23,7 +27,7 @@ These are planning dependencies. No new adapter contract or feature implementati
 | Create from empty | Prepare a graph that takes composition, palette and texture from three independent images and exposes adjustable film grain. Show three slots and the control before files are supplied. Explain missing resources. Supply the images and render without a score. Establish the first Main only on acceptance. |
 | Modify without search | Request a subtle red tint. Disable autonomous planning, evaluation and lessons. Show the actual difference, preserved controls and proposed cost. Apply and run once. Reopen the advanced Main and image without an evaluator. Feed the same request from a scripted search through the same domain checks and use a measurement for its next decision. |
 | Regenerate unchanged | Repeat identical settings intentionally. Verify distinct iterations and actual submissions with an empty workflow diff. Reconnect after submission and after publication without repeating either. Add two assessments to one output without overwriting a judgment or rendering again. |
-| Explore and integrate | Fork the three-input revision. Remove Texture on Main while preserving the tint. Let the branch add glass distortion and rain. Adapt only glass onto current two-input Main. Verify the old branch still exposes Texture. Accept the selected Integration candidate and trace both its source and actual base. If Main moved, preserve the result for review. |
+| Explore and integrate | Main 2 has three inputs and the tint. Remove Texture to produce Main 3, then fork from Main 2. Let the branch add glass distortion and rain. Adapt only glass onto current two-input Main. Verify the old branch still exposes Texture. Accept the selected Integration candidate as Main 4 with the tint, glass, two inputs and no rain. Trace both its source and actual base. If Main moved, preserve the result for review. |
 
 ## Independent and later work
 
