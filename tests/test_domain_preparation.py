@@ -581,21 +581,3 @@ def test_a_malformed_workflow_stops_preparation_with_a_fixed_message(tmp_path: P
         harness.prepare(checkout, project, head(project))
 
     assert str(raised.value) == "preparation failed (invalid_template)"
-
-
-def test_the_registered_platform_offers_neither_operation_until_execution_does() -> None:
-    """The engine takes a platform with both operations for directed work. Registering these
-    before execution is wired would make every installed client run an incomplete platform; the
-    child that wires execution replaces this check with the registration of both."""
-    from clo.adapters.base import DomainPlatform, RequestEditor
-    from clo.adapters.registry import load_adapter
-
-    from comfy_opt.adapter import ComfyOptPlatformAdapter
-
-    manifest = Manifest.model_validate({"id": "x", "name": "x", "platform": "comfy-opt"})
-    registered = load_adapter(manifest)
-
-    assert isinstance(registered, ComfyOptPlatformAdapter)
-    assert not isinstance(registered, DomainPlatform | RequestEditor)
-    assert isinstance(DirectedPreparation(), DomainPlatform)
-    assert isinstance(DirectedPreparation(), RequestEditor)
