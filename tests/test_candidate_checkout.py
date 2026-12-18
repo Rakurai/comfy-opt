@@ -1,24 +1,28 @@
 """Writing a reviewed control change into a disposable candidate checkout of the project.
 
-`candidate_checkout` below is the one provisional operation of this slice. Its name, its module
-and the result's `checkout`, `diff` and `candidate` are for the implementation to settle: the
-tests assert what an operator or a scripted search can observe in Git and in the files, and only
-`candidate_checkout` here names the interface. The operation prepares through the same
-`prepare_change` and writes nothing when preparation objects.
+The production operation, `write_change`, writes into a checkout its caller supplies. The
+`candidate_checkout` fixture below plays that caller as the engine does: it creates the detached
+checkout with the installed Git lifecycle, issues the actual Git difference and discards the
+checkout. The tests assert what an operator or a scripted search can observe in Git and in the
+files.
 """
 
 from __future__ import annotations
 
 import copy
-import importlib
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+import subprocess
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+from clo.core.git_ops import worktree_context
 
-from comfy_opt.change import SetControl, prepare_change
+from comfy_opt.change import Candidate, SetControl, prepare_change
+from comfy_opt.control_files import write_change
 from comfy_opt.core.assembler import assemble_with_pins
 from comfy_opt.directed_run import approve, materialize
 from tests.support.checks import write_goal
@@ -38,12 +42,22 @@ pytestmark = pytest.mark.usefixtures("isolated_git")
 CFG_7 = SetControl(node_id="3", key="cfg", value=7)
 
 
-def candidate_checkout(target: Path, source: Any, **request: Any) -> AbstractContextManager[Any]:
+@dataclass(frozen=True)
+class Made:
+    checkout: Path
+    diff: str
+    candidate: Candidate
+
+
+@contextmanager
+def candidate_checkout(target: Path, source: Any, **request: Any) -> Iterator[Made]:
     """A detached checkout of `target`'s committed version holding `request`'s edits as files."""
-    operation = getattr(importlib.import_module("comfy_opt.change"), "candidate_checkout", None)
-    assert operation is not None, "the candidate checkout operation is not provided yet"
-    result: AbstractContextManager[Any] = operation(target, source, **request)
-    return result
+    with worktree_context(target, "HEAD", f"candidate-{uuid.uuid4().hex[:8]}") as checkout:
+        candidate = write_change(checkout, source, **request)
+        diff = subprocess.run(
+            ["git", "-C", str(checkout), "diff", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout
+        yield Made(checkout, diff, candidate)
 
 
 @pytest.fixture
