@@ -1,0 +1,151 @@
+"""Objections to a proposed workflow edit, judged against the measured parent.
+
+A proposal is the worktree's files; the parent is the same files at `HEAD`. What ComfyUI would
+receive for an input is its effective value (goal pin over surface value over template), so a
+frozen or upload-supplied input is compared by effective value, whichever file an edit lands in.
+Objections name the node and key, never a value, and a malformed file is reported by name with a
+fixed sentence. Pure of optimus: the adapter wraps the messages.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from comfy_opt.core.assembler import assemble_target
+from comfy_opt.core.bindings import BINDINGS_FILE, load_bindings
+from comfy_opt.core.child_env import git_environment
+from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.goal import GOAL_FILE
+from comfy_opt.core.goal_files import load_goal
+from comfy_opt.core.platform_schemas import PlatformPolicy
+from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE
+from comfy_opt.core.workflow_format import ApiWorkflow
+
+GUIDANCE = (
+    "The workflow is a ComfyUI graph kept as files. `template.json` holds the API-format graph: "
+    "its nodes, their wiring and their default values. `surfaces/*.yaml` hold per-node value "
+    "overrides keyed by node ID, which ComfyUI receives merged over the template. Change values "
+    "in the surface files, and edit `template.json` only to add, remove or rewire nodes. A "
+    "surface entry may name only a value input the template has, never a connection.\n"
+    "Goal pins in `goal.yaml` override both, so an edit to a pinned input has no effect. Inputs "
+    "frozen by the run's policy must keep their value, wiring included, and a reference image "
+    "bound to an image loader is uploaded in place of that loader's `image` value, so leave it "
+    "alone. Each proposal is checked before it is rendered, and an objection names the node and "
+    "key to correct."
+)
+
+_UNSET = object()
+_SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
+_WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, BINDINGS_FILE)
+_Pair = tuple[str, str]
+
+
+def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | None) -> list[str]:
+    """Every objection to the worktree's files against their state at `HEAD`, in one list."""
+    try:
+        frozen = _frozen(platform_policy)
+    except ValidationError:
+        frozen = ()
+    try:
+        with tempfile.TemporaryDirectory(prefix="comfy-opt-parent-") as scratch:
+            parent_dir = Path(scratch)
+            _export_parent(worktree, parent_dir)
+            parent_graph = assemble_target(parent_dir)
+            bound = _bound_nodes(parent_dir)
+    except (ComfyOptError, OSError):
+        return []  # the parent was measured; a fault reading it is not the proposal's
+    try:
+        graph = assemble_target(worktree)
+        bound |= _bound_nodes(worktree)
+    except ComfyOptError as error:
+        return [_malformed(error)]
+    found: list[str] = []
+    for node_id, key in frozen:
+        if _differs(parent_graph, graph, node_id, key):
+            found.append(
+                f"Input {key} of node {node_id} is frozen by the run's policy and its value or "
+                "wiring changed; restore the parent's setting for it."
+            )
+    for node_id in sorted(bound):
+        if (node_id, "image") not in frozen and _differs(parent_graph, graph, node_id, "image"):
+            found.append(
+                f"Input image of node {node_id} is supplied by its bound reference upload, so "
+                "an edit would be overwritten; restore the parent's setting and keep the binding."
+            )
+    return found
+
+
+def _frozen(platform_policy: Mapping[str, Any] | None) -> tuple[_Pair, ...]:
+    policy = PlatformPolicy.model_validate(dict(platform_policy or {}))
+    return tuple(dict.fromkeys((entry.node_id, entry.key) for entry in policy.tuning.frozen))
+
+
+def _bound_nodes(directory: Path) -> set[str]:
+    """Nodes of the declared input slots that a binding feeds."""
+    bound = {entry.slot for entry in load_bindings(directory).entries}
+    return {slot.node_id for slot in load_goal(directory).input_slots if slot.name in bound}
+
+
+def _effective(graph: ApiWorkflow, node_id: str, key: str) -> Any:
+    node = graph.get(node_id)
+    if node is None or key not in node["inputs"]:
+        return _UNSET
+    return node["inputs"][key]
+
+
+def _differs(parent: ApiWorkflow, proposal: ApiWorkflow, node_id: str, key: str) -> bool:
+    before = _effective(parent, node_id, key)
+    after = _effective(proposal, node_id, key)
+    if before is _UNSET or after is _UNSET:
+        return before is not after
+    return _canonical(before) != _canonical(after)
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _export_parent(worktree: Path, destination: Path) -> None:
+    """Write the workflow files of `HEAD` under `destination`, the surface files included."""
+    listing = _git(worktree, "ls-tree", "-r", "--name-only", "-z", "HEAD")
+    for name in listing.decode("utf-8", "replace").split("\0"):
+        in_surfaces = name.startswith(f"{SURFACES_DIR}/") and name.endswith(".yaml")
+        if name in _WORKFLOW_FILES or in_surfaces:
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(_git(worktree, "show", f"HEAD:{name}"))
+
+
+def _git(worktree: Path, *arguments: str) -> bytes:
+    done = subprocess.run(
+        ["git", "-C", str(worktree), *arguments],
+        capture_output=True,
+        check=False,
+        env=git_environment(),
+    )
+    if done.returncode != 0:
+        raise ComfyOptError("git_failed", f"git {arguments[0]} failed")
+    return done.stdout
+
+
+def _malformed(error: ComfyOptError) -> str:
+    """The feedback for a workflow that no longer assembles: the file when known, and the reason
+    only when it is plain identifiers. Content never travels."""
+    details = error.details or {}
+    file = details.get("file")
+    where = file if isinstance(file, str) and _SAFE_TEXT.fullmatch(file) else "the workflow files"
+    reason = ""
+    if error.code == "invalid_template" and _SAFE_TEXT.fullmatch(error.message):
+        reason = f" ({error.message})"
+    return (
+        f"The proposed workflow cannot be assembled: {where} is malformed{reason}. "
+        "Correct it before resubmitting."
+    )
