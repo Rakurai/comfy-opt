@@ -16,7 +16,10 @@ from typing import Any, Literal
 import httpx
 import pytest
 
-from tests.support.optimize import LOCAL_KEY, LOCAL_KEY_ENV, role_endpoints
+ANALYST_URL = "http://local.example/v1"
+ANALYST_MODEL = "local-model"
+ANALYST_KEY_ENV = "TEST_LOCAL_KEY"
+ANALYST_KEY = "local-key-value"
 
 RATIONALE = "THE-ANALYST-RATIONALE-41d2"
 NOTE = "THE-ANALYST-NOTE-41d2"
@@ -132,22 +135,40 @@ def use_analyst(monkeypatch: pytest.MonkeyPatch, endpoint: FakeAnalystEndpoint) 
     monkeypatch.setattr(comfy_opt.standalone_run, "open_analyst_http", endpoint.client)
 
 
+def analyst_config() -> dict[str, str]:
+    """The optional `platform_config.analyst` block: endpoint, model and the key's variable name."""
+    return {"base_url": ANALYST_URL, "model": ANALYST_MODEL, "api_key_env": ANALYST_KEY_ENV}
+
+
+def declare_evaluator_inputs(target: Path, *names: str) -> None:
+    """Declare `names` as the evaluator's optional inputs, the way an operator does beside the
+    analyst block; a value reaches the evaluator only through such a declaration."""
+    path = target / "clo" / "manifest.json"
+    manifest = json.loads(path.read_text())
+    secrets = manifest.setdefault("secrets", {})
+    evaluator = secrets.setdefault("evaluator", {})
+    evaluator["optional"] = sorted({*evaluator.get("optional", []), *names})
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+
 def configure_analyst(
     target: Path,
     monkeypatch: pytest.MonkeyPatch,
     endpoint: FakeAnalystEndpoint | None = None,
     **config: Any,
 ) -> FakeAnalystEndpoint:
-    """Give `target` the analyst endpoint and its key, and answer from a fake."""
+    """Give `target` the analyst block and the declaration of its key, set the key in the
+    environment, and answer from a fake."""
     path = target / "clo" / "manifest.json"
     manifest = json.loads(path.read_text())
     manifest["platform_config"] = {
         **(manifest.get("platform_config") or {}),
-        "role_endpoints": role_endpoints(),
+        "analyst": analyst_config(),
         **config,
     }
     path.write_text(json.dumps(manifest, indent=2) + "\n")
-    monkeypatch.setenv(LOCAL_KEY_ENV, LOCAL_KEY)
+    declare_evaluator_inputs(target, ANALYST_KEY_ENV)
+    monkeypatch.setenv(ANALYST_KEY_ENV, ANALYST_KEY)
     used = endpoint if endpoint is not None else FakeAnalystEndpoint()
     use_analyst(monkeypatch, used)
     return used
