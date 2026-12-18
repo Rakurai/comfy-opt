@@ -19,6 +19,7 @@ from comfy_opt.core.catalog import CatalogSource
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.template import SURFACES_DIR
 from comfy_opt.core.yaml_mapping import read_mapping
+from comfy_opt.proposal_check import canonical
 
 
 def write_change(
@@ -35,38 +36,44 @@ def write_change(
 
     Preparation is `prepare_materialization`, with the same scope, policy, pins and freezes as a
     file proposal. When it objects, or a changed input has no supported scalar entry in a surface
-    file, no file is touched and the candidate carries the objection. Each changed setting is
-    written where the last surface file naming it wins, replacing only that scalar's text, so
-    the written files assemble to the prepared graph and everything around it stays as written.
+    file, no file is touched and the candidate carries the objection. Only a requested setting that
+    differs from its current file value is written, including one that restores the committed
+    value, where the last surface file naming it wins and replacing only that scalar's text. Other
+    changes already in the checkout, and everything around the edit, stay as written.
     """
     prepared = prepare_materialization(
         checkout, source, scope=scope, platform_policy=platform_policy, inputs=inputs,
         base=base, edits=edits,
     )
     candidate = prepared.candidate
-    if candidate.objections or not candidate.difference.controls:
+    if candidate.objections or not edits:
         return candidate
     documents: dict[Path, dict[Any, Any]] = {}
     for path in sorted((checkout / SURFACES_DIR).glob("*.yaml")):
         documents[path] = dict(
             read_mapping(path, "invalid_template", f"{SURFACES_DIR}/{path.name}")
         )
-    owners: dict[tuple[str, str], Path] = {}
+    owners: dict[tuple[str, str], tuple[Path, Any]] = {}
     for path, document in documents.items():  # sorted, so the last owner wins as in assembly
         for raw_id, values in document.items():
             for name in values:
-                owners[(str(raw_id), str(name))] = path
-    changed = [(c.node_id, c.key, c.after) for c in candidate.difference.controls]
-    missing = [(node_id, key) for node_id, key, _ in changed if (node_id, key) not in owners]
+                owners[(str(raw_id), str(name))] = (path, values[name])
+    requested = {(edit.node_id, edit.key): edit.value for edit in edits}  # the last request wins
+    differing = {(c.node_id, c.key) for c in candidate.difference.controls}
+    missing = [pair for pair in requested if pair not in owners and pair in differing]
     if missing:
         notes = tuple(
             f"Input {key} of node {node_id} is in no surface file, so it cannot be changed there."
             for node_id, key in missing
         )
         return candidate.model_copy(update={"objections": (*candidate.objections, *notes)})
+    changed = [
+        (node_id, key, value) for (node_id, key), value in requested.items()
+        if (node_id, key) in owners and canonical(owners[(node_id, key)][1]) != canonical(value)
+    ]
     by_file: dict[Path, list[tuple[str, str, Any]]] = {}
     for node_id, key, value in changed:
-        by_file.setdefault(owners[(node_id, key)], []).append((node_id, key, value))
+        by_file.setdefault(owners[(node_id, key)][0], []).append((node_id, key, value))
     rewritten: dict[Path, str] = {}
     for path, file_edits in sorted(by_file.items()):
         text = _replace_scalars(path, documents[path], file_edits)

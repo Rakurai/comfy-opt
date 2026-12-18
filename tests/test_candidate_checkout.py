@@ -50,9 +50,16 @@ class Made:
 
 
 @contextmanager
-def candidate_checkout(target: Path, source: Any, **request: Any) -> Iterator[Made]:
-    """A detached checkout of `target`'s committed version holding `request`'s edits as files."""
+def candidate_checkout(
+    target: Path, source: Any, before: Callable[[Path], None] | None = None, **request: Any
+) -> Iterator[Made]:
+    """A detached checkout of `target`'s committed version holding `request`'s edits as files.
+
+    `before` first changes the checkout's files, as an engine's earlier edits would.
+    """
     with worktree_context(target, "HEAD", f"candidate-{uuid.uuid4().hex[:8]}") as checkout:
+        if before is not None:
+            before(checkout)
         candidate = write_change(checkout, source, **request)
         diff = subprocess.run(
             ["git", "-C", str(checkout), "diff", "HEAD"], capture_output=True, text=True, check=True
@@ -332,3 +339,40 @@ def test_an_edit_that_cannot_be_made_in_place_is_refused_before_any_file_is_writ
     ) as made:
         assert made.candidate.objections
         assert made.diff == ""
+
+
+# Changes already in the checkout
+
+
+def edit_steps(text: str) -> Callable[[Path], None]:
+    def edit(checkout: Path) -> None:
+        path = checkout / "surfaces" / "sampler.yaml"
+        path.write_text(path.read_text().replace("steps: 20", f"steps: {text}"))
+
+    return edit
+
+
+def test_a_request_to_restore_the_committed_value_replaces_the_uncommitted_one(
+    project: Path,
+) -> None:
+    restore = SetControl(node_id="3", key="steps", value=20)
+
+    with candidate_checkout(
+        project, recorded_source(), edit_steps("21"), scope=scope("3"), edits=[restore]
+    ) as made:
+        assert made.diff == ""
+        assert load_yaml(made.checkout / "surfaces" / "sampler.yaml")["3"]["steps"] == 20
+        assert made.candidate.ready
+
+
+def test_an_unrequested_change_already_in_the_checkout_is_not_rewritten(project: Path) -> None:
+    before = edit_steps("+21")
+
+    for edits in ([], [CFG_7]):
+        with candidate_checkout(
+            project, recorded_source(), before, scope=scope("3"), edits=edits
+        ) as made:
+            assert "steps: +21" in (made.checkout / "surfaces" / "sampler.yaml").read_text()
+            assert sorted(changed_lines(made.diff)) == sorted(
+                ["-  steps: 20", "+  steps: +21", *(["-  cfg: 8", "+  cfg: 7"] if edits else [])]
+            )
