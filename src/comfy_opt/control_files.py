@@ -13,9 +13,8 @@ from typing import Any
 
 import yaml
 
-from comfy_opt.change import Candidate, SetControl, prepare_materialization
+from comfy_opt.change import SetControl, judge_files
 from comfy_opt.core.assembler import assemble_with_pins
-from comfy_opt.core.catalog import CatalogSource
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.template import SURFACES_DIR
 from comfy_opt.core.yaml_mapping import read_mapping
@@ -24,31 +23,27 @@ from comfy_opt.proposal_check import canonical
 
 def write_change(
     checkout: Path,
-    source: CatalogSource,
     *,
-    scope: Collection[str],
+    scope: Collection[str] | None = None,
     platform_policy: Mapping[str, Any] | None = None,
-    inputs: Mapping[str, str] | None = None,
-    base: str | None = None,
     edits: Sequence[SetControl] = (),
-) -> Candidate:
-    """Prepare `edits` against `checkout` and write the resulting control changes to its files.
+) -> tuple[str, ...]:
+    """Write `edits` to `checkout`'s files and return the objections to them, before any discovery.
 
-    Preparation is `prepare_materialization`, with the same scope, policy, pins and freezes as a
-    file proposal. When it objects, or a changed input has no supported scalar entry in a surface
-    file, no file is touched and the candidate carries the objection. Only a requested setting that
-    differs from the checkout's effective value, pins included, is written, including one that
-    restores the committed value, where the last surface file naming it wins and replacing only
-    that scalar's text. A request that agrees with a pin leaves the editable value alone. Other
-    changes already in the checkout, and everything around the edit, stay as written.
+    The judgement is `judge_files`, the offline half of the preparation, so a literal edit meets
+    the same scope, policy, pins, freezes and bindings as a file proposal. What only the catalog
+    can judge (a range, a type, an installed class) is left to preparing the written checkout.
+    `scope` is an optional constraint of the caller, and the preparation enforces the grant
+    independently. When anything objects, or a changed input has no supported scalar entry in a
+    surface file, no file is touched. Only a requested setting that differs from the checkout's
+    effective value, pins included, is written, including one that restores the committed value,
+    where the last surface file naming it wins and replacing only that scalar's text. A request
+    that agrees with a pin leaves the editable value alone. Other changes already in the checkout,
+    and everything around the edit, stay as written.
     """
-    prepared = prepare_materialization(
-        checkout, source, scope=scope, platform_policy=platform_policy, inputs=inputs,
-        base=base, edits=edits,
-    )
-    candidate = prepared.candidate
-    if candidate.objections or not edits:
-        return candidate
+    judged = judge_files(checkout, scope=scope, platform_policy=platform_policy, edits=edits)
+    if judged.objections or not edits:
+        return judged.objections
     documents: dict[Path, dict[Any, Any]] = {}
     for path in sorted((checkout / SURFACES_DIR).glob("*.yaml")):
         documents[path] = dict(
@@ -60,15 +55,14 @@ def write_change(
             for name in values:
                 owners[(str(raw_id), str(name))] = (path, values[name])
     requested = {(edit.node_id, edit.key): edit.value for edit in edits}  # the last request wins
-    differing = {(c.node_id, c.key) for c in candidate.difference.controls}
+    differing = {(c.node_id, c.key) for c in judged.difference.controls}
     missing = [pair for pair in requested if pair not in owners and pair in differing]
     if missing:
-        notes = tuple(
+        return tuple(
             f"Input {key} of node {node_id} is in no surface file, so it cannot be changed there."
             for node_id, key in missing
         )
-        return candidate.model_copy(update={"objections": (*candidate.objections, *notes)})
-    current = assemble_with_pins(checkout, prepared.pins)  # effective now, pins on top
+    current = assemble_with_pins(checkout, judged.pins)  # effective now, pins on top
     changed = [
         (node_id, key, value) for (node_id, key), value in requested.items()
         if (node_id, key) in owners
@@ -83,16 +77,14 @@ def write_change(
         if isinstance(text, str):
             rewritten[path] = text
         else:
-            return candidate.model_copy(
-                update={"objections": (*candidate.objections, *text)}
-            )
+            return text
     for path, text in rewritten.items():  # every edit is supported, so nothing is half-written
         path.write_bytes(text.encode("utf-8"))
-    if assemble_with_pins(checkout, prepared.pins) != prepared.graph:
+    if assemble_with_pins(checkout, judged.pins) != judged.graph:
         raise ComfyOptError(
             "internal_error", "the written surface files do not assemble to the prepared graph"
         )
-    return candidate
+    return ()
 
 
 def _replace_scalars(

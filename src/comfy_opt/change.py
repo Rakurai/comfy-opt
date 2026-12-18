@@ -444,6 +444,77 @@ def prepare_materialization(
             for slot in sorted(inputs.keys() | current.keys())
             if inputs.get(slot) != current.get(slot)
         )
+    judged = _judge(target, committed, set(scope), platform_policy, edits, found)
+    if not judged.loaded:
+        unloaded = Candidate(
+            base=committed.revision,
+            difference=judged.difference,
+            objections=judged.objections,
+            blockers=tuple(image_blockers),
+        )
+        return Prepared(unloaded, {}, None, committed.pins, ())
+    graph = judged.graph
+    catalog = _discover(graph, source)
+    found = list(judged.objections)
+    if catalog:
+        found.extend(_unfit(graph, catalog, judged.difference))
+    description = _describe(graph, catalog, committed.revision, (), ())
+    candidate = Candidate(
+        base=committed.revision,
+        difference=judged.difference,
+        objections=tuple(dict.fromkeys(found)),
+        blockers=(*description.blockers, *image_blockers),
+    )
+    entries = {entry.slot: entry.image for entry in committed.bindings.entries}
+    references = tuple(
+        Reference(slot.name, slot.node_id, entries[slot.name], contents[slot.name])
+        for slot in committed.slots
+        if slot.name in contents
+    )
+    return Prepared(candidate, graph, catalog, committed.pins, references)
+
+
+@dataclass(frozen=True)
+class Judged:
+    """What the files, the edits and the caller's grant alone show about a proposal: everything
+    in the preparation that needs no catalog. A proposal that did not load has an empty graph,
+    no difference and `loaded` false."""
+
+    graph: ApiWorkflow
+    pins: tuple[PinnedInput, ...]
+    difference: Difference
+    objections: tuple[str, ...]
+    loaded: bool
+
+
+def judge_files(
+    target: Path,
+    *,
+    scope: Collection[str] | None = None,
+    platform_policy: Mapping[str, Any] | None = None,
+    edits: Sequence[SetControl] = (),
+) -> Judged:
+    """The offline half of `prepare_materialization`, with no discovery and no service call.
+
+    It is the same judgement the preparation then completes with the catalog, so a literal edit
+    and a file proposal meet the same pins, freezes, bindings, scope and links. `scope` of `None`
+    leaves the grant to the caller's later preparation.
+    """
+    committed = _committed(target)
+    return _judge(
+        target, committed, None if scope is None else set(scope), platform_policy, edits, []
+    )
+
+
+def _judge(
+    target: Path,
+    committed: _Committed,
+    scope: Collection[str] | None,
+    platform_policy: Mapping[str, Any] | None,
+    edits: Sequence[SetControl],
+    found: list[str],
+) -> Judged:
+    """Judge the proposal in `target` and `edits`, adding to the objections already in `found`."""
     found.extend(_changed_permission_files(target))
     try:
         supplied = frozen_inputs(platform_policy)
@@ -456,18 +527,13 @@ def prepare_materialization(
         graph, goal = _proposed(target)
     except ComfyOptError as error:
         found.append(malformed_workflow(error))
-        unloaded = Candidate(
-            base=committed.revision,
-            difference=Difference(nodes=(), controls=(), links=(), preserved_links=()),
-            objections=tuple(found),
-            blockers=tuple(image_blockers),
-        )
-        return Prepared(unloaded, {}, None, committed.pins, ())
+        nothing = Difference(nodes=(), controls=(), links=(), preserved_links=())
+        return Judged({}, committed.pins, nothing, tuple(found), False)
     found.extend(_changed_goal(committed, goal))
     found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
     difference = _difference(committed.graph, graph)
-    catalog = _discover(graph, source)
-    found.extend(_scope_objections(difference, set(scope)))
+    if scope is not None:
+        found.extend(_scope_objections(difference, scope))
     found.extend(
         graph_objections(
             committed.graph,
@@ -478,22 +544,7 @@ def prepare_materialization(
     )
     found.extend(_dangling(graph))
     found.extend(_negative_slots(graph))
-    if catalog:
-        found.extend(_unfit(graph, catalog, difference))
-    description = _describe(graph, catalog, committed.revision, (), ())
-    candidate = Candidate(
-        base=committed.revision,
-        difference=difference,
-        objections=tuple(dict.fromkeys(found)),
-        blockers=(*description.blockers, *image_blockers),
-    )
-    entries = {entry.slot: entry.image for entry in committed.bindings.entries}
-    references = tuple(
-        Reference(slot.name, slot.node_id, entries[slot.name], contents[slot.name])
-        for slot in committed.slots
-        if slot.name in contents
-    )
-    return Prepared(candidate, graph, catalog, committed.pins, references)
+    return Judged(graph, committed.pins, difference, tuple(found), True)
 
 
 def _proposed(target: Path) -> tuple[ApiWorkflow, Goal | None]:
