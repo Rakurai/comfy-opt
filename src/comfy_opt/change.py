@@ -184,8 +184,25 @@ class Reference:
     slot: str
     node_id: str
     image: str
-    """The image's path in the target, as bound."""
+    """The image's path in the target, as bound. A run uploads it under this name."""
     content: bytes
+    source: str
+    """The path of the file that supplied `content`: the bound path unless a retained copy was
+    selected for the slot. It is the path a grant must cover, in the original project when the
+    bytes were read from there."""
+
+
+@dataclass(frozen=True)
+class RetainedImage:
+    """A copy of a slot's image retained in the original project, selected by the engine.
+
+    The path and the digest it was reviewed under stay together: the copy supplies the image only
+    while its bytes still have `sha256`. Nothing else locates or replaces it.
+    """
+
+    path: str
+    """Project-relative, below `input/`; it may differ from the bound image's path."""
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -347,10 +364,14 @@ def _describe(
 
 
 def _images(
-    target: Path, slots: tuple[InputSlot, ...], bindings: Bindings
-) -> tuple[list[Blocker], dict[str, str], dict[str, str], dict[str, bytes]]:
-    """Blockers for slots without a usable image, and the identity, purpose and bytes of the
-    others."""
+    target: Path,
+    slots: tuple[InputSlot, ...],
+    bindings: Bindings,
+    project: Path | None = None,
+    retained: Mapping[str, RetainedImage] | None = None,
+) -> tuple[list[Blocker], dict[str, str], dict[str, str], dict[str, tuple[bytes, str]]]:
+    """Blockers for slots without a usable image, and the identity, purpose and bytes with their
+    source path of the others. See `_image` for where each slot's image may come from."""
     declared = {slot.name for slot in slots}
     for binding in bindings.entries:
         if binding.slot not in declared:
@@ -363,18 +384,55 @@ def _images(
     blockers: list[Blocker] = []
     inputs: dict[str, str] = {}
     purposes: dict[str, str] = {}
-    contents: dict[str, bytes] = {}
+    contents: dict[str, tuple[bytes, str]] = {}
     for slot in slots:
         entry = bound.get(slot.name)
-        content = _committed_image(target, entry.image) if entry else None
+        found = None
         if entry:
             purposes[slot.name] = entry.purpose
-        if content is None:
+            found = _image(target, entry.image, project, (retained or {}).get(slot.name))
+        if found is None:
             blockers.append(Blocker(kind="missing_image", node_id=slot.node_id, slot=slot.name))
         else:
-            inputs[slot.name] = hashlib.sha256(content).hexdigest()
-            contents[slot.name] = content
+            inputs[slot.name] = hashlib.sha256(found[0]).hexdigest()
+            contents[slot.name] = found
     return blockers, inputs, purposes, contents
+
+
+def _image(
+    target: Path, image: str, project: Path | None, retained: RetainedImage | None
+) -> tuple[bytes, str] | None:
+    """The bytes and source path of a slot's image, or `None` when none is usable.
+
+    A selected retained copy is the only source then, and it must still have its reviewed digest;
+    no other file takes its place. Otherwise the checkout's committed copy is, and only an image
+    the candidate's base never held in Git is read from the original `project` at its bound path.
+    A committed image that the checkout lost or changed is never replaced by the project's file.
+    """
+    if retained is not None:
+        content = _project_image(project, retained.path)
+        if content is None or hashlib.sha256(content).hexdigest() != retained.sha256:
+            return None
+        return content, retained.path
+    content = _committed_image(target, image)
+    if content is not None:
+        return content, image
+    try:
+        committed_bytes(target, image)
+    except ComfyOptError:
+        content = _project_image(project, image)
+        return None if content is None else (content, image)
+    return None
+
+
+def _project_image(project: Path | None, image: str) -> bytes | None:
+    """The bytes of a regular file of `project`'s `input/` directory, or `None`."""
+    if project is None or not image_exists(project, image):
+        return None
+    try:
+        return (project / image).read_bytes()
+    except OSError:
+        return None
 
 
 def _committed_image(target: Path, image: str) -> bytes | None:
@@ -424,11 +482,16 @@ def prepare_materialization(
     inputs: Mapping[str, str] | None = None,
     base: str | None = None,
     edits: Sequence[SetControl] = (),
+    project: Path | None = None,
+    retained: Mapping[str, RetainedImage] | None = None,
 ) -> Prepared:
     """`prepare_change` with the graph, catalog, pins and reference bytes it judged.
 
     The proposal's files are read once, before discovery, so what `source` does while answering
-    cannot change the graph the candidate describes.
+    cannot change the graph the candidate describes. A detached `target` holds only what Git
+    does, so `project`, the original project, supplies a bound image the candidate's base never
+    held in Git, and `retained` selects, for a slot, a project-relative copy verified by digest.
+    The binding and version are always the candidate's own, and a project file is only read.
     """
     committed = _committed(target)
     found: list[str] = []
@@ -437,7 +500,9 @@ def prepare_materialization(
             f"The base {base} is stale: the committed version is now {committed.revision}. "
             "Prepare the change again."
         )
-    image_blockers, current, _, contents = _images(target, committed.slots, committed.bindings)
+    image_blockers, current, _, contents = _images(
+        target, committed.slots, committed.bindings, project, retained
+    )
     if inputs is not None:
         found.extend(
             f"The input image of slot {slot} is stale: it changed since it was reviewed."
@@ -467,7 +532,7 @@ def prepare_materialization(
     )
     entries = {entry.slot: entry.image for entry in committed.bindings.entries}
     references = tuple(
-        Reference(slot.name, slot.node_id, entries[slot.name], contents[slot.name])
+        Reference(slot.name, slot.node_id, entries[slot.name], *contents[slot.name])
         for slot in committed.slots
         if slot.name in contents
     )

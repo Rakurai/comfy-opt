@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from comfy_opt.change import Blocker, SetControl
+from comfy_opt.change import Blocker, RetainedImage, SetControl
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.directed_run import Approval, Refusal, approve
 from tests.support.checks import add_image_loader, declare_slots, place_image, write_bindings
@@ -344,3 +344,114 @@ def test_an_image_changed_in_the_original_during_discovery_is_uploaded_as_approv
     (upload,) = made.uploads
     assert upload.content == REFERENCE_BYTES and upload.sha256 == DIGEST
 
+
+# A retained copy of the selected version's image
+
+KEPT = "input/kept/subject-v1.png"
+"""Where a copy of the image was retained: not the bound path."""
+RETAINED = {"subject": RetainedImage(KEPT, DIGEST)}
+
+
+def retain(project: Path, content: bytes = REFERENCE_BYTES) -> None:
+    """Keep a copy at `KEPT`, and let the bound image's current file become another picture."""
+    (project / KEPT).parent.mkdir(parents=True, exist_ok=True)
+    (project / KEPT).write_bytes(content)
+    (project / IMAGE).write_bytes(b"\x89PNG the current picture")
+
+
+@pytest.mark.parametrize("tracked", [False, True], ids=["never_in_git", "in_git"])
+def test_a_selected_retained_copy_supplies_the_image_whatever_the_current_file_holds(
+    tmp_path: Path, tracked: bool
+) -> None:
+    project = project_with(tmp_path, tracked=tracked, ignored=not tracked)
+    retain(project)
+    before = untouched(project)
+
+    with detached(project) as checkout:
+        prepared = prepare(
+            checkout,
+            source_with_image_loader(),
+            project,
+            scope=("3",),
+            inputs=REVIEWED,
+            retained=RETAINED,
+        )
+
+    assert prepared.candidate.objections == () and prepared.candidate.blockers == ()
+    (reference,) = prepared.references
+    assert (reference.slot, reference.image) == ("subject", IMAGE)  # as bound, so uploaded as such
+    assert reference.source == KEPT  # never the current file's path
+    assert reference.content == REFERENCE_BYTES
+    assert untouched(project) == before
+
+
+@pytest.mark.parametrize("how", ["absent", "changed", "directory", "outside_input", "no_project"])
+def test_a_missing_or_changed_retained_copy_blocks_and_the_current_file_never_replaces_it(
+    tmp_path: Path, how: str
+) -> None:
+    project = project_with(tmp_path, ignored=True)
+    retain(project)
+    (project / IMAGE).write_bytes(REFERENCE_BYTES)  # the bound path now holds the reviewed bytes
+    kept = project / KEPT
+    if how == "absent":
+        kept.unlink()
+    elif how == "changed":
+        kept.write_bytes(b"\x89PNG altered after review")
+    elif how in ("directory", "outside_input"):
+        kept.unlink()
+        if how == "directory":
+            kept.mkdir()
+        else:
+            (tmp_path / "elsewhere.png").write_bytes(REFERENCE_BYTES)
+            kept.symlink_to(tmp_path / "elsewhere.png")
+
+    with detached(project) as checkout:
+        prepared = prepare(
+            checkout,
+            source_with_image_loader(),
+            None if how == "no_project" else project,
+            scope=("3",),
+            retained=RETAINED,
+        )
+
+    assert prepared.candidate.blockers == (
+        Blocker(kind="missing_image", node_id="10", slot="subject"),
+    )
+    assert prepared.references == ()
+
+
+def test_materialization_uploads_the_retained_bytes_and_refuses_a_copy_changed_after_approval(
+    tmp_path: Path,
+) -> None:
+    driver = reviewed_driver(tmp_path)
+    kept = driver.target / "input" / "kept" / "ref-v1.png"
+    kept.parent.mkdir()
+    kept.write_bytes(REFERENCE_BYTES)
+    (driver.target / "input" / "ref.png").write_bytes(b"\x89PNG the current picture")
+    retained = {"subject": RetainedImage("input/kept/ref-v1.png", DIGEST)}
+    wanted = terms(driver)
+
+    with detached(driver.target) as checkout:
+        assert write_literal(checkout, scope=SCOPE, edits=[TINT]) == ()
+        candidate = prepare(
+            checkout,
+            driver.service,
+            driver.target,
+            scope=SCOPE,
+            inputs=wanted["inputs"],
+            retained=retained,
+        ).candidate
+        approval = approve(candidate, **wanted)
+        made = present(
+            checkout, driver.service, approval, driver.target, retained=retained, **wanted
+        )
+        kept.write_bytes(b"\x89PNG altered after approval")
+        with pytest.raises(Refusal) as raised:
+            present(
+                checkout, driver.service, approval, driver.target, retained=retained, **wanted
+            )
+
+    (upload,) = made.uploads
+    assert (upload.slot, upload.name, upload.content) == ("subject", "ref.png", REFERENCE_BYTES)
+    assert mentions(raised.value.objections, "subject")
+    assert driver.service.enqueue_calls == 0 and driver.service.uploads == []

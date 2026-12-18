@@ -54,6 +54,7 @@ from comfy_opt.change import (
     Candidate,
     Difference,
     Prepared,
+    RetainedImage,
     SetControl,
     prepare_materialization,
 )
@@ -185,6 +186,8 @@ def materialize(
     budget: int,
     edits: Sequence[SetControl] = (),
     platform_policy: Mapping[str, Any] | None = None,
+    project: Path | None = None,
+    retained: Mapping[str, RetainedImage] | None = None,
 ) -> Materialized:
     """The exact graph `approval` covers, or `Refusal`.
 
@@ -223,6 +226,8 @@ def materialize(
         inputs=approval.inputs,
         base=approval.base,
         edits=edits,
+        project=project,
+        retained=retained,
     )
     candidate = prepared.candidate
     found = [*candidate.objections, *(_blocked(b) for b in candidate.blockers)]
