@@ -41,9 +41,29 @@ def _answer(arguments: dict[str, Any]) -> Reply:
     return reply(f'No nodes found matching "{wanted}"')
 
 
-def recorded_catalog() -> NodeCatalog:
-    with client_over(ScriptedSession({NODE_INFO: _answer})) as client:
-        return client.node_catalog(CLASS_TYPES)
+def recorded_session(**overrides: Reply) -> ScriptedSession:
+    """A session that answers `node_info` from the recording; `overrides` maps a queried type to
+    the reply it gets instead (a tool error, or another recorded text)."""
+
+    def answer(arguments: dict[str, Any]) -> Reply:
+        return overrides.get(arguments["node_type"]) or _answer(arguments)
+
+    return ScriptedSession({NODE_INFO: answer})
+
+
+def recorded_catalog(class_types: tuple[str, ...] = CLASS_TYPES) -> NodeCatalog:
+    with client_over(recorded_session()) as client:
+        return client.node_catalog(class_types)
+
+
+def recorded_listing() -> str:
+    """The recorded over-cap answer: a name listing with no definitions."""
+    (listing,) = (
+        str(call["text"])
+        for call in load_fixture("node_info_pinned.json")["calls"]
+        if call["arguments"]["node_type"] == "Image"
+    )
+    return listing
 
 
 def recorded_source() -> FakeCatalogSource:
