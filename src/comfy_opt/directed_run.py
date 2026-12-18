@@ -5,8 +5,10 @@ scope, inputs, seeds, counts and budget come from the caller and are never read 
 candidate, so readiness alone authorizes nothing. `materialize` is the only way to a submittable
 graph: it compares what is presented now with the grant, prepares the change again against the
 files and bytes as they are now, and returns the exact graph with the approved seeds and the
-reference images still to upload. It touches no service but catalog discovery and writes nothing,
-so a refusal means nothing was submitted. Operation, iteration and attempt identities are
+reference images still to upload. Files, images and the node catalog are each read once, in that
+preparation: what is returned is what was judged, whatever changes on disk or during discovery
+afterwards. It touches no service but catalog discovery and writes nothing, so a refusal means
+nothing was submitted. Operation, iteration and attempt identities are
 provisional and the grant covers one replica. Dispatch and recovery are not here.
 """
 
@@ -17,22 +19,19 @@ import hashlib
 import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from comfy_opt.change import (
     Blocker,
     Candidate,
     Difference,
+    Prepared,
     SetControl,
-    effective_graph,
-    prepare_change,
+    prepare_materialization,
 )
 from comfy_opt.core.assembler import expected_outputs, wire_references
-from comfy_opt.core.bindings import image_exists, load_bindings
 from comfy_opt.core.catalog import CatalogSource
-from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal_files import load_optional_goal
 from comfy_opt.core.seeds import detect_seed_inputs
 from comfy_opt.core.workflow_format import ApiWorkflow
 
@@ -72,9 +71,11 @@ class Upload:
 
     slot: str
     node_id: str
-    path: Path
+    name: str
+    """The file name to upload as."""
+    content: bytes
+    """The approved bytes, read once when the grant was checked: upload these, not the file."""
     sha256: str
-    """The digest of the bytes read when the grant was checked: verify it again before upload."""
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,7 @@ def materialize(
     ]
     if found:
         raise Refusal(*found)
-    candidate = prepare_change(
+    prepared = prepare_materialization(
         target,
         source,
         scope=approval.scope,
@@ -181,15 +182,15 @@ def materialize(
         base=approval.base,
         edits=edits,
     )
+    candidate = prepared.candidate
     found = [*candidate.objections, *(_blocked(b) for b in candidate.blockers)]
     if not found and _digest(candidate.difference) != approval.candidate:
         found.append("The change is not the reviewed candidate: review it again.")
     if found:
         raise Refusal(*found)
-    graph = effective_graph(target, edits)
-    uploads = _uploads(target, approval.inputs)
-    seeded = _seeded(target, source, graph, approval)
-    found = _outputs(graph, approval)
+    uploads = _uploads(prepared, approval.inputs)
+    seeded = _seeded(prepared, approval)
+    found = _outputs(prepared.graph, approval)
     if found:
         raise Refusal(*found)
     return Materialized(approval, seeded, candidate.difference, uploads)
@@ -230,46 +231,39 @@ def _blocked(blocker: Blocker) -> str:
             return "The installed nodes could not be read, so no resource was checked."
 
 
-def _uploads(target: Path, approved: Mapping[str, str]) -> tuple[Upload, ...]:
-    """The bound images as they are now; refuses unless each one's bytes are the approved ones."""
-    goal = load_optional_goal(target)
-    slots = {slot.name: slot.node_id for slot in goal.input_slots} if goal else {}
+def _uploads(prepared: Prepared, approved: Mapping[str, str]) -> tuple[Upload, ...]:
+    """The bound images as judged; refuses unless each one's bytes are the approved ones."""
     uploads: list[Upload] = []
-    for binding in load_bindings(target).entries:
-        path = target / binding.image
-        if not image_exists(target, binding.image):
-            raise Refusal(f"The reference image for slot {binding.slot} is missing.")
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if approved.get(binding.slot) != digest:
-            raise Refusal(f"The reference image for slot {binding.slot} is not the approved one.")
-        uploads.append(Upload(binding.slot, slots[binding.slot], path, digest))
+    for reference in prepared.references:
+        digest = hashlib.sha256(reference.content).hexdigest()
+        if approved.get(reference.slot) != digest:
+            raise Refusal(f"The reference image for slot {reference.slot} is not the approved one.")
+        name = PurePosixPath(reference.image).name
+        uploads.append(Upload(reference.slot, reference.node_id, name, reference.content, digest))
     if {u.slot for u in uploads} != approved.keys():
         raise Refusal("The bound reference images are not the approved inputs.")
     return tuple(uploads)
 
 
-def _seeded(
-    target: Path, source: CatalogSource, graph: ApiWorkflow, approval: Approval
-) -> ApiWorkflow:
-    """`graph` with the approved seed of the one replica; refuses unless the approved seeds are
-    exactly the graph's seed inputs and leave every goal pin as pinned."""
-    try:
-        catalog = source.node_catalog({node["class_type"] for node in graph.values()})
-    except ComfyOptError:
-        raise Refusal(_blocked(Blocker(kind="discovery_failed"))) from None
-    wanted, _ = detect_seed_inputs(graph, catalog)
+def _seeded(prepared: Prepared, approval: Approval) -> ApiWorkflow:
+    """The judged graph with the approved seed of the one replica. The caller resolved every seed
+    and none is drawn here, so a literal 0 is a seed like any other. Refuses unless the approved
+    seeds are exactly the graph's seed inputs and leave every goal pin as pinned. The graph is
+    copied, so the committed version's own seed values are never what is submitted or changed."""
+    if prepared.catalog is None:
+        raise Refusal(_blocked(Blocker(kind="discovery_failed")))
+    wanted, _ = detect_seed_inputs(prepared.graph, prepared.catalog)
     (seeds,) = approval.seeds
     if set(seeds) != set(wanted):
         raise Refusal(
             f"The approved seeds name {sorted(seeds)}, but the graph's seed inputs are "
             f"{sorted(wanted)}."
         )
-    goal = load_optional_goal(target)
-    pinned = {f"{pin.node_id}.{pin.key}": pin.value for pin in goal.pinned_inputs} if goal else {}
+    pinned = {f"{pin.node_id}.{pin.key}": pin.value for pin in prepared.pins}
     held = [name for name, value in seeds.items() if name in pinned and pinned[name] != value]
     if held:
         raise Refusal(f"The goal pins {sorted(held)}, so the approved seed cannot replace it.")
-    seeded: ApiWorkflow = copy.deepcopy(graph)
+    seeded: ApiWorkflow = copy.deepcopy(prepared.graph)
     for name, value in seeds.items():
         node_id, key = name.split(".", 1)
         seeded[node_id]["inputs"][key] = value

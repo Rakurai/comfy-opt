@@ -177,6 +177,35 @@ _Pair = tuple[str, str]
 
 
 @dataclass(frozen=True)
+class Reference:
+    """A bound reference image as `prepare_materialization` read it: the bytes whose digest the
+    candidate's inputs report, so nothing is read from the checkout again."""
+
+    slot: str
+    node_id: str
+    image: str
+    """The image's path in the target, as bound."""
+    content: bytes
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """One judgement of a change and everything it was judged on, read once.
+
+    `graph` is the exact graph `candidate` describes (files, then edits), `catalog` the one
+    discovery it used (`None` when discovery failed) and `pins` the goal's pins as judged. A
+    consumer that goes on to submit must use these and read none of them from the target again.
+    A proposal that did not load has an empty graph and objections.
+    """
+
+    candidate: Candidate
+    graph: ApiWorkflow
+    catalog: NodeCatalog | None
+    pins: tuple[PinnedInput, ...]
+    references: tuple[Reference, ...]
+
+
+@dataclass(frozen=True)
 class _Committed:
     revision: str
     graph: ApiWorkflow
@@ -217,7 +246,7 @@ def inspect_version(target: Path, source: CatalogSource) -> Inspection:
         frozen=base.freezes,
         pinned={(pin.node_id, pin.key) for pin in base.pins},
     )
-    blockers, inputs, purposes = _images(target, base.slots, base.bindings)
+    blockers, inputs, purposes, _ = _images(target, base.slots, base.bindings)
     return inspection.model_copy(
         update={
             "blockers": (*inspection.blockers, *blockers),
@@ -319,8 +348,9 @@ def _describe(
 
 def _images(
     target: Path, slots: tuple[InputSlot, ...], bindings: Bindings
-) -> tuple[list[Blocker], dict[str, str], dict[str, str]]:
-    """Blockers for slots without a usable image, and the identity and purpose of the others."""
+) -> tuple[list[Blocker], dict[str, str], dict[str, str], dict[str, bytes]]:
+    """Blockers for slots without a usable image, and the identity, purpose and bytes of the
+    others."""
     declared = {slot.name for slot in slots}
     for binding in bindings.entries:
         if binding.slot not in declared:
@@ -333,6 +363,7 @@ def _images(
     blockers: list[Blocker] = []
     inputs: dict[str, str] = {}
     purposes: dict[str, str] = {}
+    contents: dict[str, bytes] = {}
     for slot in slots:
         entry = bound.get(slot.name)
         content = _committed_image(target, entry.image) if entry else None
@@ -342,7 +373,8 @@ def _images(
             blockers.append(Blocker(kind="missing_image", node_id=slot.node_id, slot=slot.name))
         else:
             inputs[slot.name] = hashlib.sha256(content).hexdigest()
-    return blockers, inputs, purposes
+            contents[slot.name] = content
+    return blockers, inputs, purposes, contents
 
 
 def _committed_image(target: Path, image: str) -> bytes | None:
@@ -377,6 +409,27 @@ def prepare_change(
     objection; a malformed committed version raises. Unavailable resources and failed discovery
     are blockers: they leave the candidate reviewable. Only `source`'s discovery is contacted.
     """
+    return prepare_materialization(
+        target, source, scope=scope, platform_policy=platform_policy, inputs=inputs,
+        base=base, edits=edits,
+    ).candidate
+
+
+def prepare_materialization(
+    target: Path,
+    source: CatalogSource,
+    *,
+    scope: Collection[str],
+    platform_policy: Mapping[str, Any] | None = None,
+    inputs: Mapping[str, str] | None = None,
+    base: str | None = None,
+    edits: Sequence[SetControl] = (),
+) -> Prepared:
+    """`prepare_change` with the graph, catalog, pins and reference bytes it judged.
+
+    The proposal's files are read once, before discovery, so what `source` does while answering
+    cannot change the graph the candidate describes.
+    """
     committed = _committed(target)
     found: list[str] = []
     if base is not None and base != committed.revision:
@@ -384,7 +437,7 @@ def prepare_change(
             f"The base {base} is stale: the committed version is now {committed.revision}. "
             "Prepare the change again."
         )
-    image_blockers, current, _ = _images(target, committed.slots, committed.bindings)
+    image_blockers, current, _, contents = _images(target, committed.slots, committed.bindings)
     if inputs is not None:
         found.extend(
             f"The input image of slot {slot} is stale: it changed since it was reviewed."
@@ -403,12 +456,13 @@ def prepare_change(
         graph, goal = _proposed(target)
     except ComfyOptError as error:
         found.append(malformed_workflow(error))
-        return Candidate(
+        unloaded = Candidate(
             base=committed.revision,
             difference=Difference(nodes=(), controls=(), links=(), preserved_links=()),
             objections=tuple(found),
             blockers=tuple(image_blockers),
         )
+        return Prepared(unloaded, {}, None, committed.pins, ())
     found.extend(_changed_goal(committed, goal))
     found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
     difference = _difference(committed.graph, graph)
@@ -427,21 +481,19 @@ def prepare_change(
     if catalog:
         found.extend(_unfit(graph, catalog, difference))
     description = _describe(graph, catalog, committed.revision, (), ())
-    return Candidate(
+    candidate = Candidate(
         base=committed.revision,
         difference=difference,
         objections=tuple(dict.fromkeys(found)),
         blockers=(*description.blockers, *image_blockers),
     )
-
-
-def effective_graph(target: Path, edits: Sequence[SetControl] = ()) -> ApiWorkflow:
-    """The graph `prepare_change` judged for the same `target` and `edits`: its files, then the
-    edits. Objections are not reported here, so call it only for a ready candidate."""
-    graph, goal = _proposed(target)
-    pins = goal.pinned_inputs if goal else ()
-    _apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in pins})
-    return graph
+    entries = {entry.slot: entry.image for entry in committed.bindings.entries}
+    references = tuple(
+        Reference(slot.name, slot.node_id, entries[slot.name], contents[slot.name])
+        for slot in committed.slots
+        if slot.name in contents
+    )
+    return Prepared(candidate, graph, catalog, committed.pins, references)
 
 
 def _proposed(target: Path) -> tuple[ApiWorkflow, Goal | None]:

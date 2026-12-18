@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +18,10 @@ import pytest
 
 from comfy_opt.change import Candidate, SetControl
 from comfy_opt.core.assembler import assemble_target
+from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.directed_run import Approval, Materialized, Refusal, approve, materialize
 from tests.support.checks import write_goal
-from tests.support.execution import REFERENCE_BYTES, TINT, Driver, Ids
+from tests.support.execution import REFERENCE_BYTES, TINT, Driver, Ids, ScriptedComfy
 from tests.support.proposals import commit_parent, set_surface
 from tests.support.targets import git
 
@@ -244,7 +245,8 @@ def test_the_reference_is_the_approved_bytes_and_is_wired_only_by_the_stored_nam
 
     (upload,) = made.uploads
     assert (upload.slot, upload.node_id) == ("subject", "11")
-    assert upload.path.read_bytes() == REFERENCE_BYTES
+    assert upload.content == REFERENCE_BYTES
+    assert upload.name == "ref.png"
     assert upload.sha256 == hashlib.sha256(REFERENCE_BYTES).hexdigest()
     assert made.graph["11"]["inputs"]["image"] == "example.png"
     assert made.wired({"11": "stored-ref.png"})["11"]["inputs"]["image"] == "stored-ref.png"
@@ -262,3 +264,103 @@ def test_a_goal_free_tint_materializes_without_inputs_or_a_goal_file(tmp_path: P
     assert made.graph["20"]["inputs"]["strength"] == 0.15
     assert made.graph["3"]["inputs"]["seed"] == 42
     assert "11" not in made.graph
+
+
+# What is materialized is what was judged, whatever changes while it is made
+
+
+class Interfering(ScriptedComfy):
+    """A service whose catalog answer, once armed, runs `action` first: the world moves during
+    discovery, after the change was read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.action: Callable[[], None] | None = None
+
+    def node_catalog(self, class_types: Collection[str]) -> NodeCatalog:
+        if self.action is not None:
+            action, self.action = self.action, None
+            action()
+        return super().node_catalog(class_types)
+
+
+def present_while(
+    driver: Driver, service: Interfering, approval: Approval, action: Callable[[], None]
+) -> Materialized:
+    """Materialize `approval` with `action` running inside the catalog answer that follows the
+    change being read. The terms are gathered first, so no other discovery meets the action."""
+    terms: dict[str, Any] = {**IDS.kwargs(), **driver.request()}
+    service.action = action
+    return materialize(driver.target, service, approval, edits=(TINT,), **terms)
+
+
+def test_a_file_changed_during_discovery_is_not_materialized(tmp_path: Path) -> None:
+    service = Interfering()
+    driver = Driver(tmp_path, service)
+    approval = grant(driver)
+    judged = assemble_target(driver.target)["3"]["inputs"]["steps"]
+
+    made = present_while(
+        driver,
+        service,
+        approval,
+        lambda: set_surface(driver.target, "sampler.yaml", "3", steps=judged + 13),
+    )
+
+    assert made.graph["3"]["inputs"]["steps"] == judged
+    assert assemble_target(driver.target)["3"]["inputs"]["steps"] == judged + 13
+
+
+def test_an_image_changed_during_discovery_is_uploaded_as_approved(tmp_path: Path) -> None:
+    service = Interfering()
+    driver = Driver(tmp_path, service)
+    approval = grant(driver)
+
+    made = present_while(driver, service, approval, lambda: change_input(driver))
+
+    (upload,) = made.uploads
+    assert upload.content == REFERENCE_BYTES
+    assert upload.sha256 == hashlib.sha256(REFERENCE_BYTES).hexdigest()
+
+
+def test_the_catalog_is_read_once_for_the_review_and_the_seeds(tmp_path: Path) -> None:
+    service = Interfering()
+    driver = Driver(tmp_path, service)
+    approval = grant(driver)
+    asked: list[Collection[str]] = []
+
+    present_while(driver, service, approval, lambda: asked.append(()))
+    service.action = None
+    terms: dict[str, Any] = {**IDS.kwargs(), **driver.request()}
+    before = len(asked)
+    original = service.node_catalog
+
+    def counted(class_types: Collection[str]) -> NodeCatalog:
+        asked.append(class_types)
+        return original(class_types)
+
+    service.node_catalog = counted  # type: ignore[method-assign]
+    materialize(driver.target, service, approval, edits=(TINT,), **terms)
+
+    assert len(asked) - before == 1
+
+
+def test_the_approved_seed_is_the_callers_even_when_zero_or_unlike_the_version(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path)
+    set_surface(driver.target, "sampler.yaml", "3", seed=0)
+    commit_parent(driver.target)
+    head = git(driver.target, "rev-parse", "HEAD")
+    assert assemble_target(driver.target)["3"]["inputs"]["seed"] == 0
+
+    kept: dict[str, Any] = {"seeds": ({"3.seed": 0},)}
+    assert present(driver, grant(driver, **kept), **kept).graph["3"]["inputs"]["seed"] == 0
+
+    chosen: dict[str, Any] = {"seeds": ({"3.seed": 7},)}
+    made = present(driver, grant(driver, **chosen), **chosen)
+    assert made.graph["3"]["inputs"]["seed"] == 7
+    assert [c.key for c in made.difference.controls] == ["strength"]
+    assert assemble_target(driver.target)["3"]["inputs"]["seed"] == 0
+    assert git(driver.target, "rev-parse", "HEAD") == head
+    assert git(driver.target, "status", "--porcelain") == ""
