@@ -1,6 +1,6 @@
 # Direct one change from an accepted workflow
 
-Proposed agreement for the [directed workflow story](../../docs/stories/directed-workflow/story.md) on `feature/directed-workflow/main`, based on `be7dc1759249c3597a193b8f5cb42b684381a91e`. The [slice plan](plan.md) is the planning record. Its archive destination is `docs/stories/directed-workflow/`. The [capability review](notes.md) informs design. This agreement leaves the Optimus interface open.
+Approved agreement for the [directed workflow story](../../docs/stories/directed-workflow/story.md) on `feature/directed-workflow/main`, based on `be7dc1759249c3597a193b8f5cb42b684381a91e`. The [slice plan](plan.md) is the planning record. Its archive destination is `docs/stories/directed-workflow/`. The [capability review](notes.md) informs design. This agreement leaves the Optimus interface open.
 
 ## Prepare the actual change
 
