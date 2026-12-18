@@ -1,14 +1,12 @@
 # Evaluator pipeline and seed replicas
 
-_Story from project planning, 2026-12-16, expanded at feature intake on 2026-12-16. Detail comes from the PRD at commit `018f2c8` (stories 16, 17, 17b, 17c, 19a, 19b, 24, 26, 27 and 28) and from two additions the lead approved: output checks on required and forbidden elements, and re-scoring retained outputs without rendering again. The route entry in `docs/roadmap.md` (feature 5) holds the agreed scope._
-
 ## Outcome
 
-An optimization run scores each iteration against the user's goal instead of the walking skeleton's stub. Each iteration renders several seed replicas, with seeds resolved, deduplicated and the seed strategy reported. Each replica is scored by deterministic objective metrics and by a replaceable vision analyst against the goal's axes and its required, optional and forbidden elements. The per-axis scores are aggregated by median, instability across replicas is flagged, and a batch in which some replicas failed still scores from the replicas that succeeded. Required and forbidden elements also yield an output check for each output and in aggregate, so a caller can treat a failed check as a constraint rather than read it off a blended score. Retained outputs of an earlier run can be scored again under the current goal without rendering. Standalone evaluation through `clo evaluate` reports the same scores in its results manifest, as numeric evidence only. Image workflows only.
+A user can compare image outputs against a goal, see variation across seeds and tell missing evidence from a poor score. Retained images can be scored under a changed goal without rendering again.
 
 ## Attributable evidence
 
-Beyond the primary metric optimus searches on, the evaluator produces evidence a reader can attribute, for each output and in aggregate: which output was evaluated (its identity in comfy-opt's output layout), which evaluator and version produced the score, which goal axis or element the score is for, and which evidence is missing, such as a failed replica, an unavailable analyst or an element the analyst could not judge. The evidence is structured fields and numbers, not prose, so it fits the numeric-only manifest seam. It is versioned from the start and changes additively.
+Each output and aggregate identifies what was evaluated, the evaluator version, the relevant axis or element and any missing evidence. Readers can distinguish a failed replica, an unavailable analyst and an element the analyst could not judge.
 
 ## Ownership
 
@@ -20,10 +18,10 @@ The operator defines the objective upstream, in the goal spec and bindings that 
 - **Dedupe.** Replicas whose output files are byte-identical are scored once and the score is applied to each.
 - **Partial batches.** A run in which some replicas failed and at least one output decoded is still comparable. The failed replicas keep their slots with their status, and the decoded and total counts are reported.
 - **Objective metrics.** Each decoded output gets deterministic image measures (sharpness, brightness, contrast, clipping). They are evidence beside the axis scores and do not enter the blend.
-- **Vision analyst.** A replaceable analyst scores each unique output on every goal axis from 0 to 1 and judges each goal element as present, absent or not judgeable. Its model runs on the endpoint the adapter selects for it, which defaults to the local vision model chosen in the feasibility spike. Its prose (rationales, issues, improvement pressure) describes observable media only, is retained beside the run's files, and never enters the manifest or the evaluation result.
+- **Vision analyst.** A replaceable analyst scores each unique output on every goal axis from 0 to 1 and judges each goal element as present, absent or not judgeable. The operator configures the analyst endpoint. Its prose (rationales, issues, improvement pressure) describes observable media only, is retained beside the run's files, and never enters the manifest or the evaluation result.
 - **Aggregation.** Each scored output's blend is the weighted sum of its axis scores. The run's blend is the median of those blends, and each axis's aggregate is the median of that axis. The spread of the blend across replicas, and an instability summary with a bimodality warning, are reported when at least two replicas were scored.
 - **Output checks.** Each required element yields a check that it is present, and each forbidden element a check that it is absent. On each scored output a check is passed, failed, or unverified when the analyst could not judge it or could not run. Across outputs a check fails when it failed on any output, is unverified when it failed nowhere but lacked evidence somewhere, and passes otherwise. Checks are evidence: they do not change scores, comparability or the run's state.
-- **Evaluation result.** The result optimus receives carries the blend, its spread, every axis aggregate, and counts of failed and unverified required checks as numbers. Its details name the run, the evaluator version, replica counts, the seed strategy, the instability summary and each check's aggregate status, and no prose.
+- **Evaluation result.** Report numeric measurements separately from output checks. Preserve run identity, replica counts, seed strategy, instability and each check's status.
 - **Re-scoring.** `comfy-opt rescore` takes an earlier run directory and scores its retained outputs under the target's current goal as a new run, without contacting ComfyUI. The new manifest names the source run, and each output keeps the identity it was rendered under.
 
 ## Acceptance criteria
@@ -36,17 +34,16 @@ The operator defines the objective upstream, in the goal spec and bindings that 
 - Each scored output carries its identity, its objective metrics, a score for every goal axis, a detection for every goal element, its output checks and the evaluator version, and the manifest's numeric part holds no prose.
 - The blend aggregate equals the median of per-output blends, not the blend of axis medians, in a case where the two differ.
 - A bimodal batch raises the bimodality warning; a tight batch does not.
-- A required element detected on three outputs and absent on one has an aggregate check `failed`, and the result reports one failed required check; a forbidden element the analyst could not judge on any output is `unverified`.
+- A required element detected on three outputs and absent on one has an aggregate check `failed`; a forbidden element the analyst could not judge on any output is `unverified`.
 - An unreachable or malformed analyst leaves the affected outputs `evaluator_failed_with_image`, records the missing evidence by kind, and the run fails with `evaluator_failed` only when nothing was scored.
 - A run with no analyst endpoint configured still renders and stays comparable. Its outputs carry objective metrics and no scores, every check is unverified with the reason `analyst_not_configured`, and no blend or axis aggregate is reported.
 - `comfy-opt rescore` on a completed run under a goal with a changed axis writes a new run whose manifest names the source, scores the changed axis, keeps the original output identities and seeds, and makes no ComfyUI call.
-- Each analyst call writes one trust audit line naming role, endpoint, tier and outcome, and no content.
+- Rescoring requires an analyst and verifies retained files against their recorded digests within the source run. It preserves the original run and refuses a destination already in use.
 
 ## Scope boundaries
 
-Video segments and video scoring (feature 10), the output transform and audit log beyond the existing audit line (feature 9), the proposer check (feature 6), the multi-iteration clamped-seed warning (PRD story 17a, deferred to the port because it reads chain history whose shape the SDK loop changes), parallel replica submission, and an evaluator calibration check against reference media.
+This story covers images. Optimus owns automatic selection during optimization. Scoring cannot discard an output.
 
 ## Open questions
 
-- Replica count and parallelism defaults, which need measurement on the engineer's machine.
-- The shape of optimus's published evaluation result, and whether it carries constraint results natively. Until it does, failed and unverified check counts travel as numeric aggregates.
+None for the current image evaluator.
