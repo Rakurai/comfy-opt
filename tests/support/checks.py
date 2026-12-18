@@ -77,6 +77,23 @@ def declare_slots(target: Path, *slots: tuple[str, str]) -> None:
     write_goal(target, input_slots=[{"name": n, "node_id": node} for n, node in slots])
 
 
+def write_workflow_inputs(
+    target: Path,
+    *,
+    slots: Iterable[tuple[str, str]] = (),
+    pins: Iterable[tuple[str, str, Any]] = (),
+) -> None:
+    """Write `workflow-inputs.yaml` from (name, node id) slots and (node id, key, value) pins."""
+    write_yaml(
+        target / "workflow-inputs.yaml",
+        {
+            "version": 1,
+            "input_slots": [{"name": n, "node_id": node} for n, node in slots],
+            "pinned_inputs": [{"node_id": n, "key": k, "value": v} for n, k, v in pins],
+        },
+    )
+
+
 def write_bindings(target: Path, *entries: tuple[str, str, str]) -> None:
     """Write `bindings.yaml` from (slot, image, purpose) triples."""
     write_yaml(
