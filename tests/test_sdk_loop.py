@@ -23,7 +23,7 @@ import yaml
 from clo.cli.app import app as clo_app
 from typer.testing import CliRunner, Result
 
-from comfy_opt.comfy_client import ComfyUnreachableError
+from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef
 from tests.support.analyst_endpoint import ANALYST_KEY
 from tests.support.models import SD15
 from tests.support.scripted_sdk import Files, Step, scripted_run
@@ -263,6 +263,17 @@ def test_a_measured_run_recovers_its_ancestry_and_evidence_from_a_fresh_clone(
         shutil.copytree(fresh, Path(kept) / "clone", symlinks=True)
 
 
+def baseline_attempts(project: Path, run_id: str = RUN) -> list[Path]:
+    """The attempt leaves a baseline left under the project's retained output, in order."""
+    return sorted((project / "clo" / "output" / run_id / "baseline").glob("attempt-*"))
+
+
+def image_of(leaf: Path) -> bytes:
+    """The one image an attempt retained."""
+    (image,) = leaf.glob(f"outputs/*/*/{RENDERED}")
+    return image.read_bytes()
+
+
 def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_apart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,7 +288,19 @@ def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_ap
     assert outcome["halt"] is None and outcome["total_experiments"] == 0
     assert scripted.gateway.requests == []  # no conversation was opened
     assert git(project.path, "branch", "--list", RECORDED) == ""
+    (leaf,) = baseline_attempts(project.path)
+    assert image_of(leaf) == rendering(0)  # the unmeasured image is retained
     scripted.assert_clean()
+
+    with scripted_run(monkeypatch, project.path, {}) as repeat_scripted:
+        repeated = optimize(project.path)  # the same run id: only a new one can measure again
+
+    assert repeated.exit_code != 0
+    assert json.loads(repeated.stderr.strip().splitlines()[-1])["code"] == "OUTPUT_CLAIMED"
+    assert len(project.comfy.submitted) == 1  # the refused repeat rendered nothing
+    assert baseline_attempts(project.path) == [leaf]
+    assert image_of(leaf) == rendering(0)
+    repeat_scripted.assert_clean()
 
 
 def test_unavailable_scoring_halts_the_run_without_a_record_or_the_analysts_words(
@@ -344,4 +367,140 @@ def test_a_server_lost_after_the_probe_halts_without_a_repair_or_a_charge(
     assert scripted.model.turns_of("exp-001") == ["opening"]  # not told to repair the workflow
     recorded = git(project.path, "log", "--format=%s", RECORDED)
     assert "exp-001" not in recorded and "baseline" in recorded
+    scripted.assert_clean()
+
+
+def test_a_baseline_lost_to_scoring_keeps_its_image_and_an_explicit_retry_adds_an_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = build_project(
+        tmp_path,
+        monkeypatch,
+        [Judgment(0.5), Judgment(0.6)],  # the retried baseline, then its one experiment
+        analyst_replies=["http_500"] * 60,
+        max_iterations=1,
+    )
+    # The retry continues into the loop, so the conversation needs one precise turn to take.
+    one_edit = {"exp-001": [edited("surfaces/sampler.yaml", lambda d: d["3"].update(cfg=7))]}
+
+    with scripted_run(monkeypatch, project.path, one_edit) as scripted:
+        halted = optimize(project.path)
+        (first,) = baseline_attempts(project.path)
+        retained = image_of(first)
+        baseline_renders = len(project.comfy.submitted)
+        project.analyst.replies.clear()  # the operator fixed the cause and repeats the command
+        retried = optimize(project.path)
+
+    assert halted.exit_code == 2
+    assert retained == rendering(0)
+    assert retried.exit_code == 0, retried.stderr
+    first_leaf, second_leaf = baseline_attempts(project.path)
+    assert first_leaf == first
+    assert image_of(first_leaf) == retained  # the first image is untouched
+    assert image_of(second_leaf) == rendering(1)  # the retry rendered anew
+    # Baseline attempts and experiment renders are counted apart.
+    assert baseline_renders == 1
+    experiment_renders = len(project.comfy.submitted) - baseline_renders - 1
+    assert experiment_renders == 1
+    assert len(baseline_attempts(project.path)) == 2
+    scripted.assert_clean()
+
+
+class LateEditComfy(ScriptedComfy):
+    """The scripted server, recording each image it fetches and calling `after_fetch` with the
+    fetch's index once the image is in place, so a test can act between render and judgment."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fetched: list[bytes] = []
+        self.after_fetch: Callable[[int], None] = lambda _index: None
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        path = super().fetch_output(ref, dest_dir)
+        self.fetched.append(path.read_bytes())
+        self.after_fetch(len(self.fetched) - 1)
+        return path
+
+
+def drift_after_fetch(root: Path, index: int) -> Callable[[int], None]:
+    """Change the measured sampler surface in the experiment's checkout, once, right after the
+    `index`-th image arrives: the workflow no longer matches what was rendered."""
+    fired: list[int] = []
+
+    def drift(fetched: int) -> None:
+        if fetched != index or fired:
+            return
+        fired.append(fetched)
+        (checkout,) = [p for p in (root / ".clo-worktrees").iterdir() if p.is_dir()]
+        path = checkout / "surfaces/sampler.yaml"
+        document = yaml.safe_load(path.read_text())
+        document["3"]["cfg"] = 9
+        path.write_text(yaml.safe_dump(document, sort_keys=False))
+
+    return drift
+
+
+def contents(leaf: Path) -> dict[str, str]:
+    """Every file an attempt retained, by relative path, with its digest."""
+    files = sorted(p for p in leaf.rglob("*") if p.is_file())
+    return {str(p.relative_to(leaf)): sha256(p.read_bytes()) for p in files}
+
+
+@pytest.mark.parametrize("failure", ["analyst", "drift"])
+def test_an_unrecorded_experiment_keeps_its_image_and_an_explicit_retry_adds_an_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    comfy = LateEditComfy()
+    project = build_project(
+        tmp_path,
+        monkeypatch,
+        [Judgment(0.0), Judgment(0.4)],  # the baseline, then the retried experiment
+        comfy=comfy,
+        max_iterations=1,
+        # The baseline is judged; every request after it fails.
+        analyst_replies=["answer", *["http_500"] * 60] if failure == "analyst" else (),
+    )
+    root = project.path
+    if failure == "drift":
+        comfy.after_fetch = drift_after_fetch(root, index=1)
+    one_edit = {"exp-001": [edited("surfaces/sampler.yaml", lambda d: d["3"].update(cfg=7))]}
+    experiment = root / "clo" / "output" / RUN / "exp-001"
+
+    with scripted_run(monkeypatch, root, one_edit) as scripted:
+        halted = optimize(root)
+
+        # The image was rendered and fetched, then the run halted with no measurement.
+        assert comfy.fetched == [rendering(0), rendering(1)]
+        assert halted.exit_code == 2
+        assert "exp-001" not in git(root, "log", "--format=%s", RECORDED)
+        assert not [p for p in (root / ".clo-worktrees").iterdir() if p.is_dir()]
+        # With the checkout gone, the image and what describes it remain.
+        (first,) = sorted(experiment.glob("attempt-*"))
+        assert image_of(first) == rendering(1)
+        assert {"status.json", "manifest.json"} <= set(contents(first))
+        [lost] = manifest_of(root, str(first.relative_to(root)))["replicas"][0]["outputs"]
+        assert lost["sha256"] == sha256(rendering(1))
+        retained = contents(first)
+
+        project.analyst.replies.clear()  # the operator repeats the command under the same run
+        retried = optimize(root)
+
+    assert retried.exit_code == 0, retried.stderr
+    first_leaf, second_leaf = sorted(experiment.glob("attempt-*"))
+    assert first_leaf == first and contents(first_leaf) == retained  # nothing earlier changed
+    assert second_leaf.name != first_leaf.name
+    # The run rendered the experiment once more and measured the baseline only once.
+    assert comfy.fetched == [rendering(0), rendering(1), rendering(2)]
+    assert len(baseline_attempts(root)) == 1
+
+    # The measurement names the attempt that earned it, with its own image and digest.
+    from clo.core.git_ops import get_experiment_log
+
+    [record] = [r for r in get_experiment_log(RECORDED, cwd=root) if r.experiment_id == "exp-001"]
+    assert record.outcome == "measured"
+    assert record.output_subpath == f"{RUN}/exp-001/{second_leaf.name}"
+    assert record.evidence_ref == f"clo/output/{record.output_subpath}"
+    [output] = manifest_of(root, record.evidence_ref)["replicas"][0]["outputs"]
+    assert image_of(second_leaf) == rendering(2)
+    assert output["sha256"] == sha256(rendering(2)) != sha256(rendering(1))
     scripted.assert_clean()

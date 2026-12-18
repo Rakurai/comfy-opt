@@ -36,7 +36,7 @@ Only Optimus writes history and publishes to Main. Initial acceptance stays expl
 
 ## Implementation context
 
-The remaining sections describe the existing adapter. The planned operations extend its limited edit scope and separate execution evidence from the evaluator. The SDK work in [#135](https://github.com/Rakurai/comfy-opt/pull/135) still depends on the evaluator to write the final manifest. Its standalone retention guarantee cannot be assumed for an unrecorded optimization attempt. The pinned engine can remove that attempt after a halt. Preserve existing artifacts and check engine support before offering directed operations.
+The remaining sections describe the existing adapter. The planned operations extend its limited edit scope and separate execution evidence from the evaluator. The SDK work in [#135](https://github.com/Rakurai/comfy-opt/pull/135) still depends on the evaluator to write the final manifest. Its standalone retention guarantee does not cover every unrecorded optimization attempt: the pinned engine keeps the output of a halted baseline and of an experiment halted by a platform failure or a changed measured file, but may remove the unrecorded attempts of an experiment halted by the conversation or interrupted (see the [operator guide](operator-proof.md)). Preserve existing artifacts and check engine support before offering directed operations.
 
 ## Relationship to optimus
 
