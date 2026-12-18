@@ -2,6 +2,40 @@
 
 This document owns the approved engineering structure of comfy-opt and the constraints it holds. Mechanical facts (schema fields, signatures, configuration keys, module lists) belong to the code.
 
+## Planned architecture for directed work and search
+
+Optimus coordinates preparation, execution, measurement and publication independently. A directed client can request each through Optimus. Search uses the same domain operations after choosing a change. Objective selection, hypotheses, budgets, ranking and lessons stay with the driver. The following responsibilities guide design. No new plugin signatures, transport or file format have been agreed.
+
+### ComfyUI capabilities
+
+| Operation | What the editor or caller needs |
+| --- | --- |
+| Discover | Query the installed catalog, models, compatible ports and available tools. Distinguish missing resources from a failed discovery request. |
+| Inspect | Explain the chosen version's graph, exposed controls, effective values, connections, input slots, bindings, output nodes and dependencies. Trace which paths depend on an image. |
+| Create | Translate a requested effect into a connected workflow from available nodes. Return named slots, controls, outputs and outstanding requirements even when no image has been supplied. |
+| Modify | Apply an exact edit directly or use the SDK editor for a requested effect. Return a candidate and the full difference from its actual base, including wiring, controls, slots and bindings. |
+| Validate | Check ports, graph integrity, resources, bindings, pins and freezes. Separate a sound draft with missing inputs from readiness to execute. Report actionable objections without leaking inputs. |
+| Execute | Run the approved candidate with resolved settings, correlate actual submissions, collect media and finish the execution record independently of assessment. |
+| Measure | Read retained evidence and requested criteria. Return observations, checks and explicit gaps without submitting another job. |
+
+### Design the editor's minimum useful tools first
+
+Start with a three-image graph. Give the SDK editor the installed node descriptions, typed connections, model choices and a trace from each exposed control to the affected outputs. Test whether it can choose an available conditioning chain, identify a missing capability and ask a precise question. Compare a direct control change with an open-ended structural request. Both must produce the same kind of inspectable candidate. Clients need no knowledge of ComfyUI node encoding.
+
+For “remove Texture”, trace the slot through its loader and encoder. Remove exclusively dependent nodes, reconnect conditioning, preserve shared nodes and reconcile controls, slot definitions and bindings together. Show removed references without deleting input files or changing older versions. Reject dangling edges, hidden changes to frozen values and edits beyond the authorized scope. Ordinary tuning cannot rewrite bindings, assessment criteria or its own permissions.
+
+Before agreeing an Optimus interface, walk through the [four proofs](roadmap.md#four-proofs) together. Identify the smallest reusable operations and information needed for those examples, including failure reports and evidence recovery. Decide which edits need deterministic tools and which need SDK reasoning. Leave call shapes and storage choices to that review.
+
+### Execution and publication
+
+Preparation can return a question. Execution takes an identified candidate and independently granted authority. Optimus checks the version, scope, resolved inputs, seed policy and budget before dispatch. If a human-approved candidate changes, return it for review. The plugin finishes durable execution evidence first. Optimus must preserve it through scoring failure, drift and cleanup, even when a search cannot record a measurement. See [execution identity](model.md#planned-execution-identity-and-evidence).
+
+Only Optimus writes history and publishes to Main. Initial acceptance stays explicit. For subsequent directed Main work, **Apply and run** authorizes execution and publication together. Successful execution advances the expected Main even without measurements. Exploration stays on its branch. Approved adaptation produces Integration candidates. Only explicit acceptance of a selected candidate advances Main from Integration. Check the expected Main and exact result at publication. Keep a stale or failed result inspectable without overwriting newer work. Reconnecting must never invoke the editor, render or publish a second time.
+
+## Implementation context
+
+The remaining sections describe the existing adapter. The planned operations extend its limited edit scope and separate execution evidence from the evaluator. They do not describe an installed interface.
+
 ## Relationship to optimus
 
 comfy-opt is an optimus `PlatformAdapter` for ComfyUI workflows. It subclasses optimus's base adapter class, overrides the four required execution methods (scaffold check, run, comparable-output test, evaluate) plus the failure-evidence description, and registers as platform `comfy-opt` through optimus's entry-point registry. The adapter is one top-level module of the package and the only module that imports optimus; the workflow primitives and checks it wires together live in the core layer.
