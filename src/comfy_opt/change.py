@@ -465,9 +465,9 @@ def prepare_materialization(
         return Prepared(unloaded, {}, None, committed.pins, ())
     found.extend(_changed_goal(committed, goal))
     found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
-    difference = _difference(committed.graph, graph)
+    difference = graph_difference(committed.graph, graph)
     catalog = _discover(graph, source)
-    found.extend(_scope_objections(difference, set(scope)))
+    found.extend(scope_objections(difference, set(scope)))
     found.extend(
         graph_objections(
             committed.graph,
@@ -476,10 +476,10 @@ def prepare_materialization(
             bound=bound_nodes(committed.slots, committed.bindings),
         )
     )
-    found.extend(_dangling(graph))
+    found.extend(dangling_links(graph))
     found.extend(_negative_slots(graph))
     if catalog:
-        found.extend(_unfit(graph, catalog, difference))
+        found.extend(catalog_objections(graph, catalog, difference))
     description = _describe(graph, catalog, committed.revision, (), ())
     candidate = Candidate(
         base=committed.revision,
@@ -574,7 +574,7 @@ def _safe(name: Any) -> str:
     return name if isinstance(name, str) and _IDENTIFIER.fullmatch(name) else "(unreadable name)"
 
 
-def _difference(before: ApiWorkflow, after: ApiWorkflow) -> Difference:
+def graph_difference(before: ApiWorkflow, after: ApiWorkflow) -> Difference:
     nodes: list[NodeChange] = []
     controls: list[ControlChange] = []
     links: list[LinkChange] = []
@@ -644,7 +644,7 @@ def _kind(was_absent: bool, is_absent: bool) -> ChangeKind:
     return "added" if was_absent else "removed" if is_absent else "changed"
 
 
-def _scope_objections(difference: Difference, scope: Collection[str]) -> list[str]:
+def scope_objections(difference: Difference, scope: Collection[str]) -> list[str]:
     """One objection per out-of-scope node edit, and per input of a node not already named."""
     found: list[str] = []
     named: set[str] = set()
@@ -676,7 +676,7 @@ def _negative_slots(graph: ApiWorkflow) -> list[str]:
     ]
 
 
-def _dangling(graph: ApiWorkflow) -> list[str]:
+def dangling_links(graph: ApiWorkflow) -> list[str]:
     return [
         f"Input {_safe(key)} of node {_safe(node_id)} reads missing node {_safe(value[0])}."
         for node_id, node in graph.items()
@@ -685,7 +685,9 @@ def _dangling(graph: ApiWorkflow) -> list[str]:
     ]
 
 
-def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> list[str]:
+def catalog_objections(
+    graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference
+) -> list[str]:
     """Objections the catalog supports to the changed part of `graph`: classes it lacks, inputs
     its class does not declare or requires, values of the wrong type or range, and links of the
     wrong port type. A node whose class changed is judged on every input, any other node on the

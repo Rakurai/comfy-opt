@@ -13,12 +13,7 @@ from typing import Any
 
 import pytest
 
-from comfy_opt.construction import (  # type: ignore[attr-defined]  # entry point lands with #176
-    Edit,
-    Insertion,
-    Removal,
-    restructure,
-)
+from comfy_opt.construction import Edit, Insertion, Removal, restructure
 from comfy_opt.core.bindings import Binding, Bindings
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.goal import InputSlot, PinnedInput
