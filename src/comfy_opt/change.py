@@ -40,6 +40,7 @@ from comfy_opt.proposal_check import (
     bound_nodes,
     canonical,
     committed_bytes,
+    committed_path_known,
     export_parent,
     frozen_inputs,
     graph_objections,
@@ -414,15 +415,18 @@ def _image(
         if content is None or hashlib.sha256(content).hexdigest() != retained.sha256:
             return None
         return content, retained.path
-    content = _committed_image(target, image)
-    if content is not None:
-        return content, image
     try:
-        committed_bytes(target, image)
+        committed = committed_bytes(target, image)
     except ComfyOptError:
+        # Only Git's positive answer that the version has no such path makes the image untracked.
+        # A failed read of a tracked image is a blocker, never a reason to read the project.
+        if committed_path_known(target, image) is not False:
+            return None
         content = _project_image(project, image)
         return None if content is None else (content, image)
-    return None
+    if not image_exists(target, image) or (target / image).read_bytes() != committed:
+        return None  # a run uploads the checkout's file, so it must still be the committed one
+    return committed, image
 
 
 def _project_image(project: Path | None, image: str) -> bytes | None:
@@ -433,18 +437,6 @@ def _project_image(project: Path | None, image: str) -> bytes | None:
         return (project / image).read_bytes()
     except OSError:
         return None
-
-
-def _committed_image(target: Path, image: str) -> bytes | None:
-    """The committed bytes of `image`, only while the checkout still holds exactly those bytes:
-    a run uploads the checkout's file, so a deleted or edited one is not the version's image."""
-    try:
-        committed = committed_bytes(target, image)
-    except ComfyOptError:
-        return None
-    if not image_exists(target, image) or (target / image).read_bytes() != committed:
-        return None
-    return committed
 
 
 def prepare_change(

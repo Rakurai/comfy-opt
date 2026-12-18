@@ -149,6 +149,14 @@ def committed_bytes(worktree: Path, name: str) -> bytes:
     return _git(worktree, "show", f"HEAD:{name}")
 
 
+def committed_path_known(worktree: Path, name: str) -> bool | None:
+    """Whether `HEAD` holds `name`; `None` when Git cannot say."""
+    try:
+        return bool(_git(worktree, "ls-tree", "-z", "HEAD", "--", name))
+    except ComfyOptError:
+        return None
+
+
 def export_parent(worktree: Path, destination: Path) -> None:
     """Write the workflow and policy files of `HEAD` under `destination`, surfaces included."""
     listing = _git(worktree, "ls-tree", "-r", "--name-only", "-z", "HEAD")

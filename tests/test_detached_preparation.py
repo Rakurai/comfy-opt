@@ -16,8 +16,10 @@ from typing import Any
 
 import pytest
 
+from comfy_opt import proposal_check
 from comfy_opt.change import Blocker, RetainedImage, SetControl
 from comfy_opt.core.catalog import NodeCatalog
+from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.directed_run import Approval, Refusal, approve
 from tests.support.checks import add_image_loader, declare_slots, place_image, write_bindings
 from tests.support.detached import detached, prepare, present, write_literal
@@ -455,3 +457,26 @@ def test_materialization_uploads_the_retained_bytes_and_refuses_a_copy_changed_a
     assert (upload.slot, upload.name, upload.content) == ("subject", "ref.png", REFERENCE_BYTES)
     assert mentions(raised.value.objections, "subject")
     assert driver.service.enqueue_calls == 0 and driver.service.uploads == []
+
+
+def test_a_committed_image_that_git_cannot_read_is_never_replaced_by_the_original_s_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = project_with(tmp_path, tracked=True)
+    (project / IMAGE).write_bytes(b"edited later in the original")
+    real = proposal_check._git
+
+    def failing(worktree: Path, *arguments: str) -> bytes:
+        if any(IMAGE in argument for argument in arguments):
+            raise ComfyOptError("git_failed", f"git {arguments[0]} failed")
+        return real(worktree, *arguments)
+
+    with detached(project) as checkout:
+        (checkout / IMAGE).unlink()
+        monkeypatch.setattr(proposal_check, "_git", failing)
+        prepared = prepare(checkout, source_with_image_loader(), project, scope=("3",))
+
+    assert prepared.candidate.blockers == (
+        Blocker(kind="missing_image", node_id="10", slot="subject"),
+    )
+    assert prepared.references == ()
