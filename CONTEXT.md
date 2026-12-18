@@ -71,7 +71,7 @@ The finished run directory a **Re-score** reads: its manifest and retained decod
 `status.json` in a run directory: the run's state (`running`, `complete` or `failed`), replaced atomically as the run moves on. A consumer that restarts reads it and does not relaunch a run that is not `running`. A consumer interface, additive-only after first release.
 
 **Workflow inputs**:
-`workflow-inputs.yaml` in the **Experiment target**: the versioned `input_slots` and `pinned_inputs` a workflow declares independently of any assessment, so it needs no **Goal spec** to be inspected, prepared or rendered. Each kind of declaration has one source, this file or the **Goal spec**. A proposal never changes it.
+`workflow-inputs.yaml` in the **Experiment target**: the `input_slots` and `pinned_inputs` a workflow declares, committed with it independently of any assessment, so it needs no **Goal spec** to be inspected, prepared or rendered. Each kind of declaration has one source, this file or the **Goal spec**. A proposal never changes it.
 
 **Reference binding**:
 The mapping, in a bindings file in the **Experiment target**, from a named input slot declared in the **Workflow inputs** or the **Goal spec** to a reference image and its operator-supplied purpose. Written by the consumer before a run; the manifest records which reference fed which slot.

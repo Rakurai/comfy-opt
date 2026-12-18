@@ -87,7 +87,6 @@ def write_workflow_inputs(
     write_yaml(
         target / "workflow-inputs.yaml",
         {
-            "version": 1,
             "input_slots": [{"name": n, "node_id": node} for n, node in slots],
             "pinned_inputs": [{"node_id": n, "key": k, "value": v} for n, k, v in pins],
         },

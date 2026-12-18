@@ -144,7 +144,6 @@ def test_pins_in_a_goal_and_slots_in_the_inputs_file_are_both_in_force(driver: D
 
 
 VALID: dict[str, Any] = {
-    "version": 1,
     "input_slots": [{"name": "subject", "node_id": "11"}],
     "pinned_inputs": [{"node_id": "3", "key": "seed", "value": 0}],
 }
@@ -154,10 +153,6 @@ BOTH = [FILE, "goal.yaml"]
 @pytest.mark.parametrize(
     ("document", "goal", "named"),
     [
-        pytest.param(
-            {k: v for k, v in VALID.items() if k != "version"}, {}, [FILE], id="no_version"
-        ),
-        pytest.param({**VALID, "version": 2}, {}, [FILE], id="unknown_version"),
         pytest.param({**VALID, "axes": []}, {}, [FILE], id="unknown_key"),
         pytest.param(
             {**VALID, "input_slots": [*VALID["input_slots"], {"name": "subject", "node_id": "20"}]},
