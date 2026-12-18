@@ -10,6 +10,7 @@ diagnostic detail, and the released description still names the phase, code and 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -206,3 +207,74 @@ def test_a_run_id_refusal_stays_actionable_but_bounded_to_one_line() -> None:
     released = released_run_failure("invalid_run_id", message)
 
     assert released.startswith("Run id 'x") and len(released) <= 200 and "\n" not in released
+
+
+GIT_STDERR = f"fatal: unable to access 'http://operator:SYNTH-PASSWORD-7782@git.invalid/{LOG_SECRET}'"
+
+
+def assert_log_clean(caplog: pytest.LogCaptureFixture) -> None:
+    """No captured record, whatever its logger or level, holds a synthetic sensitive value."""
+    text = "\n".join(f"{r.name} {r.getMessage()} {r.exc_text or ''}" for r in caplog.records)
+    assert_clean(text)
+    assert caplog.records
+
+
+def test_a_scaffold_probe_failure_is_logged_by_code_without_the_raw_message(
+    target: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    fault = ComfyOptError("comfy_response_unrecognized", f"{SERVER_PROSE} {CREDENTIAL_URL}")
+    adapter = make_adapter(ModelConnector(FakeModelSource(sd15_installed(), down=fault)))
+
+    adapter.scaffold_check(
+        target, optimus_context(target).manifest, {"COMFYUI_URL": CREDENTIAL_URL}
+    )
+
+    assert_log_clean(caplog)
+    assert "comfy_response_unrecognized" in caplog.text
+
+
+def test_a_run_level_comfyui_error_is_logged_by_code_without_the_raw_message(
+    target: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    fault = ComfyOptError("comfy_response_unrecognized", f"{SERVER_PROSE} {CREDENTIAL_URL}")
+    source = FakeRunSource(faults={"check_reachable": fault}, logs=LOGS)
+    adapter = make_adapter(ModelConnector(source))
+
+    with pytest.raises(PlatformFailure):
+        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
+
+    assert_log_clean(caplog)
+    assert "comfy_response_unrecognized" in caplog.text
+
+
+def test_a_runner_failure_is_logged_without_its_message_or_log_lines(
+    target: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    error = ExecutionError("3", "KSampler", SERVER_PROSE, "OutOfMemoryError")
+    source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error), logs=LOGS)
+
+    execute(target, context(target, tmp_path), source)
+
+    assert_log_clean(caplog)
+
+
+def test_a_failed_git_probe_is_logged_without_its_stderr_or_path(
+    target: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    caplog.set_level("DEBUG")
+    failed = subprocess.CompletedProcess([], 128, stdout="", stderr=GIT_STDERR)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: failed)
+    adapter = make_adapter(ModelConnector(FakeRunSource()))
+
+    with pytest.raises(PlatformFailure):
+        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
+
+    assert_log_clean(caplog)
+    assert str(target) not in caplog.text
+    assert "128" in caplog.text

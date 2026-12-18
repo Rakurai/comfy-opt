@@ -88,7 +88,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 source.check_reachable()
                 installed = source.installed_models()
         except ComfyOptError as error:
-            _LOG.warning("scaffold probe of ComfyUI failed (%s): %s", error.code, error.message)
+            _LOG.warning("scaffold probe of ComfyUI failed (%s)", safe_code(error.code))
             address = redact_address(url)
             message = (
                 f"ComfyUI is unreachable at {address}"
@@ -123,7 +123,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         except ComfyUnreachableError:
             raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
         except ComfyOptError as error:
-            _LOG.warning("run failed (%s): %s", error.code, error.message)
+            _LOG.warning("run failed (%s)", safe_code(error.code))
             raise PlatformFailure(released_run_failure(error.code, error.message)) from None
 
     def _run(
@@ -266,7 +266,7 @@ def _chain_seed(plugin_dir: Path, override: int | None) -> int:
     except OSError as error:
         raise ComfyOptError("git_failed", f"git rev-list failed: {error}") from error
     if done.returncode != 0:
-        _LOG.warning("git rev-list failed in %s: %s", plugin_dir, done.stderr.strip())
+        _LOG.warning("git rev-list failed with status %d", done.returncode)
         raise ComfyOptError("git_failed", f"git rev-list failed with status {done.returncode}")
     roots = done.stdout.split()
     if not roots:
