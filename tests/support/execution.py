@@ -434,12 +434,13 @@ class Driver:
     def reopen(self, ids: Ids = Ids(), *, with_service: bool = True) -> Seen:
         """Reopen an earlier attempt from the store alone. With the service it may query a known
         job; it never enqueues."""
+        module = product()
         try:
-            raw = product().reopen(
+            raw = module.reopen(
                 self.store,
                 **ids.kwargs(),
                 source=self.service if with_service else None,
             )
-        except ComfyOptError as error:
+        except (ComfyOptError, module.Refusal) as error:
             return _refused(error)
         return _seen(raw)

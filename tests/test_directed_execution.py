@@ -326,6 +326,58 @@ def test_known_failure_unavailable_receipt_and_lost_bytes_are_three_different_an
     assert seen[2].failure is None and [s.status for s in seen[2].slots] == ["missing"]
 
 
+def test_a_record_copied_from_another_attempt_is_refused_before_any_query(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(die_on_first_await=True))
+    driver.run()  # op-1 is acknowledged and still waiting: reopening would query its job
+    driver.run(SECOND)
+    shutil.copy(
+        driver.store / "op-2" / "iter-2" / "attempt-2" / "dispatch.json",
+        driver.store / "op-1" / "iter-1" / "attempt-1" / "dispatch.json",
+    )
+    queried: list[str] = []
+    wait = driver.service.await_completion
+
+    def counted(prompt_id: str, **kwargs: Any) -> Any:
+        queried.append(prompt_id)
+        return wait(prompt_id, **kwargs)
+
+    driver.service.await_completion = counted  # type: ignore[method-assign]
+
+    seen = driver.reopen()
+
+    assert seen.state == "refused" and seen.objections
+    assert seen.operation_id is None and seen.prompt_id is None
+    assert queried == [] and driver.service.enqueue_calls == 2
+
+
+def test_a_file_that_belongs_to_another_attempt_is_not_this_attempts_evidence(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path, savers=2)
+    driver.run()
+    driver.run(SECOND)  # the same graph renders the same bytes under another attempt
+    elsewhere = {s.node_id: s for s in driver.reopen(SECOND, with_service=False).slots}
+    record = driver.store / "op-1" / "iter-1" / "attempt-1" / "dispatch.json"
+    data = json.loads(record.read_text("utf-8"))
+    hijacked = data["outputs"][0]["node_id"]
+    other = elsewhere[hijacked].file
+    assert other is not None
+    data["outputs"][0]["file"] = f"../../../{other}"
+    assert data["outputs"][0]["sha256"] == elsewhere[hijacked].sha256
+    record.write_text(json.dumps(data), "utf-8")
+
+    seen = {s.node_id: s for s in driver.reopen(with_service=False).slots}
+
+    assert seen[hijacked].status != "verified"
+    assert seen[hijacked].path is None
+    assert seen[hijacked].sha256 == elsewhere[hijacked].sha256  # the recorded digest still
+    (kept,) = (s for n, s in seen.items() if n != hijacked)
+    assert kept.status == "verified" and kept.path is not None
+    assert driver.store / "op-1" / "iter-1" / "attempt-1" in kept.path.parents
+
+
 def test_the_same_operation_cannot_be_submitted_again_under_other_iteration_or_attempt_names(
     tmp_path: Path,
 ) -> None:

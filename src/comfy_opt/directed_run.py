@@ -450,7 +450,7 @@ def dispatch(
     try:
         run.write_record(RECORD_FILE, held, exclusive=True)
     except FileExistsError:
-        earlier = _read(run)
+        earlier = _read(run, operation_id, iteration_id, attempt_id)
         if earlier.request_sha256 != held.request_sha256:
             raise Refusal(
                 "This attempt already holds a different request: new work needs a fresh "
@@ -503,7 +503,8 @@ def reopen(
     run = _attempt_directory(store, operation_id, iteration_id, attempt_id)
     if not (run.path / RECORD_FILE).exists():
         raise Refusal(f"The store holds no attempt {operation_id}/{iteration_id}/{attempt_id}.")
-    return _resolve(run, _read(run), source, store, timeout_s)
+    record = _read(run, operation_id, iteration_id, attempt_id)
+    return _resolve(run, record, source, store, timeout_s)
 
 
 def _attempt_directory(store: Path, operation: str, iteration: str, attempt: str) -> RunDirectory:
@@ -543,8 +544,20 @@ def _controls(materialized: Materialized) -> dict[str, Any]:
     }
 
 
-def _read(run: RunDirectory) -> _Attempt:
-    return _Attempt.model_validate_json((run.path / RECORD_FILE).read_text("utf-8"))
+def _read(run: RunDirectory, operation: str, iteration: str, attempt: str) -> _Attempt:
+    """The attempt's record, which must be the one for these ids: a record copied from another
+    attempt is not this attempt's history, and nothing is queried on its say-so."""
+    record = _Attempt.model_validate_json((run.path / RECORD_FILE).read_text("utf-8"))
+    if (record.operation_id, record.iteration_id, record.attempt_id) != (
+        operation,
+        iteration,
+        attempt,
+    ):
+        raise Refusal(
+            f"The record held for {operation}/{iteration}/{attempt} belongs to "
+            f"{record.operation_id}/{record.iteration_id}/{record.attempt_id}."
+        )
+    return record
 
 
 def _request_digest(materialized: Materialized) -> str:
@@ -644,11 +657,11 @@ def _slot(run: RunDirectory, output: OutputEvidence, store: Path) -> Slot:
     file: str | None = None
     if output.file is not None and not output.missing:
         path = (run.path / output.file).resolve()
-        if path.is_relative_to(store.resolve()):
+        if path.is_relative_to(run.path.resolve()):
             file = path.relative_to(store.resolve()).as_posix()
             path = run.path / output.file
             status = _verify(path, output)
-        else:  # a record that points outside the store is not evidence of a retained file
+        else:  # a record that points outside the attempt is not evidence of a retained file
             path = None
             status = "altered"
     return Slot(
