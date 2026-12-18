@@ -22,6 +22,7 @@ ERROR_CODES = frozenset(
         "invalid_run_id",
         "invalid_template",
         "invalid_workflow",
+        "invalid_workflow_inputs",
         "not_an_experiment_target",
         "output_not_ignored",
         "run_id_reused",

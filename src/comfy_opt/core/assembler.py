@@ -13,9 +13,9 @@ from pathlib import Path
 
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.goal import PinnedInput
-from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.template import SURFACES_DIR, invalid_template, read_template
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import read_declarations
 from comfy_opt.core.yaml_mapping import read_mapping
 
 IMAGE_OUTPUT_CLASSES = frozenset({"SaveImage"})
@@ -75,8 +75,8 @@ def assemble_with_pins(target: Path, pins: tuple[PinnedInput, ...]) -> ApiWorkfl
 
 
 def assemble_target(target: Path) -> ApiWorkflow:
-    """The API graph for `target`'s current files, pinned by its `goal.yaml`."""
-    return assemble_with_pins(target, load_goal(target).pinned_inputs)
+    """The API graph for `target`'s current files, pinned by the pins it declares."""
+    return assemble_with_pins(target, read_declarations(target).pins)
 
 
 def graph_sha256(graph: Mapping[str, object]) -> str:

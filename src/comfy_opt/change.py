@@ -30,16 +30,21 @@ from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, image_exists, load_
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, Goal, InputSlot, PinnedInput
-from comfy_opt.core.goal_files import load_optional_goal
+from comfy_opt.core.goal import InputSlot, PinnedInput
 from comfy_opt.core.policy import POLICY_FILE, load_freezes
 from comfy_opt.core.seeds import detect_seed_identities
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import (
+    WORKFLOW_INPUTS_FILE,
+    WorkflowInputs,
+    read_declarations,
+)
 from comfy_opt.proposal_check import (
     UNCHECKABLE_POLICY,
     bound_nodes,
     canonical,
     committed_bytes,
+    committed_path_known,
     export_parent,
     frozen_inputs,
     graph_objections,
@@ -184,8 +189,25 @@ class Reference:
     slot: str
     node_id: str
     image: str
-    """The image's path in the target, as bound."""
+    """The image's path in the target, as bound. A run uploads it under this name."""
     content: bytes
+    source: str
+    """The path of the file that supplied `content`: the bound path unless a retained copy was
+    selected for the slot. It is the path a grant must cover, in the original project when the
+    bytes were read from there."""
+
+
+@dataclass(frozen=True)
+class RetainedImage:
+    """A copy of a slot's image retained in the original project, selected by the engine.
+
+    The path and the digest it was reviewed under stay together: the copy supplies the image only
+    while its bytes still have `sha256`. Nothing else locates or replaces it.
+    """
+
+    path: str
+    """Project-relative, below `input/`; it may differ from the bound image's path."""
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -203,6 +225,8 @@ class Prepared:
     catalog: NodeCatalog | None
     pins: tuple[PinnedInput, ...]
     references: tuple[Reference, ...]
+    pins_file: str = WORKFLOW_INPUTS_FILE
+    """The file that declares `pins`, for the objection a refused change to them names."""
 
 
 @dataclass(frozen=True)
@@ -213,30 +237,34 @@ class _Committed:
     freezes: frozenset[_Pair]
     slots: tuple[InputSlot, ...]
     bindings: Bindings
+    slots_file: str
+    pins_file: str
 
 
 def _committed(target: Path) -> _Committed:
-    """The files of `target` at `HEAD`. No `goal.yaml` means no pins and no image slots."""
+    """The files of `target` at `HEAD`, with the slots and pins that version declares."""
     revision = head_revision(target)
     with tempfile.TemporaryDirectory(prefix="comfy-opt-version-") as scratch:
         base = Path(scratch)
         export_parent(target, base)
-        goal = load_optional_goal(base)
-        pins = goal.pinned_inputs if goal else ()
+        declared = read_declarations(base)
         return _Committed(
             revision=revision,
-            graph=assemble_with_pins(base, pins),
-            pins=pins,
+            graph=assemble_with_pins(base, declared.pins),
+            pins=declared.pins,
             freezes=frozenset((entry.node_id, entry.key) for entry in load_freezes(base)),
-            slots=goal.input_slots if goal else (),
+            slots=declared.slots,
             bindings=load_bindings(base),
+            slots_file=declared.slots_file,
+            pins_file=declared.pins_file,
         )
 
 
 def inspect_version(target: Path, source: CatalogSource) -> Inspection:
     """The committed version of `target`, with `source`'s facts about its nodes.
 
-    No `goal.yaml` means no pins and no image slots. A malformed committed file raises.
+    The slots and pins are those the version declares, in `workflow-inputs.yaml` or `goal.yaml`;
+    neither file means none. A malformed or conflicting committed file raises.
     """
     base = _committed(target)
     inspection = inspect_graph(
@@ -347,10 +375,14 @@ def _describe(
 
 
 def _images(
-    target: Path, slots: tuple[InputSlot, ...], bindings: Bindings
-) -> tuple[list[Blocker], dict[str, str], dict[str, str], dict[str, bytes]]:
-    """Blockers for slots without a usable image, and the identity, purpose and bytes of the
-    others."""
+    target: Path,
+    slots: tuple[InputSlot, ...],
+    bindings: Bindings,
+    project: Path | None = None,
+    retained: Mapping[str, RetainedImage] | None = None,
+) -> tuple[list[Blocker], dict[str, str], dict[str, str], dict[str, tuple[bytes, str]]]:
+    """Blockers for slots without a usable image, and the identity, purpose and bytes with their
+    source path of the others. See `_image` for where each slot's image may come from."""
     declared = {slot.name for slot in slots}
     for binding in bindings.entries:
         if binding.slot not in declared:
@@ -363,30 +395,58 @@ def _images(
     blockers: list[Blocker] = []
     inputs: dict[str, str] = {}
     purposes: dict[str, str] = {}
-    contents: dict[str, bytes] = {}
+    contents: dict[str, tuple[bytes, str]] = {}
     for slot in slots:
         entry = bound.get(slot.name)
-        content = _committed_image(target, entry.image) if entry else None
+        found = None
         if entry:
             purposes[slot.name] = entry.purpose
-        if content is None:
+            found = _image(target, entry.image, project, (retained or {}).get(slot.name))
+        if found is None:
             blockers.append(Blocker(kind="missing_image", node_id=slot.node_id, slot=slot.name))
         else:
-            inputs[slot.name] = hashlib.sha256(content).hexdigest()
-            contents[slot.name] = content
+            inputs[slot.name] = hashlib.sha256(found[0]).hexdigest()
+            contents[slot.name] = found
     return blockers, inputs, purposes, contents
 
 
-def _committed_image(target: Path, image: str) -> bytes | None:
-    """The committed bytes of `image`, only while the checkout still holds exactly those bytes:
-    a run uploads the checkout's file, so a deleted or edited one is not the version's image."""
+def _image(
+    target: Path, image: str, project: Path | None, retained: RetainedImage | None
+) -> tuple[bytes, str] | None:
+    """The bytes and source path of a slot's image, or `None` when none is usable.
+
+    A selected retained copy is the only source then, and it must still have its reviewed digest;
+    no other file takes its place. Otherwise the checkout's committed copy is, and only an image
+    the candidate's base never held in Git is read from the original `project` at its bound path.
+    A committed image that the checkout lost or changed is never replaced by the project's file.
+    """
+    if retained is not None:
+        content = _project_image(project, retained.path)
+        if content is None or hashlib.sha256(content).hexdigest() != retained.sha256:
+            return None
+        return content, retained.path
     try:
         committed = committed_bytes(target, image)
     except ComfyOptError:
-        return None
+        # Only Git's positive answer that the version has no such path makes the image untracked.
+        # A failed read of a tracked image is a blocker, never a reason to read the project.
+        if committed_path_known(target, image) is not False:
+            return None
+        content = _project_image(project, image)
+        return None if content is None else (content, image)
     if not image_exists(target, image) or (target / image).read_bytes() != committed:
+        return None  # a run uploads the checkout's file, so it must still be the committed one
+    return committed, image
+
+
+def _project_image(project: Path | None, image: str) -> bytes | None:
+    """The bytes of a regular file of `project`'s `input/` directory, or `None`."""
+    if project is None or not image_exists(project, image):
         return None
-    return committed
+    try:
+        return (project / image).read_bytes()
+    except OSError:
+        return None
 
 
 def prepare_change(
@@ -424,11 +484,16 @@ def prepare_materialization(
     inputs: Mapping[str, str] | None = None,
     base: str | None = None,
     edits: Sequence[SetControl] = (),
+    project: Path | None = None,
+    retained: Mapping[str, RetainedImage] | None = None,
 ) -> Prepared:
     """`prepare_change` with the graph, catalog, pins and reference bytes it judged.
 
     The proposal's files are read once, before discovery, so what `source` does while answering
-    cannot change the graph the candidate describes.
+    cannot change the graph the candidate describes. A detached `target` holds only what Git
+    does, so `project`, the original project, supplies a bound image the candidate's base never
+    held in Git, and `retained` selects, for a slot, a project-relative copy verified by digest.
+    The binding and version are always the candidate's own, and a project file is only read.
     """
     committed = _committed(target)
     found: list[str] = []
@@ -437,13 +502,86 @@ def prepare_materialization(
             f"The base {base} is stale: the committed version is now {committed.revision}. "
             "Prepare the change again."
         )
-    image_blockers, current, _, contents = _images(target, committed.slots, committed.bindings)
+    image_blockers, current, _, contents = _images(
+        target, committed.slots, committed.bindings, project, retained
+    )
     if inputs is not None:
         found.extend(
             f"The input image of slot {slot} is stale: it changed since it was reviewed."
             for slot in sorted(inputs.keys() | current.keys())
             if inputs.get(slot) != current.get(slot)
         )
+    judged = _judge(target, committed, set(scope), platform_policy, edits, found)
+    if not judged.loaded:
+        unloaded = Candidate(
+            base=committed.revision,
+            difference=judged.difference,
+            objections=judged.objections,
+            blockers=tuple(image_blockers),
+        )
+        return Prepared(unloaded, {}, None, committed.pins, (), committed.pins_file)
+    graph = judged.graph
+    catalog = _discover(graph, source)
+    found = list(judged.objections)
+    if catalog:
+        found.extend(catalog_objections(graph, catalog, judged.difference))
+    description = _describe(graph, catalog, committed.revision, (), ())
+    candidate = Candidate(
+        base=committed.revision,
+        difference=judged.difference,
+        objections=tuple(dict.fromkeys(found)),
+        blockers=(*description.blockers, *image_blockers),
+    )
+    entries = {entry.slot: entry.image for entry in committed.bindings.entries}
+    references = tuple(
+        Reference(slot.name, slot.node_id, entries[slot.name], *contents[slot.name])
+        for slot in committed.slots
+        if slot.name in contents
+    )
+    return Prepared(candidate, graph, catalog, committed.pins, references, committed.pins_file)
+
+
+@dataclass(frozen=True)
+class Judged:
+    """What the files, the edits and the caller's grant alone show about a proposal: everything
+    in the preparation that needs no catalog. A proposal that did not load has an empty graph,
+    no difference and `loaded` false."""
+
+    graph: ApiWorkflow
+    pins: tuple[PinnedInput, ...]
+    difference: Difference
+    objections: tuple[str, ...]
+    loaded: bool
+
+
+def judge_files(
+    target: Path,
+    *,
+    scope: Collection[str] | None = None,
+    platform_policy: Mapping[str, Any] | None = None,
+    edits: Sequence[SetControl] = (),
+) -> Judged:
+    """The offline half of `prepare_materialization`, with no discovery and no service call.
+
+    It is the same judgement the preparation then completes with the catalog, so a literal edit
+    and a file proposal meet the same pins, freezes, bindings, scope and links. `scope` of `None`
+    leaves the grant to the caller's later preparation.
+    """
+    committed = _committed(target)
+    return _judge(
+        target, committed, None if scope is None else set(scope), platform_policy, edits, []
+    )
+
+
+def _judge(
+    target: Path,
+    committed: _Committed,
+    scope: Collection[str] | None,
+    platform_policy: Mapping[str, Any] | None,
+    edits: Sequence[SetControl],
+    found: list[str],
+) -> Judged:
+    """Judge the proposal in `target` and `edits`, adding to the objections already in `found`."""
     found.extend(_changed_permission_files(target))
     try:
         supplied = frozen_inputs(platform_policy)
@@ -453,21 +591,20 @@ def prepare_materialization(
     # The committed freezes always hold: a weaker or missing caller policy cannot lift them.
     frozen = tuple(dict.fromkeys((*sorted(committed.freezes), *supplied)))
     try:
-        graph, goal = _proposed(target)
+        graph, declared = _proposed(target)
     except ComfyOptError as error:
         found.append(malformed_workflow(error))
-        unloaded = Candidate(
-            base=committed.revision,
-            difference=Difference(nodes=(), controls=(), links=(), preserved_links=()),
-            objections=tuple(found),
-            blockers=tuple(image_blockers),
+        nothing = Difference(nodes=(), controls=(), links=(), preserved_links=())
+        return Judged({}, committed.pins, nothing, tuple(found), False)
+    found.extend(_changed_declarations(committed, declared))
+    found.extend(
+        _apply_edits(
+            graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}, committed.pins_file
         )
-        return Prepared(unloaded, {}, None, committed.pins, ())
-    found.extend(_changed_goal(committed, goal))
-    found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in committed.pins}))
+    )
     difference = graph_difference(committed.graph, graph)
-    catalog = _discover(graph, source)
-    found.extend(scope_objections(difference, set(scope)))
+    if scope is not None:
+        found.extend(scope_objections(difference, scope))
     found.extend(
         graph_objections(
             committed.graph,
@@ -478,53 +615,52 @@ def prepare_materialization(
     )
     found.extend(dangling_links(graph))
     found.extend(_negative_slots(graph))
-    if catalog:
-        found.extend(catalog_objections(graph, catalog, difference))
-    description = _describe(graph, catalog, committed.revision, (), ())
-    candidate = Candidate(
-        base=committed.revision,
-        difference=difference,
-        objections=tuple(dict.fromkeys(found)),
-        blockers=(*description.blockers, *image_blockers),
-    )
-    entries = {entry.slot: entry.image for entry in committed.bindings.entries}
-    references = tuple(
-        Reference(slot.name, slot.node_id, entries[slot.name], contents[slot.name])
-        for slot in committed.slots
-        if slot.name in contents
-    )
-    return Prepared(candidate, graph, catalog, committed.pins, references)
+    return Judged(graph, committed.pins, difference, tuple(found), True)
 
 
-def _proposed(target: Path) -> tuple[ApiWorkflow, Goal | None]:
-    goal = load_optional_goal(target)
-    pins = goal.pinned_inputs if goal else ()
-    return assemble_with_pins(target, pins), goal
+def _proposed(target: Path) -> tuple[ApiWorkflow, WorkflowInputs]:
+    declared = read_declarations(target)
+    return assemble_with_pins(target, declared.pins), declared
 
 
-def _changed_goal(committed: _Committed, goal: Goal | None) -> list[str]:
-    """Objections to a proposal that rewrites the goal's pins or its input slot definitions: both
-    state what a run holds fixed, so no edit grant covers them."""
-    pins = goal.pinned_inputs if goal else ()
-    slots = goal.input_slots if goal else ()
+def _changed_declarations(committed: _Committed, declared: WorkflowInputs) -> list[str]:
+    """Objections to a proposal that rewrites the declared pins or input slots, or moves them to
+    another file: they state what a run holds fixed and what a reference image feeds, so no edit
+    grant covers them. Each objection names the file that declares them in the committed version
+    and the file the proposal declares them in, when it is another."""
     found: list[str] = []
-    if pins != committed.pins:
-        found.append(
-            f"The pinned inputs in {GOAL_FILE} state what a run holds fixed and are not part "
-            "of a proposal; restore them."
-        )
-    if slots != committed.slots:
-        found.append(
-            f"The input slots in {GOAL_FILE} define what a reference image feeds and are not "
-            "part of a proposal; restore them."
-        )
+    kinds = (
+        ("pinned inputs", "state what a run holds fixed",
+         committed.pins, committed.pins_file, declared.pins, declared.pins_file),
+        ("input slots", "define what a reference image feeds",
+         committed.slots, committed.slots_file, declared.slots, declared.slots_file),
+    )  # fmt: skip
+    for kind, role, was, was_file, now, now_file in kinds:
+        if now != was:
+            files = list(dict.fromkeys(file for file, values in ((was_file, was), (now_file, now))
+                                       if values))
+            found.append(
+                f"The {kind} in {' and '.join(files)} {role} and are not part of a proposal; "
+                f"restore them in {was_file}."
+            )
+        elif was and now_file != was_file:
+            found.append(
+                f"The {kind} moved from {was_file} to {now_file}; they are not part of a "
+                f"proposal, so restore them in {was_file}."
+            )
     return found
 
 
 def _changed_permission_files(target: Path) -> list[str]:
-    """Objections to an edit of the files that bind images and freeze inputs."""
+    """Objections to an edit of the files that bind images, freeze inputs or declare slots and
+    pins. Each is compared byte for byte with the committed version, so a comment, an addition or
+    a removal counts as an edit."""
     found: list[str] = []
-    for name in (BINDINGS_FILE, POLICY_FILE):
+    for name, role in (
+        (BINDINGS_FILE, "states what a run may change"),
+        (POLICY_FILE, "states what a run may change"),
+        (WORKFLOW_INPUTS_FILE, "declares what a run holds fixed and what a reference image feeds"),
+    ):
         try:
             committed: bytes | None = committed_bytes(target, name)
         except ComfyOptError:
@@ -532,15 +668,12 @@ def _changed_permission_files(target: Path) -> list[str]:
         path = target / name
         current = path.read_bytes() if path.is_file() else None
         if committed != current:
-            found.append(
-                f"{name} states what a run may change and is not part of a proposal; "
-                "restore it."
-            )
+            found.append(f"{name} {role} and is not part of a proposal; restore it.")
     return found
 
 
 def _apply_edits(
-    graph: ApiWorkflow, edits: Sequence[SetControl], pinned: Collection[_Pair]
+    graph: ApiWorkflow, edits: Sequence[SetControl], pinned: Collection[_Pair], pins_file: str
 ) -> list[str]:
     """Set each edit on `graph` as a surface value would be. A pin has the last word: a request
     for another value is an objection and the pin keeps its value; the same value is no change."""
@@ -558,8 +691,8 @@ def _apply_edits(
             node["inputs"][edit.key] = copy.deepcopy(edit.value)
         elif _differs(node["inputs"][edit.key], edit.value):
             found.append(
-                f"The {where} is pinned in {GOAL_FILE}, so the edit is refused and the pin "
-                "keeps its value. Drop the edit, or change the pin in the goal."
+                f"The {where} is pinned in {pins_file}, so the edit is refused and the pin "
+                f"keeps its value. Drop the edit, or change the pin in {pins_file}."
             )
     return found
 
