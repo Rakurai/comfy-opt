@@ -30,6 +30,8 @@ Before agreeing an Optimus interface, walk through the [four proofs](roadmap.md#
 
 Preparation can return a question. Execution takes an identified candidate and independently granted authority. Optimus checks the version, scope, resolved inputs, seed policy and budget before dispatch. If a human-approved candidate changes, return it for review. The plugin finishes durable execution evidence first. Optimus must preserve it through scoring failure, drift and cleanup, even when a search cannot record a measurement. See [execution identity](model.md#planned-execution-identity-and-evidence).
 
+For a failed baseline or interrupted submission, comfy-opt persists the available status, diagnostics, media and enqueue correlation under the assigned identity. Optimus keeps the operation and its evidence address reachable across cleanup even when no measured experiment exists. On recovery, comfy-opt checks available server evidence and reports uncertainty when no reliable match exists. Optimus reconciles that report before allowing further work.
+
 Only Optimus writes history and publishes to Main. Initial acceptance stays explicit. For subsequent directed Main work, **Apply and run** authorizes execution and publication together. Successful execution advances the expected Main even without measurements. Exploration stays on its branch. Approved adaptation produces Integration candidates. Only explicit acceptance of a selected candidate advances Main from Integration. Check the expected Main and exact result at publication. Keep a stale or failed result inspectable without overwriting newer work. Reconnecting must never invoke the editor, render or publish a second time.
 
 ## Implementation context

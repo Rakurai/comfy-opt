@@ -10,9 +10,13 @@ As of 18 December 2026, the next image milestone is a directed edit that renders
 ## Proposed sequence for MVP2
 
 1. **Next, design the minimum useful editing capabilities.** Use the [ComfyUI operations](architecture.md#comfyui-capabilities) with both drivers. Walk through one direct edit and one SDK structural change against an installed catalog example. Identify the information, failure cases and authority needed for each proof. Agree the resulting scope, retention and submission reconciliation with Optimus before freezing a contract. Confirm the consumer can display each state without interpreting a ComfyUI graph.
-2. **Render and reopen a directed change.** Separate executable inputs and pins from evaluation requirements. Finish durable evidence before assessment. Prove the tint change and an unchanged rerun, including recovery after a lost response. Keep the imported standalone path readable.
+2. **[Render and reopen a directed change](#directed-workflow-story).** Separate executable inputs and pins from evaluation requirements. Finish durable evidence before assessment. Prove the tint change and an unchanged rerun, including recovery after a lost response. Keep the imported standalone path readable.
 3. **Construct and restructure workflows.** Prepare an empty project for three images. Remove one dependency from a later version. Validate the graph, controls, slots and bindings together. Preserve older versions.
 4. **Use the same operations in exploration and Integration.** Add measurements to retained outputs, verify search can use them for the next decision, and adapt a selected effect onto changed Main. Optimus supplies the history and publication checks.
+
+### Directed workflow story
+
+An operator starts from an accepted version, requests a subtle tint and reviews the actual edit, inputs and cost. With a single approval, they run it and reopen the result without a scoring setup. A deliberate rerun creates another card. Recovering a lost response leaves the same card and job intact. Use the [modification and regeneration proofs](#four-proofs) for intake. Creation and Integration follow separately.
 
 ### Joint capability review
 
