@@ -65,6 +65,14 @@ def link(name: str) -> InputSpec:
     return InputSpec(name=name, kind="link")
 
 
+def shape(inputs: tuple[InputSpec, ...]) -> tuple[InputSpec, ...]:
+    """Each input reduced to its name, kind and control flag, the shape these tests pin."""
+    return tuple(
+        widget(i.name, control=i.control_after_generate) if i.kind == "widget" else link(i.name)
+        for i in inputs
+    )
+
+
 def recorded_client() -> tuple[ComfyClient, ScriptedSession]:
     session = ScriptedSession(recorded_node_info())
     return client_over(session), session
@@ -75,7 +83,7 @@ def test_catalog_names_each_input_in_the_ui_order_with_widget_or_link_kind() -> 
     with client:
         catalog = client.node_catalog(["KSampler", "CheckpointLoaderSimple"])
 
-    assert catalog.nodes["KSampler"].inputs == (
+    assert shape(catalog.nodes["KSampler"].inputs) == (
         link("model"),
         widget("seed", control=True),
         widget("steps"),
@@ -87,7 +95,7 @@ def test_catalog_names_each_input_in_the_ui_order_with_widget_or_link_kind() -> 
         link("latent_image"),
         widget("denoise"),
     )
-    assert catalog.nodes["CheckpointLoaderSimple"].inputs == (widget("ckpt_name"),)
+    assert shape(catalog.nodes["CheckpointLoaderSimple"].inputs) == (widget("ckpt_name"),)
 
 
 def test_seed_inputs_that_ask_for_control_after_generate_are_flagged() -> None:
@@ -105,7 +113,7 @@ def test_input_order_overrides_declaration_order_and_optional_inputs_follow_requ
         catalog = client.node_catalog(["ExampleNode"])
 
     # COMBO, BOOLEAN and STRING are widgets; forceInput STRING and MASK/IMAGE are links.
-    assert catalog.nodes["ExampleNode"].inputs == (
+    assert shape(catalog.nodes["ExampleNode"].inputs) == (
         widget("text"),
         widget("flip"),
         link("image"),
@@ -241,3 +249,19 @@ def test_entry_without_an_input_schema_is_reported_not_guessed() -> None:
 
     assert raised.value.code == "catalog_unrecognized"
     assert raised.value.details["node_type"] == "SummarizedNode"
+
+
+def test_sparse_and_malformed_facts_leave_the_optional_fields_unset() -> None:
+    sparse = {
+        **EXAMPLE_NODE,
+        "input": {"required": {"a": ["INT", {"min": True, "max": "x"}], "b": [["x", 1]]}},
+        "input_order": None,
+        "output": "IMAGE",
+    }
+    with client_over(ScriptedSession(node_info_replying(raw_entry_map(sparse)))) as client:
+        node = client.node_catalog(["ExampleNode"]).nodes["ExampleNode"]
+
+    a, b = node.inputs
+    assert (a.type, a.default, a.minimum, a.maximum, a.choices) == ("INT", None, None, None, None)
+    assert (b.type, b.choices) == ("COMBO", None)
+    assert node.outputs == ()

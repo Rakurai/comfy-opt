@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -11,7 +11,9 @@ class InputSpec(BaseModel):
 
     `widget` inputs take a value from the UI's `widgets_values`; `link` inputs are
     connections. `control_after_generate` marks a widget that is followed by a UI-only
-    control widget occupying one extra slot in `widgets_values`.
+    control widget occupying one extra slot in `widgets_values`. Bounds keep the integer ComfyUI
+    declared: a float field would round a seed maximum beyond 2**53. `required` is false for
+    inputs ComfyUI lists as optional.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -19,6 +21,13 @@ class InputSpec(BaseModel):
     name: str
     kind: Literal["widget", "link"]
     control_after_generate: bool = False
+    type: str | None = None
+    default: Any = None
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+    choices: tuple[str, ...] | None = None
+    description: str | None = None
+    required: bool = True
 
 
 class NodeSpec(BaseModel):
@@ -26,6 +35,8 @@ class NodeSpec(BaseModel):
 
     class_type: str
     inputs: tuple[InputSpec, ...]
+    outputs: tuple[str, ...] = ()
+    description: str | None = None
 
 
 class NodeCatalog(BaseModel):
