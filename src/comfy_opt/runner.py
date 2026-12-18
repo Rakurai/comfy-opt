@@ -343,60 +343,70 @@ def collect_outputs(
 ) -> tuple[tuple[OutputEvidence, ...], Failure | None, bool]:
     """The replica's outputs, its failure, and whether that failure is run-level.
 
-    `retained` is evidence an earlier collection of the same replica recorded. A slot it holds a
-    file for is kept as recorded and never fetched again, so the bytes already retained stay the
-    evidence; only slots never retained are fetched. When the wire fails, what was retained
-    before still stands beside the slots left unreached."""
-    kept = {
-        (o.node_id, o.output_index): o for o in retained if o.file is not None and not o.missing
-    }
+    `retained` is evidence an earlier collection of the same replica recorded, keyed by
+    (node, output index). A slot holding a retained file is kept as recorded and never fetched
+    again; a recorded gap stays until its output is fetched. A listing that lacks a retained
+    slot, or a record that repeats one, contradicts what is known: every known slot stands and
+    the collection is unfinished rather than complete."""
+    known: dict[tuple[str, int], OutputEvidence] = {}
+    for earlier in retained:
+        key = (earlier.node_id, earlier.output_index)
+        if key in known:
+            message = f"the recorded outputs repeat slot {key[0]}-{key[1]}"
+            return tuple(retained), Failure(phase="mcp", message=message), True
+        known[key] = earlier
     try:
         refs = source.run_outputs(prompt_id)
     except ComfyOptError as error:
-        return tuple(_unreached(expected, [], kept)), fault_of(error), True
-    outputs: list[OutputEvidence] = []
-    for node_id in expected:
-        node_refs = [ref for ref in refs if ref.node_id == node_id]
-        if not node_refs:
-            outputs.extend(_unreached([node_id], [], kept))
-        for index, ref in enumerate(node_refs):
-            earlier = kept.get((node_id, index))
-            if earlier is not None:
-                outputs.append(earlier)
-                continue
-            try:
-                outputs.append(_retain(source, run, replica, ref, index))
-            except ComfyUnreachableError as error:
-                reached = {o.node_id for o in outputs}
-                pending = [n for n in expected if n not in reached]
-                return tuple(_unreached(pending, outputs, kept)), fault_of(error), True
-            except ComfyOptError as error:
-                outputs.append(
-                    OutputEvidence(
-                        node_id=node_id, output_index=index, missing=True, error=error.message
-                    )
+        return _in_order(known, expected), fault_of(error), True
+    listed = [
+        (node_id, index, ref)
+        for node_id in expected
+        for index, ref in enumerate(r for r in refs if r.node_id == node_id)
+    ]
+    slots = dict(known)
+    for node_id, index, ref in listed:
+        current = slots.get((node_id, index))
+        if current is not None and current.file is not None and not current.missing:
+            continue
+        try:
+            slots[(node_id, index)] = _retain(source, run, replica, ref, index)
+        except ComfyUnreachableError as error:
+            for later_node, later_index, _ in listed:  # unreached outputs are explicit gaps
+                slots.setdefault(
+                    (later_node, later_index),
+                    OutputEvidence(node_id=later_node, output_index=later_index, missing=True),
                 )
+            return _in_order(slots, expected), fault_of(error), True
+        except ComfyOptError as error:
+            slots[(node_id, index)] = OutputEvidence(
+                node_id=node_id, output_index=index, missing=True, error=error.message
+            )
+    outputs = _in_order(slots, expected)
+    kept = {(n, i) for n, i, _ in listed}
+    lost = [k for k, o in known.items() if o.file is not None and not o.missing and k not in kept]
+    if lost:
+        message = f"the server no longer lists retained output {lost[0][0]}-{lost[0][1]}"
+        return outputs, Failure(phase="mcp", message=message), True
     retained_now = [o for o in outputs if not o.missing]
     if not retained_now:
         message = "the run succeeded but no expected output could be retrieved"
-        return tuple(outputs), Failure(phase="mcp", message=message), False
+        return outputs, Failure(phase="mcp", message=message), False
     if not any(o.decoded for o in retained_now):
         message = f"no output decoded: {retained_now[0].error or 'unreadable image'}"
-        return tuple(outputs), Failure(phase="decode", message=message), False
-    return tuple(outputs), None, False
+        return outputs, Failure(phase="decode", message=message), False
+    return outputs, None, False
 
 
-def _unreached(
-    nodes: list[str],
-    done: list[OutputEvidence],
-    kept: Mapping[tuple[str, int], OutputEvidence],
-) -> list[OutputEvidence]:
-    """`done`, then each node's earlier retained slots, or a missing slot where it has none."""
-    outputs = list(done)
-    for node_id in nodes:
-        earlier = [o for (n, _), o in sorted(kept.items()) if n == node_id]
-        outputs.extend(earlier or missing_slots([node_id]))
-    return outputs
+def _in_order(
+    slots: Mapping[tuple[str, int], OutputEvidence], expected: list[str]
+) -> tuple[OutputEvidence, ...]:
+    """Each expected node's slots by output index, or one missing slot where it has none."""
+    outputs: list[OutputEvidence] = []
+    for node_id in expected:
+        own = [o for (n, _), o in sorted(slots.items()) if n == node_id]
+        outputs.extend(own or missing_slots([node_id]))
+    return tuple(outputs)
 
 
 def _retain(

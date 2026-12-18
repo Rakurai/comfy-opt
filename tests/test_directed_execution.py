@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from comfy_opt.change import SetControl
-from comfy_opt.comfy_client import ComfyUnreachableError
+from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef
 from comfy_opt.core.assembler import assemble_target, graph_sha256
 from tests.support.execution import (
     REFERENCE_BYTES,
@@ -700,4 +700,41 @@ def test_a_second_interruption_keeps_the_image_retained_by_the_first_attempt(
     assert settled.state == "completed"
     assert [s.status for s in settled.slots] == ["verified", "verified"]
     assert {s.node_id: s.sha256 for s in settled.slots}[original.node_id] == original.sha256
+    assert service.enqueue_calls == 1
+
+
+class ThreeImagesOneSaver(InterruptedFetchComfy):
+    """One saver lists three images on the first query and a single image on every later one; the
+    third fetch is lost to the wire."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lose_fetch_at = 3
+        self.queries = 0
+
+    def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]:
+        self.queries += 1
+        (slot,) = super().run_outputs(prompt_id)
+        count = 3 if self.queries == 1 else 1
+        return tuple(
+            OutputRef(slot.node_id, "images", "", f"{prompt_id}__{n}.png", "output")
+            for n in range(count)
+        )
+
+
+def test_a_recovery_listing_fewer_images_keeps_the_known_slots_and_proves_nothing(
+    tmp_path: Path,
+) -> None:
+    service = ThreeImagesOneSaver()
+    driver = Driver(tmp_path, service, savers=1)
+
+    interrupted = driver.run()
+    assert interrupted.state == "uncertain"
+    assert [s.status for s in interrupted.slots] == ["verified", "verified", "gap"]
+    first_two = [(s.path, s.sha256) for s in interrupted.slots[:2]]
+
+    again = driver.reopen()  # the server now lists one image of the three it listed before
+    assert again.state == "uncertain"
+    assert [s.status for s in again.slots] == ["verified", "verified", "gap"]
+    assert [(s.path, s.sha256) for s in again.slots[:2]] == first_two
     assert service.enqueue_calls == 1
