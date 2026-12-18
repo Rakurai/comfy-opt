@@ -39,7 +39,6 @@ import copy
 import dataclasses
 import hashlib
 import json
-import os
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -706,6 +705,9 @@ def _verify(path: Path, output: OutputEvidence) -> Literal["verified", "missing"
 ASSESSMENTS_DIR = "assessments"
 """Under an attempt's directory, one directory per assessment identity."""
 
+IMAGES_DIR = "images"
+"""Under an assessment's directory, the verified bytes its analyst was shown."""
+
 ASSESSMENT_FILE = "assessment.json"
 """An assessment's identities and criteria, beside the evaluator's manifest."""
 
@@ -756,6 +758,7 @@ def assess(
         store, operation_id=operation_id, iteration_id=iteration_id, attempt_id=attempt_id
     )
     home = _attempt_directory(store, operation_id, iteration_id, attempt_id).path
+    held = tuple(_held(slot) for slot in attempt.slots)
     run = RunDirectory.claim(home / ASSESSMENTS_DIR / validate_run_id(assessment_id))
     run.write_record(
         ASSESSMENT_FILE,
@@ -771,15 +774,15 @@ def assess(
         OutputEvidence(
             node_id=slot.node_id,
             output_index=0,
-            file=os.path.relpath(slot.path, run.path),
+            file=_keep(run, number, slot, data),
             sha256=slot.sha256,
             decoded=True,
             width=slot.width,
             height=slot.height,
         )
-        if slot.status == "verified" and slot.path is not None
+        if data is not None
         else OutputEvidence(node_id=slot.node_id, output_index=0, missing=True)
-        for slot in attempt.slots
+        for number, (slot, data) in enumerate(zip(attempt.slots, held, strict=True))
     )
     evidence = RunEvidence(
         run_id=assessment_id,
@@ -792,7 +795,27 @@ def assess(
         logs=None,
     )
     evaluate_goal(criteria, evidence, critic)
-    return _read_assessment(run.path, store)
+    return _read_assessment(run.path, store, (operation_id, iteration_id, attempt_id))
+
+
+def _held(slot: Slot) -> bytes | None:
+    """The slot's bytes, read once now, when they still match the recorded digest."""
+    if slot.status != "verified" or slot.path is None:
+        return None
+    try:
+        data = slot.path.read_bytes()
+    except OSError:
+        return None
+    return data if hashlib.sha256(data).hexdigest() == slot.sha256 else None
+
+
+def _keep(run: RunDirectory, number: int, slot: Slot, data: bytes) -> str:
+    """Keep the verified bytes in the assessment's own directory, so the analyst is shown exactly
+    them and the record can be checked against them later; the name relative to that directory."""
+    name = f"{IMAGES_DIR}/{number}{slot.path.suffix if slot.path else ''}"
+    (run.path / IMAGES_DIR).mkdir(exist_ok=True)
+    (run.path / name).write_bytes(data)
+    return name
 
 
 def assessments(
@@ -803,15 +826,35 @@ def assessments(
     if not (home / RECORD_FILE).exists():
         raise Refusal(f"The store holds no attempt {operation_id}/{iteration_id}/{attempt_id}.")
     return tuple(
-        _read_assessment(directory, store)
+        _read_assessment(directory, store, (operation_id, iteration_id, attempt_id))
         for directory in sorted((home / ASSESSMENTS_DIR).glob("*"))
         if (directory / MANIFEST_FILE).is_file()
     )
 
 
-def _read_assessment(directory: Path, store: Path) -> Assessment:
+def _read_assessment(directory: Path, store: Path, attempt: tuple[str, str, str]) -> Assessment:
+    """One assessment, refused unless its records name this directory and this attempt and every
+    image it kept still matches its recorded digest, so a copied or edited record is not read as
+    another observation."""
     held = _Assessed.model_validate_json((directory / ASSESSMENT_FILE).read_text("utf-8"))
     manifest = ResultsManifest.model_validate_json((directory / MANIFEST_FILE).read_text("utf-8"))
+    named = (held.operation_id, held.iteration_id, held.attempt_id)
+    if (
+        held.assessment_id != directory.name
+        or manifest.run_id != directory.name
+        or named != attempt
+    ):
+        raise Refusal(
+            f"The assessment in {directory.name} records {held.assessment_id!r} of "
+            f"{'/'.join(named)}, not this attempt's {directory.name!r}."
+        )
+    for replica in manifest.replicas:
+        for output in replica.outputs:
+            if output.file is not None and not _kept(directory, output.file, output.sha256):
+                raise Refusal(
+                    f"The assessment {directory.name} no longer holds the image it scored "
+                    f"for node {output.identity.node_id}."
+                )
     return Assessment(
         assessment_id=held.assessment_id,
         operation_id=held.operation_id,
@@ -821,3 +864,13 @@ def _read_assessment(directory: Path, store: Path) -> Assessment:
         manifest=manifest,
         result=map_evaluation(manifest, directory.relative_to(store).as_posix()),
     )
+
+
+def _kept(directory: Path, file: str, sha256: str | None) -> bool:
+    path = (directory / file).resolve()
+    if sha256 is None or not path.is_relative_to(directory.resolve()):
+        return False
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+    except OSError:
+        return False

@@ -18,7 +18,9 @@ from pathlib import Path
 import pytest
 from clo.models.experiment import primary_problem
 
+from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.output_checks import check_name
+from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.evaluator import EVALUATOR_VERSION
 from tests.support.assessment import (
     PRIMARY,
@@ -31,7 +33,7 @@ from tests.support.assessment import (
     survivors,
 )
 from tests.support.critics import Judged, Malformed, Unavailable
-from tests.support.execution import Driver, Ids, ScriptedComfy
+from tests.support.execution import Driver, Ids, ScriptedComfy, product
 from tests.support.png import png_bytes
 from tests.support.targets import git
 
@@ -296,3 +298,75 @@ def test_the_retained_numbers_reach_optimus_as_they_were_measured(
             assert PRIMARY not in result.aggregate_metrics
         else:
             assert result.aggregate_metrics[PRIMARY] == pytest.approx(primary)
+
+
+# What was verified is what is scored, and a record read back must be the one that was made
+
+
+def test_an_image_replaced_while_the_assessment_is_claimed_never_reaches_the_analyst(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    driver = Driver(tmp_path)
+    rendered = rendered_once(driver)
+    shutil.rmtree(driver.target)
+    (slot,) = driver.reopen(with_service=False).slots
+    assert slot.path is not None
+    retained = slot.path
+    claim = RunDirectory.claim
+
+    def replacing(path: Path, execution: object = None) -> RunDirectory:
+        run = claim(path, execution)  # type: ignore[arg-type]
+        if "assessments" in path.parts:
+            retained.write_bytes(LOOKALIKE)  # a decodable image of the same size
+        return run
+
+    monkeypatch.setattr(RunDirectory, "claim", replacing)
+    critic = RecordingCritic({"quality": 0.8})
+
+    seen = assess(driver, "assess-a", QUALITY, critic)
+
+    assert retained.read_bytes() == LOOKALIKE  # the replacement did happen
+    assert LOOKALIKE not in critic.bytes_seen
+    assert all(shown == rendered for shown in critic.bytes_seen)
+    (media,) = seen.media
+    assert (media.scores is not None) == bool(critic.bytes_seen)
+    assert media.scores is not None or media.gaps
+
+
+def assessment_directory(driver: Driver, assessment_id: str) -> Path:
+    (found,) = driver.store.rglob(f"assessments/{assessment_id}")
+    return found
+
+
+def test_a_copied_assessment_directory_is_not_read_as_another_assessment(tmp_path: Path) -> None:
+    driver = Driver(tmp_path)
+    rendered_once(driver)
+    shutil.rmtree(driver.target)
+    first = assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
+    home = assessment_directory(driver, "assess-a")
+    assert observations(driver) == {"assess-a": first}
+
+    shutil.copytree(home, home.parent / "assess-copy")
+
+    with pytest.raises((ComfyOptError, product().Refusal)):
+        observations(driver)
+
+
+def test_a_retained_copy_of_the_image_that_no_longer_matches_its_record_is_not_read(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path)
+    rendered_once(driver)
+    shutil.rmtree(driver.target)
+    assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
+    images = [
+        path
+        for path in assessment_directory(driver, "assess-a").rglob("*")
+        if path.is_file() and path.read_bytes().startswith(b"\x89PNG")
+    ]
+    assert images, "the assessment keeps the image its analyst was shown"
+    for image in images:
+        image.write_bytes(LOOKALIKE)
+
+    with pytest.raises((ComfyOptError, product().Refusal)):
+        observations(driver)
