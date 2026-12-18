@@ -263,6 +263,17 @@ def test_a_measured_run_recovers_its_ancestry_and_evidence_from_a_fresh_clone(
         shutil.copytree(fresh, Path(kept) / "clone", symlinks=True)
 
 
+def baseline_attempts(project: Path, run_id: str = RUN) -> list[Path]:
+    """The attempt leaves a baseline left under the project's retained output, in order."""
+    return sorted((project / "clo" / "output" / run_id / "baseline").glob("attempt-*"))
+
+
+def image_of(leaf: Path) -> bytes:
+    """The one image an attempt retained."""
+    (image,) = leaf.glob(f"outputs/*/*/{RENDERED}")
+    return image.read_bytes()
+
+
 def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_apart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,7 +288,17 @@ def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_ap
     assert outcome["halt"] is None and outcome["total_experiments"] == 0
     assert scripted.gateway.requests == []  # no conversation was opened
     assert git(project.path, "branch", "--list", RECORDED) == ""
-    scripted.assert_clean()
+    (leaf,) = baseline_attempts(project.path)
+    assert image_of(leaf) == rendering(0)  # the unmeasured image is retained
+
+    with scripted_run(monkeypatch, project.path, {}):
+        repeated = optimize(project.path)  # the same run id: only a new one can measure again
+
+    assert repeated.exit_code != 0
+    assert json.loads(repeated.stderr.strip().splitlines()[-1])["code"] == "OUTPUT_CLAIMED"
+    assert len(project.comfy.submitted) == 1  # the refused repeat rendered nothing
+    assert baseline_attempts(project.path) == [leaf]
+    assert image_of(leaf) == rendering(0)
 
 
 def test_unavailable_scoring_halts_the_run_without_a_record_or_the_analysts_words(
@@ -344,4 +365,29 @@ def test_a_server_lost_after_the_probe_halts_without_a_repair_or_a_charge(
     assert scripted.model.turns_of("exp-001") == ["opening"]  # not told to repair the workflow
     recorded = git(project.path, "log", "--format=%s", RECORDED)
     assert "exp-001" not in recorded and "baseline" in recorded
+    scripted.assert_clean()
+
+
+def test_a_baseline_lost_to_scoring_keeps_its_image_and_an_explicit_retry_adds_an_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = build_project(
+        tmp_path, monkeypatch, [Judgment(0.5)], analyst_replies=["http_500"] * 60
+    )
+
+    with scripted_run(monkeypatch, project.path, {}) as scripted:
+        halted = optimize(project.path)
+        (first,) = baseline_attempts(project.path)
+        retained = image_of(first)
+        project.analyst.replies.clear()  # the operator fixed the cause and repeats the command
+        retried = optimize(project.path)
+
+    assert halted.exit_code == 2
+    assert retained == rendering(0)
+    assert retried.exit_code == 0, retried.stderr
+    first_leaf, second_leaf = baseline_attempts(project.path)
+    assert first_leaf == first
+    assert image_of(first_leaf) == retained  # the first image is untouched
+    assert image_of(second_leaf) == rendering(1)  # the retry rendered anew
+    assert len(project.comfy.submitted) == 2
     scripted.assert_clean()
