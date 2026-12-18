@@ -111,6 +111,47 @@ def detect_seed_identities(
     return tuple(found), "names_only" if catalog is None else "catalog"
 
 
+@dataclass(frozen=True)
+class SeedInput:
+    """One seed input of an assembled graph, the step of the precedence that decided it and the
+    value the graph holds there. `random` means the graph's value is not a decision: a run draws."""
+
+    node_id: str
+    key: str
+    resolution: Resolution
+    value: int
+
+
+def resolve_seed_inputs(
+    graph: ApiWorkflow,
+    template: ApiWorkflow,
+    catalog: NodeCatalog | None,
+    pins: Iterable[PinnedInput],
+) -> tuple[tuple[SeedInput, ...], SeedDetection]:
+    """Detect and resolve each seed input of `graph` by precedence: a goal pin, then a surface
+    override (the assembled value differs from the template's), otherwise a runner draw."""
+    identities, detection = detect_seed_identities(graph, catalog)
+    pinned = {(pin.node_id, pin.key) for pin in pins}
+    found: list[SeedInput] = []
+    for node_id, key in identities:
+        value = graph[node_id]["inputs"][key]
+        assert isinstance(value, int)  # detected as an integer input
+        resolution: Resolution
+        if (node_id, key) in pinned:
+            resolution = "goal_pin"
+        elif value != template.get(node_id, {}).get("inputs", {}).get(key):
+            resolution = "surface"
+        else:
+            resolution = "random"
+        found.append(SeedInput(node_id, key, resolution, value))
+    return tuple(found), detection
+
+
+def replica_count(inputs: Iterable[SeedInput], configured: int) -> int:
+    """The replicas a run submits: the configured number when any seed is drawn, otherwise one."""
+    return configured if any(i.resolution == "random" for i in inputs) else 1
+
+
 def plan_seeds(
     graph: ApiWorkflow,
     template: ApiWorkflow,
@@ -120,33 +161,20 @@ def plan_seeds(
     run_identity: str,
     replicas: int,
 ) -> SeedPlan:
-    """Detect, resolve and draw.
-
-    Each input resolves by precedence: a goal pin, then a surface override (the assembled value
-    differs from the template's value), otherwise a runner draw. One replica runs when nothing is
-    drawn, otherwise `replicas`.
-    """
-    inputs, detection = detect_seed_inputs(graph, catalog)
-    pinned = {f"{pin.node_id}.{pin.key}" for pin in pins}
-    resolutions: dict[str, Resolution] = {}
-    for name in inputs:
-        if name in pinned:
-            resolutions[name] = "goal_pin"
-        elif _value_at(graph, name) != _value_at(template, name):
-            resolutions[name] = "surface"
-        else:
-            resolutions[name] = "random"
-    count = replicas if "random" in resolutions.values() else 1
+    """Detect, resolve and draw. One replica runs when nothing is drawn, otherwise `replicas`."""
+    resolved, detection = resolve_seed_inputs(graph, template, catalog, pins)
+    names = {f"{i.node_id}.{i.key}": i for i in resolved}
+    resolutions: dict[str, Resolution] = {name: i.resolution for name, i in names.items()}
     seeds = tuple(
         {
             name: draw_seed(chain, run_identity, index, name)
-            if resolutions[name] == "random"
-            else _held(graph, name)
-            for name in inputs
+            if i.resolution == "random"
+            else i.value
+            for name, i in names.items()
         }
-        for index in range(count)
+        for index in range(replica_count(resolved, replicas))
     )
-    return SeedPlan(inputs, resolutions, seeds, _strategy(resolutions), detection)
+    return SeedPlan(tuple(names), resolutions, seeds, _strategy(resolutions), detection)
 
 
 def _strategy(resolutions: Mapping[str, Resolution]) -> SeedStrategy:
@@ -158,17 +186,6 @@ def _strategy(resolutions: Mapping[str, Resolution]) -> SeedStrategy:
     if "surface" in values:
         return SeedStrategy("clamped_for_isolation", "surface")
     return SeedStrategy("random", "random")
-
-
-def _held(graph: ApiWorkflow, name: str) -> int:
-    value = _value_at(graph, name)
-    assert isinstance(value, int)  # detected as an integer input
-    return value
-
-
-def _value_at(graph: ApiWorkflow, name: str) -> Any:
-    node_id, key = name.split(".", 1)
-    return graph.get(node_id, {}).get("inputs", {}).get(key)
 
 
 def _is_integer(value: Any) -> bool:
