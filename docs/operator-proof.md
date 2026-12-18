@@ -52,14 +52,14 @@ Exit 0 alone is not success. A `completed` run with `total_experiments: 0` measu
 
 ## Count enqueue requests and measurements separately
 
-- **Enqueue requests** are the `enqueue_workflow` requests comfy-opt made to ComfyUI, rejected ones included. With one replica each attempt makes one, so the policy allows at most two: the baseline and one experiment. Count them from an independent record the operator keeps of requests reaching ComfyUI. If no such record exists, the count is **unknown**: report it as unknown and do not retry the run to find out.
+- **Enqueue requests** are the `enqueue_workflow` requests comfy-opt made to ComfyUI, rejected ones included. With one replica each attempt makes at most one, so the policy allows at most two: the baseline and one experiment. Count them from an independent record the operator keeps of requests reaching ComfyUI. If no such record exists, the count is **unknown**: report it as unknown and do not retry the run to find out.
 - Attempt directories under `clo/output/<run-id>/` (`baseline/attempt-001`, `<experiment>/attempt-NNN`) are not that count. The leaf is claimed before the request, so one can exist with no request made (for example when a reference upload fails first). Optimus removes the leaves of an iteration it does not record after a halt, an integrity failure or an interrupt, so a request can leave none. A rejected proposal creates no leaf. Treat a leaf's presence as evidence of an attempt, not of a request.
 - A retained attempt's `manifest.json` failure with phase `submit` and code `comfy_rejected` shows a request ComfyUI rejected. It is evidence only for leaves that survive, so it bounds the count from below and never fixes it.
-- Measurements are the `measured` records in `clo history --run <run-id> -o json`. A retained attempt without one was not measured; its `status.json` says why.
+- Measurements are the `measured` records in `clo history -d <target> --run <run-id> -o json`. Consult the recorded result and any retained `status.json` to investigate a missing measurement.
 
 ## Inspect the evidence
 
-For the measured experiment, using `clo show <experiment-id> --run <run-id> -o json`:
+For the measured experiment, using `clo show <experiment-id> -d <target> --run <run-id> -o json`:
 
 - `measured_parent` is the baseline's commit.
 - The workflow change from that parent is the diff shown, limited to `template.json` and `surfaces/`.
