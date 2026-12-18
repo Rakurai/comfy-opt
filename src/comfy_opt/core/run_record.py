@@ -252,11 +252,11 @@ class EvaluatorComponents(_Record):
 
 
 class EvaluatorInfo(_Record):
-    """Which evaluator wrote a manifest. A manifest written before `components` existed has none."""
+    """Which evaluator wrote a manifest."""
 
     version: str
     kind: EvaluatorKind
-    components: EvaluatorComponents | None = None
+    components: EvaluatorComponents
 
 
 class AnalystSkipped(_Record):

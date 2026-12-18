@@ -1,7 +1,7 @@
 """R2 and R4: the runner's evidence, its artifact encoding, and the comparable-output test.
 
 `comparable` is true only when no failure was recorded and at least one output decoded
-cleanly; the failure-evaluator route keys on that signal alone (ADR-0012).
+cleanly; the failure-evaluator route keys on that signal alone.
 """
 
 from __future__ import annotations

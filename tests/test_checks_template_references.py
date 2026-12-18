@@ -9,7 +9,6 @@ import pytest
 
 from comfy_opt.core.checks import check_target
 from tests.support.checks import (
-    LONG_TEXT,
     edit_surface,
     fresh_target,
     rules,
@@ -120,8 +119,7 @@ def test_an_unreadable_template_skips_the_template_checks_but_not_the_others(
     tmp_path: Path, damage: str
 ) -> None:
     target = fresh_target(tmp_path)
-    write_goal(target, style_guide=LONG_TEXT)
-    set_policy(target, frozen=[{"node_id": "99", "key": "seed"}])
+    set_policy(target, primary_metric="sharpness", frozen=[{"node_id": "99", "key": "seed"}])
     template = target / "template.json"
     if damage == "missing":
         template.unlink()
@@ -130,7 +128,7 @@ def test_an_unreadable_template_skips_the_template_checks_but_not_the_others(
 
     findings = check_target(target)
 
-    assert rules(findings) == ["extra_context_long_prose", "file_unreadable"]
+    assert rules(findings) == ["file_unreadable", "primary_metric_unknown_axis"]
     assert [f.target for f in findings if f.rule == "file_unreadable"] == [
         target_of(file="template.json")
     ]

@@ -20,9 +20,10 @@ from pydantic import ValidationError
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import Failure, ResultsManifest
-from comfy_opt.evaluator import StubCritic, evaluate_run
+from comfy_opt.evaluator import evaluate_run
 from tests.support.analyst_endpoint import configure_analyst
 from tests.support.checks import fresh_target, write_goal
+from tests.support.critics import ScriptedCritic
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_replicas, build_run
 from tests.support.goals import axis
 from tests.support.optimize import LOCAL_MODEL
@@ -41,13 +42,13 @@ KINDS = (
     "not_judged",
 )
 NO_MISSING_EVIDENCE = dict.fromkeys(KINDS, 0)
-STUB_IDENTITY = {
+SCRIPTED_IDENTITY = {
     "version": "pipeline-1",
-    "kind": "stub",
+    "kind": "pipeline",
     "components": {
-        "analyst": "stub",
-        "analyst_model": None,
-        "analyst_prompt_version": None,
+        "analyst": "scripted",
+        "analyst_model": "scripted-model",
+        "analyst_prompt_version": "scripted-1",
         "metrics": "metrics-1",
     },
 }
@@ -111,7 +112,7 @@ def test_each_decoded_output_carries_its_five_metrics_and_the_aggregate_their_me
     for replica, value in enumerate((0, 51, 255)):
         paint(run, replica, value)
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     for output, value in zip(outputs_of(document), (0, 51, 255), strict=True):
         assert output["metrics"] == pytest.approx(flat_metrics(value), abs=1e-9)
@@ -138,7 +139,7 @@ def test_a_dedupe_group_counts_once_per_member_in_the_metric_medians(
     for replica, value in enumerate((0, 0, 255)):
         paint(run, replica, value)
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     assert [o["metrics"]["luminance_mean"] for o in outputs_of(document)] == [0.0, 0.0, 1.0]
     # Counted once per member the median is 0.0; counted once per group it would be 0.5.
@@ -155,7 +156,7 @@ def test_outputs_without_a_readable_decoded_image_carry_no_metrics(
     paint(run, 0, 51)
     (run.path / "outputs/replica-0/22-0/out.png").unlink()
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     by_node = {o["identity"]["node_id"]: o for o in outputs_of(document)}
     assert by_node["22"]["status"] == "evaluator_failed_without_image"
@@ -170,7 +171,7 @@ def test_a_run_with_no_measurable_output_has_no_metric_medians(
 ) -> None:
     evidence, _ = build_run(tmp_path / "root", (("9", MISSING), ("20", UNDECODED)))
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     assert document["metrics"] is None
 
@@ -182,7 +183,7 @@ def test_a_decoded_output_of_a_failed_run_is_measured_though_it_is_not_scored(
     evidence, run = build_run(tmp_path / "root", (("9", DECODED),), failure=failure)
     paint(run, 0, 255)
 
-    result = evaluate_run(target, evidence, StubCritic())
+    result = evaluate_run(target, evidence, ScriptedCritic.uniform())
 
     document = dumped(result.manifest)
     [output] = outputs_of(document)
@@ -230,31 +231,10 @@ def test_the_manifest_and_the_result_name_the_evaluator_by_version_kind_and_comp
 ) -> None:
     evidence, _ = build_run(tmp_path / "root")
 
-    result = evaluate_run(target, evidence, StubCritic())
+    result = evaluate_run(target, evidence, ScriptedCritic.uniform())
 
-    assert dumped(result.manifest)["evaluator"] == STUB_IDENTITY
-    assert result.details["evaluator"] == STUB_IDENTITY
-
-
-def test_an_evaluator_record_for_a_real_analyst_is_accepted_with_kind_pipeline(
-    target: Path, tmp_path: Path
-) -> None:
-    evidence, _ = build_run(tmp_path / "root")
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
-    document["evaluator"] = {
-        "version": "pipeline-1",
-        "kind": "pipeline",
-        "components": {
-            "analyst": "openai_chat",
-            "analyst_model": "a-local-vision-model",
-            "analyst_prompt_version": "analyst-1",
-            "metrics": "metrics-1",
-        },
-    }
-
-    manifest = ResultsManifest.model_validate(document)
-
-    assert dumped(manifest)["evaluator"] == document["evaluator"]
+    assert dumped(result.manifest)["evaluator"] == SCRIPTED_IDENTITY
+    assert result.details["evaluator"] == SCRIPTED_IDENTITY
 
 
 # E17: missing evidence
@@ -268,7 +248,7 @@ def test_outputs_of_failed_replicas_record_replica_failed_and_the_aggregate_coun
         [[("9", DECODED)], [("9", MISSING)], [("9", UNDECODED)], [("9", DECODED)]],
     )
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     entries = [o["missing_evidence"] for o in outputs_of(document)]
     assert entries == [[], REPLICA_FAILED, REPLICA_FAILED, []]
@@ -278,7 +258,7 @@ def test_outputs_of_failed_replicas_record_replica_failed_and_the_aggregate_coun
 def test_a_run_missing_nothing_reports_every_kind_at_zero(target: Path, tmp_path: Path) -> None:
     evidence, _ = build_replicas(tmp_path / "root", [[("9", DECODED)], [("9", DECODED)]])
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     assert [o["missing_evidence"] for o in outputs_of(document)] == [[], []]
     assert document["missing_evidence"] == NO_MISSING_EVIDENCE
@@ -290,7 +270,7 @@ def test_unscored_decoded_outputs_of_a_failed_run_record_only_their_own_empty_sl
     failure = Failure(phase="submit", code="comfy_rejected", message="rejected")
     evidence, _ = build_run(tmp_path / "root", (("9", DECODED), ("20", MISSING)), failure=failure)
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
 
     entries = {o["identity"]["node_id"]: o["missing_evidence"] for o in outputs_of(document)}
     assert entries == {"9": [], "20": REPLICA_FAILED}
@@ -302,7 +282,7 @@ def test_every_missing_evidence_kind_is_accepted_with_or_without_a_target(
     target: Path, tmp_path: Path, kind: str
 ) -> None:
     evidence, _ = build_run(tmp_path / "root")
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
     output = document["replicas"][0]["outputs"][0]
     output["missing_evidence"] = [
         {"kind": kind, "target": "adherence"},
@@ -322,7 +302,7 @@ def test_a_kind_outside_the_vocabulary_is_rejected(
     target: Path, tmp_path: Path, kind: str
 ) -> None:
     evidence, _ = build_run(tmp_path / "root")
-    document = dumped(evaluate_run(target, evidence, StubCritic()).manifest)
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest)
     document["replicas"][0]["outputs"][0]["missing_evidence"] = [{"kind": kind, "target": None}]
 
     with pytest.raises(ValidationError):
@@ -342,7 +322,7 @@ def standalone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_run_with_one_replica_failed_reports_metrics_identity_and_missing_evidence(
     standalone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = ExecutionError("3", "KSampler", "THE-RUNTIME-TEXT", "OutOfMemoryError", True)
+    error = ExecutionError("3", "KSampler", "THE-RUNTIME-TEXT", "OutOfMemoryError")
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     names = [{"9": (f"{name}.png",)} for name in ("a", "b", "c", "d")]

@@ -22,16 +22,14 @@ class ReferencePlan(BaseModel):
     sha256: str
 
 
-def plan_references(
-    target: Path, trusted_dir: Path | None = None
-) -> tuple[ReferencePlan, ...]:
+def plan_references(target: Path) -> tuple[ReferencePlan, ...]:
     """One plan per declared slot that has a binding, in slot declaration order.
 
     No bindings file, or no slots, plans nothing. A binding whose file is missing, or that names
     an undeclared slot, raises `invalid_bindings` naming the slot and path (never the purpose).
     """
     bindings = load_bindings(target)
-    slots = load_goal(target, trusted_dir).goal.input_slots
+    slots = load_goal(target).input_slots
     declared = {slot.name for slot in slots}
     for entry in bindings.entries:
         if entry.slot not in declared:

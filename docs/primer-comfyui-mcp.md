@@ -83,7 +83,7 @@ Read from the pinned release's source (`src/tools/tool-surface-filter.ts`), not 
 
 ## The plugin
 
-The plugin is a Claude Code convenience layer for a person or Claude session driving ComfyUI. comfy-opt's optimus roles do not run inside Claude Code and never load it. The plugin matters for three reasons: its skills are the source of the vendored domain content, its server launch differs from the facade's, and its hooks and agents affect any Claude Code session that has it installed, including smoke-test sessions.
+The plugin is a Claude Code convenience layer for a person or Claude session driving ComfyUI. comfy-opt's optimus roles do not run inside Claude Code and never load it. The plugin matters for three reasons: its skills are the candidate source of any vendored domain content, its server launch differs from the facade's, and its hooks and agents affect any Claude Code session that has it installed, including smoke-test sessions.
 
 **Layout.** The plugin directory holds a manifest (name `comfy`, version 0.1.0, independent of the server version), an MCP config, `commands/`, `skills/`, `agents/`, `hooks/` and `scripts/`. In Claude Code the server appears as `plugin:comfy:comfyui` with tools named `mcp__plugin_comfy_comfyui__<tool>`. The plugin launches the server with `--full`. A separate `plugin:comfy:civitai` server (Civitai's official MCP) is a different project with account-affecting tools, such as posting and messaging; ignore it for comfy-opt.
 

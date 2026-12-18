@@ -13,26 +13,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_framework.exceptions import ChatClientException
 
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
-from tests.support.analyst_endpoint import ANALYST_TEXTS
-from tests.support.checks import SECRET, edit_surface, write_sidecar
 from tests.support.optimize import (
     FAILURE,
-    FRONTIER_KEY,
-    FRONTIER_MODEL,
-    FRONTIER_URL,
-    HYPOTHESIS,
     LESSON,
-    LOCAL_KEY,
-    LOCAL_MODEL,
-    LOCAL_URL,
-    PLANNER,
     PROPOSER,
     SUCCESS,
-    SUCCESS_SUMMARY,
     SourceThatFailsFrom,
     chain_target,
     current_branch,
@@ -145,36 +133,6 @@ def test_the_iteration_runs_the_worktree_the_proposer_edited(
     assert steps == [20] * DEFAULT_REPLICAS + [7] * DEFAULT_REPLICAS
 
 
-def test_a_trusted_value_reaches_comfyui_and_no_commit_file_or_prompt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def hold_a_secret(target: Path) -> None:
-        edit_surface(
-            target, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}} in a field"})
-        )
-        write_sidecar(target, trusted_variables={"hero": SECRET})
-
-    target = chain_target(tmp_path, customize=hold_a_secret)
-    source = FakeRunSource()
-    use_comfyui(monkeypatch, source)
-    models = use_models(monkeypatch, fake_models())
-
-    result = optimize(target)
-
-    assert result.exit_code == 0, result.output
-    assert [g["6"]["inputs"]["text"] for g in source.submitted] == [
-        f"a {SECRET} in a field"
-    ] * (2 * DEFAULT_REPLICAS)
-    assert SECRET not in git(target, "log", "--all", "--format=%B", "-p")
-    for path in (target / "clo" / "output").rglob("*"):
-        if path.is_file():
-            assert SECRET not in path.read_text(errors="replace"), path
-    assert not [call for call in models.calls if SECRET in call.prompt]
-    assert not (target / ".clo-worktrees").exists() or not any(
-        (target / ".clo-worktrees").iterdir()
-    )
-
-
 def test_a_run_whose_directory_was_used_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -237,7 +195,6 @@ def test_an_unreachable_comfyui_during_an_iteration_is_recorded_and_takes_the_fa
     assert (status["state"], status["failure"]["phase"]) == ("failed", "unreachable")
     assert len(source.submitted) == DEFAULT_REPLICAS
     assert FAILURE in models.agents() and SUCCESS not in models.agents()
-    assert models.endpoint_of(FAILURE).base_url == LOCAL_URL
     message = head_message(target, experiment_branch())
     assert "CLO-Outcome: revise" in message
     assert "CLO-Primary-After: N/A" in message
@@ -280,74 +237,3 @@ def test_the_failure_evaluator_is_told_the_phase_and_message_of_the_failed_run(
     assert "connection lost" in prompt
 
 
-# R3: per-role endpoints
-
-
-def test_each_role_is_addressed_with_the_endpoint_its_tier_designates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, _, models, result = run_chain(tmp_path, monkeypatch)
-
-    assert result.exit_code == 0, result.output
-    assert set(models.agents()) == {PLANNER, PROPOSER, SUCCESS}
-    for role in (PLANNER, PROPOSER):
-        endpoint = models.endpoint_of(role)
-        assert (endpoint.base_url, endpoint.api_key) == (FRONTIER_URL, FRONTIER_KEY)
-    local = models.endpoint_of(SUCCESS)
-    assert (local.base_url, local.api_key) == (LOCAL_URL, LOCAL_KEY)
-    assert {call.agent: call.deployment for call in models.calls} == {
-        PLANNER: FRONTIER_MODEL,
-        PROPOSER: FRONTIER_MODEL,
-        SUCCESS: LOCAL_MODEL,
-    }
-
-
-def test_environment_endpoint_variables_do_not_change_which_endpoint_a_role_gets(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAI_BASE_URL", "http://environment.example/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
-
-    _, _, models, result = run_chain(tmp_path, monkeypatch)
-
-    assert result.exit_code == 0, result.output
-    assert {call.endpoint.base_url for call in models.calls} == {FRONTIER_URL, LOCAL_URL}
-
-
-def test_every_call_records_its_role_endpoint_and_tier_and_holds_no_content(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target, _, _, result = run_chain(tmp_path, monkeypatch)
-
-    assert result.exit_code == 0, result.output
-    text = (output_dir(target, "exp-001") / "trust_audit.jsonl").read_text()
-    records = [json.loads(line) for line in text.splitlines()]
-    assert {tuple(sorted(record)) for record in records} == {
-        ("endpoint", "endpoint_tier", "outcome", "role")
-    }
-    assert [(r["role"], r["endpoint_tier"], r["endpoint"], r["outcome"]) for r in records] == [
-        ("experiment_planner", "frontier", FRONTIER_URL, "ok"),
-        ("patch_proposer", "frontier", FRONTIER_URL, "ok"),
-        ("visual_analyst", "local", LOCAL_URL, "ok"),
-        ("success_evaluator", "local", LOCAL_URL, "ok"),
-    ]
-    for content in (LESSON, SUCCESS_SUMMARY, HYPOTHESIS, FRONTIER_KEY, LOCAL_KEY, *ANALYST_TEXTS):
-        assert content not in text
-
-
-def test_a_transient_model_failure_halts_the_chain_through_optimus_with_no_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = chain_target(tmp_path)
-    use_comfyui(monkeypatch, FakeRunSource())
-    models = fake_models()
-    models.raises[PLANNER] = ChatClientException("endpoint down")
-    use_models(monkeypatch, models)
-
-    result = optimize(target)
-
-    assert result.exit_code == 2
-    assert json.loads(result.stderr.strip().splitlines()[-1])["code"] == "transient_halt"
-    assert not [s for s in subjects(target, experiment_branch()) if s.startswith("clo-exp")]
-    [line] = (output_dir(target, "exp-001") / "trust_audit.jsonl").read_text().splitlines()
-    assert json.loads(line)["outcome"] == "transient"

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from comfy_opt.core.run_record import AnalystSkipped, Failure
-from comfy_opt.evaluator import StubCritic, evaluate_run
+from comfy_opt.evaluator import evaluate_run
 from tests.support.checks import fresh_target, write_goal
 from tests.support.critics import Judged, Malformed, ScriptedCritic, Unavailable
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_replicas, build_run
@@ -228,7 +228,7 @@ def test_the_stub_critic_judges_no_element_so_every_check_is_unverified_as_not_j
 ) -> None:
     evidence, _ = build_run(tmp_path / "root")
 
-    document = dumped(evaluate_run(target, evidence, StubCritic()))
+    document = dumped(evaluate_run(target, evidence, ScriptedCritic.uniform()))
 
     [output] = outputs_of(document)
     assert output["status"] == "scored"

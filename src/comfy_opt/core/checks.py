@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,15 +17,12 @@ from comfy_opt.core.bindings import (
 )
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, GoalPartition, InputSlot
+from comfy_opt.core.goal import GOAL_FILE, Goal, InputSlot
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.policy import POLICY_FILE, WEIGHTED_BLEND, Policy, load_policy
+from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE, read_template
+from comfy_opt.core.workflow_format import ApiWorkflow
 from comfy_opt.core.yaml_mapping import read_mapping
-
-TEMPLATE_FILE = "template.json"
-SURFACES_DIR = "surfaces"
-
-LONG_PROSE_CHARS = 200
 
 type Severity = Literal["error", "warning"]
 type Rule = Literal[
@@ -42,8 +37,6 @@ type Rule = Literal[
     "pin_node_unknown",
     "pin_key_unknown",
     "primary_metric_unknown_axis",
-    "extra_context_long_prose",
-    "trusted_pin_without_value",
     "bindings_invalid",
     "slot_node_unknown",
     "slot_node_not_image_loader",
@@ -82,9 +75,6 @@ def check_target(target: Path) -> tuple[Finding, ...]:
     policy = _load_policy(target, findings)
     if policy is not None and goal is not None:
         findings.extend(_check_primary_metric(policy, goal))
-    if goal is not None:
-        findings.extend(_check_long_prose(goal))
-        findings.extend(_check_trusted_pins(goal))
     template = _load_template(target, findings)
     surfaces = _load_surfaces(target, findings)
     if template is not None:
@@ -94,9 +84,9 @@ def check_target(target: Path) -> tuple[Finding, ...]:
             findings.extend(_check_freezes(template, policy))
         if goal is not None:
             findings.extend(_check_pins(template, goal))
-            findings.extend(_check_slot_nodes(template, goal.goal.input_slots))
+            findings.extend(_check_slot_nodes(template, goal.input_slots))
     if goal is not None:
-        findings.extend(check_bindings(target, goal.goal.input_slots))
+        findings.extend(check_bindings(target, goal.input_slots))
     return tuple(findings)
 
 
@@ -120,7 +110,7 @@ def check_bindings(target: Path, slots: tuple[InputSlot, ...]) -> tuple[Finding,
     return tuple(_compare_bindings(target, slots, bindings))
 
 
-def _load_goal(target: Path, findings: list[Finding]) -> GoalPartition | None:
+def _load_goal(target: Path, findings: list[Finding]) -> Goal | None:
     try:
         return load_goal(target)
     except ComfyOptError as error:
@@ -151,8 +141,8 @@ def _load_policy(target: Path, findings: list[Finding]) -> Policy | None:
         return None
 
 
-def _check_primary_metric(policy: Policy, goal: GoalPartition) -> Iterator[Finding]:
-    declared = {axis.name for axis in goal.goal.axes}
+def _check_primary_metric(policy: Policy, goal: Goal) -> Iterator[Finding]:
+    declared = {axis.name for axis in goal.axes}
     if policy.primary_metric == WEIGHTED_BLEND or policy.primary_metric in declared:
         return
     yield Finding(
@@ -166,50 +156,7 @@ def _check_primary_metric(policy: Policy, goal: GoalPartition) -> Iterator[Findi
     )
 
 
-def _has_long_string(value: Any) -> bool:
-    if isinstance(value, str):
-        return len(value) >= LONG_PROSE_CHARS
-    if isinstance(value, Mapping):
-        return any(_has_long_string(item) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(_has_long_string(item) for item in value)
-    return False
-
-
-def _check_long_prose(goal: GoalPartition) -> Iterator[Finding]:
-    for key, value in goal.goal.extra_context.items():
-        if _has_long_string(value):
-            yield Finding(
-                severity="warning",
-                rule="extra_context_long_prose",
-                message=(
-                    f"extra context {key!r} holds a string of {LONG_PROSE_CHARS} characters "
-                    "or more; move prose to a declared field or the trusted sidecar"
-                ),
-                target=FindingTarget(file=GOAL_FILE),
-            )
-
-
-def _check_trusted_pins(goal: GoalPartition) -> Iterator[Finding]:
-    supplied = goal.trusted.pinned_input_values if goal.trusted is not None else {}
-    for pin in goal.goal.pinned_inputs:
-        if pin.trusted and pin.key not in supplied.get(pin.node_id, {}):
-            yield Finding(
-                severity="error",
-                rule="trusted_pin_without_value",
-                message=f"pinned input {pin.node_id}.{pin.key} is flagged trusted but has no value",
-                target=FindingTarget(file=GOAL_FILE, node_id=pin.node_id, key=pin.key),
-            )
-
-
-@dataclass(frozen=True)
-class TemplateNode:
-    inputs: dict[str, Any]
-    class_type: str | None
-
-
-type Template = dict[str, TemplateNode]
-"""Node ID to its inputs and class type."""
+type Template = ApiWorkflow
 
 type SurfaceEntries = list[tuple[str, str, tuple[str, ...]]]
 """Each surface entry as (surface file, node ID, input names), in file order."""
@@ -226,32 +173,15 @@ def _unreadable(file: str, message: str) -> Finding:
 
 def _load_template(target: Path, findings: list[Finding]) -> Template | None:
     try:
-        document = json.loads((target / TEMPLATE_FILE).read_bytes())
-    except OSError:
-        findings.append(_unreadable(TEMPLATE_FILE, "cannot be read"))
+        return read_template(target)
+    except ComfyOptError as error:
+        findings.append(Finding(
+            severity="error",
+            rule="file_unreadable",
+            message=error.message,
+            target=FindingTarget(file=TEMPLATE_FILE),
+        ))
         return None
-    except ValueError:
-        findings.append(_unreadable(TEMPLATE_FILE, "is not valid json"))
-        return None
-    if not isinstance(document, dict):
-        findings.append(_unreadable(TEMPLATE_FILE, "must be a json object"))
-        return None
-    template: Template = {}
-    for node_id, node in document.items():
-        inputs = node.get("inputs") if isinstance(node, dict) else None
-        if not isinstance(inputs, dict):
-            findings.append(_unreadable(TEMPLATE_FILE, f"node {node_id!r} has no inputs mapping"))
-            return None
-        class_type = node.get("class_type")
-        template[node_id] = TemplateNode(
-            inputs, class_type if isinstance(class_type, str) else None
-        )
-    return template
-
-
-def read_template(target: Path) -> Template | None:
-    """The target's template, or None when it cannot be read (check_target reports why)."""
-    return _load_template(target, [])
 
 
 def _load_surfaces(target: Path, findings: list[Finding]) -> SurfaceEntries | None:
@@ -290,7 +220,7 @@ def _check_surfaces(template: Template, surfaces: SurfaceEntries) -> Iterator[Fi
                 target=FindingTarget(file=file, node_id=node_id),
             )
             continue
-        inputs = node.inputs
+        inputs = node["inputs"]
         for name in names:
             if name not in inputs or is_connection(inputs[name]):
                 yield Finding(
@@ -302,7 +232,7 @@ def _check_surfaces(template: Template, surfaces: SurfaceEntries) -> Iterator[Fi
             else:
                 surfaced.add((node_id, name))
     for node_id, node in template.items():
-        for name, value in node.inputs.items():
+        for name, value in node["inputs"].items():
             if not is_connection(value) and (node_id, name) not in surfaced:
                 yield Finding(
                     severity="error",
@@ -329,7 +259,7 @@ def _check_reference(
             message=f"{kind} {node_id}.{key} names node {node_id}, which the template lacks",
             target=FindingTarget(file=file, node_id=node_id, key=key),
         )
-    elif key not in node.inputs:
+    elif key not in node["inputs"]:
         yield Finding(
             severity="error",
             rule=key_rule,
@@ -351,8 +281,8 @@ def _check_freezes(template: Template, policy: Policy) -> Iterator[Finding]:
         )
 
 
-def _check_pins(template: Template, goal: GoalPartition) -> Iterator[Finding]:
-    for pin in goal.goal.pinned_inputs:
+def _check_pins(template: Template, goal: Goal) -> Iterator[Finding]:
+    for pin in goal.pinned_inputs:
         yield from _check_reference(
             template,
             GOAL_FILE,
@@ -378,7 +308,7 @@ def _check_slot_nodes(template: Template, slots: tuple[InputSlot, ...]) -> Itera
                 ),
                 target=target,
             )
-        elif node.class_type not in IMAGE_LOADER_CLASSES:
+        elif node.get("class_type") not in IMAGE_LOADER_CLASSES:
             yield Finding(
                 severity="error",
                 rule="slot_node_not_image_loader",

@@ -1,41 +1,19 @@
 """The checks the chain's first run makes before it claims a directory or calls anything.
 
-They run in a fixed order so a missing setting is named before a git fault is looked for: role
-endpoints configured, each key variable set and non-empty, the working tree clean, the output
-directory ignored. A refusal names paths and variables, never file content or a key. The
-reachability probe is not here.
+The working tree must be clean and the output directory ignored, because optimus commits with
+`git add -A`. A refusal names paths, never file content. The reachability probe is not here.
 """
 
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.platform_schemas import PlatformConfig
 
 
-def check_chain_start(
-    plugin_dir: Path,
-    config: PlatformConfig,
-    output_dir: Path,
-    environ: Mapping[str, str],
-) -> None:
+def check_chain_start(plugin_dir: Path, output_dir: Path) -> None:
     """Raise `ComfyOptError` naming the first unmet precondition; return when all hold."""
-    endpoints = config.role_endpoints
-    if endpoints is None:
-        raise ComfyOptError(
-            "role_endpoints_missing",
-            "platform_config has no role_endpoints; configure the frontier and local endpoints",
-        )
-    for role, endpoint in (("frontier", endpoints.frontier), ("local", endpoints.local)):
-        if not environ.get(endpoint.api_key_env):
-            raise ComfyOptError(
-                "endpoint_key_missing",
-                f"the {role} endpoint's key variable {endpoint.api_key_env} is unset or empty",
-                {"role": role, "variable": endpoint.api_key_env},
-            )
     dirty = _dirty_paths(plugin_dir)
     if dirty:
         raise ComfyOptError(

@@ -1,53 +1,32 @@
-"""R2, R5a: the checks the chain's first run makes before it claims a directory or calls anything.
+"""The checks the chain's first run makes before it claims a directory or calls anything.
 
-They run against real git in a temporary target. The order is fixed, so a missing setting is
-named before a git fault is looked for: role endpoints configured, each key variable set and
-non-empty, the working tree clean, the output directory ignored. A refusal names paths and
-variables, never file content or a key.
+They run against real git in a temporary target: the working tree is clean and the output
+directory is ignored. A refusal names paths, never file content.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.platform_schemas import PlatformConfig
 from tests.support.checks import fresh_target
-from tests.support.optimize import (
-    FRONTIER_KEY_ENV,
-    LOCAL_KEY_ENV,
-    configure_target,
-    git,
-    role_endpoints,
-)
+from tests.support.optimize import configure_target, git, role_endpoints
 from tests.support.targets import commit_all
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
-KEYS = {FRONTIER_KEY_ENV: "frontier-key-value", LOCAL_KEY_ENV: "local-key-value"}
 
-
-def check(
-    target: Path,
-    *,
-    endpoints: bool = True,
-    environ: Mapping[str, str] = KEYS,
-    output: str = "clo/output/r1/baseline",
-) -> None:
+def check(target: Path, *, output: str = "clo/output/r1/baseline") -> None:
     from comfy_opt.core.chain_start import check_chain_start
 
-    config = PlatformConfig.model_validate(
-        {"role_endpoints": role_endpoints()} if endpoints else {}
-    )
-    check_chain_start(target, config, target / output, environ)
+    check_chain_start(target, target / output)
 
 
-def refusal(target: Path, **kwargs: object) -> ComfyOptError:
+def refusal(target: Path) -> ComfyOptError:
     with pytest.raises(ComfyOptError) as raised:
-        check(target, **kwargs)  # type: ignore[arg-type]
+        check(target)
     return raised.value
 
 
@@ -60,26 +39,6 @@ def target(tmp_path: Path) -> Path:
 
 def test_a_configured_clean_target_with_an_ignored_output_directory_passes(target: Path) -> None:
     check(target)
-
-
-def test_missing_role_endpoints_are_named_before_any_git_fault_is_looked_for(
-    target: Path,
-) -> None:
-    (target / "stray.txt").write_text("x")
-
-    assert refusal(target, endpoints=False).code == "role_endpoints_missing"
-
-
-@pytest.mark.parametrize("value", [None, ""])
-def test_a_key_variable_that_is_unset_or_empty_is_named_without_any_value(
-    target: Path, value: str | None
-) -> None:
-    environ = {**KEYS, LOCAL_KEY_ENV: value} if value is not None else {FRONTIER_KEY_ENV: "k"}
-
-    error = refusal(target, environ=environ)
-
-    assert error.code == "endpoint_key_missing"
-    assert LOCAL_KEY_ENV in error.message and "local-key-value" not in error.message
 
 
 def test_untracked_modified_and_staged_paths_are_each_named(target: Path) -> None:
@@ -109,10 +68,9 @@ def test_a_path_with_a_space_or_a_rename_is_named_as_the_path_not_as_status_synt
 
 
 def test_ignored_files_do_not_make_the_target_unclean(target: Path) -> None:
-    (target / ".gitignore").write_text("goal.trusted.yaml\noutput/\n*.log\n")
+    (target / ".gitignore").write_text("output/\n*.log\n")
     commit_all(target)
     (target / "debug.log").write_text("noise")
-    (target / "goal.trusted.yaml").write_text("trusted_variables: {}\n")
 
     check(target)
 
@@ -120,7 +78,7 @@ def test_ignored_files_do_not_make_the_target_unclean(target: Path) -> None:
 def test_an_output_directory_that_is_not_ignored_is_refused_naming_its_path(
     target: Path,
 ) -> None:
-    (target / ".gitignore").write_text("goal.trusted.yaml\n")
+    (target / ".gitignore").write_text("*.log\n")
     commit_all(target)
 
     error = refusal(target)

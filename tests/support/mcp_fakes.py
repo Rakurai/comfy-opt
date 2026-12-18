@@ -105,7 +105,6 @@ def capped_listing(names: list[str]) -> str:
 
 ENQUEUE = ("enqueue_workflow", "enqueue")
 QUEUE_STATUS = ("queue", "status")
-STRIP = ("get_workflow", "strip")
 
 
 def enqueued(prompt_id: str, **extra: Any) -> str:
@@ -129,11 +128,6 @@ def statuses_in_turn(*texts: str) -> Handler:
         return reply(remaining.pop(0) if len(remaining) > 1 else remaining[0])
 
     return answer
-
-
-def stripped(summary: str, graph: Mapping[str, Any]) -> Reply:
-    """`get_workflow` `strip`: a summary block, then the API graph as JSON in a second block."""
-    return reply(summary, json.dumps(graph, indent=2))
 
 
 HISTORY = ("get_history", "list")

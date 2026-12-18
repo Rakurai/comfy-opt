@@ -19,8 +19,9 @@ from comfy_opt.core.run_record import (
     ResultsManifest,
     SourceRun,
 )
-from comfy_opt.evaluator import StubCritic, evaluate_run
+from comfy_opt.evaluator import evaluate_run
 from tests.support.checks import fresh_target, write_goal
+from tests.support.critics import ScriptedCritic
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_run
 from tests.support.goals import axis
 from tests.support.scoring import ScriptedScorer
@@ -39,28 +40,6 @@ def target(tmp_path: Path) -> Path:
 
 def manifest_on_disk(run: RunDirectory) -> ResultsManifest:
     return ResultsManifest.model_validate_json((run.path / MANIFEST_FILE).read_text())
-
-
-def test_the_stub_scores_every_declared_axis_and_claims_no_assessment(
-    target: Path, tmp_path: Path
-) -> None:
-    evidence, run = build_run(tmp_path / "root")
-
-    result = evaluate_run(target, evidence, StubCritic())
-
-    assert result.aggregate_metrics == {
-        "adherence": 0.0,
-        "realism": 0.0,
-        "composition": 0.0,
-        "weighted_blend": 0.0,
-        "weighted_blend_std": 0.0,
-    }
-    [output] = result.manifest.replicas[0].outputs
-    assert output.status == "scored"
-    assert output.scores == {"adherence": 0.0, "realism": 0.0, "composition": 0.0}
-    assert result.manifest.evaluator.version == "pipeline-1"
-    assert result.manifest.evaluator.kind == "stub"
-    assert manifest_on_disk(run) == result.manifest
 
 
 def test_aggregates_are_per_axis_medians_and_the_median_and_spread_of_the_output_blends(
@@ -100,7 +79,7 @@ def test_each_output_has_a_stable_identity_and_its_retained_file(
     )
     evidence, _ = build_run(tmp_path / "root", references=refs, seeds={"3.seed": 42})
 
-    manifest = evaluate_run(target, evidence, StubCritic()).manifest
+    manifest = evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest
 
     [output] = manifest.replicas[0].outputs
     assert output.identity.model_dump() == {
@@ -131,7 +110,7 @@ def test_an_output_with_a_supplied_rendered_identity_keeps_it_and_carries_the_so
         }
     )
 
-    manifest = evaluate_run(target, evidence, StubCritic()).manifest
+    manifest = evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest
 
     identities = [o.identity.run_id for o in manifest.replicas[0].outputs]
     assert identities == ["render-1", "r1"]
@@ -152,7 +131,7 @@ def test_a_scored_run_ends_complete_and_its_manifest_is_there_first(
 
     monkeypatch.setattr(RunDirectory, "write_status", spy)
 
-    result = evaluate_run(target, evidence, StubCritic())
+    result = evaluate_run(target, evidence, ScriptedCritic.uniform())
 
     assert run.read_status().state == "complete"
     assert result.manifest.state == "complete"
@@ -171,7 +150,7 @@ def test_a_failed_run_has_no_scores_a_failed_manifest_and_a_failed_status(
 ) -> None:
     evidence, run = build_run(tmp_path / "root", (("9", MISSING),), failure=failure)
 
-    result = evaluate_run(target, evidence, StubCritic())
+    result = evaluate_run(target, evidence, ScriptedCritic.uniform())
 
     assert result.aggregate_metrics == {}
     assert result.manifest.state == "failed"
@@ -261,7 +240,7 @@ def test_free_text_lives_only_under_prose(target: Path, tmp_path: Path) -> None:
         tmp_path / "root", (("9", UNDECODED),), failure=failure
     )
 
-    manifest = evaluate_run(target, evidence, StubCritic()).manifest
+    manifest = evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest
 
     document = json.loads(manifest.model_dump_json())
     prose = document.pop("prose")
@@ -276,43 +255,13 @@ def test_the_result_names_the_run_for_a_consumer_that_minted_nothing(
 ) -> None:
     evidence, run = build_run(tmp_path / "root")
 
-    result = evaluate_run(target, evidence, StubCritic())
+    result = evaluate_run(target, evidence, ScriptedCritic.uniform())
 
     assert result.details["run_id"] == "r1"
     assert result.details["run_dir"] == str(run.path)
     assert (result.details["evaluator"]["version"], result.details["evaluator"]["kind"]) == (
         "pipeline-1",
-        "stub",
+        "pipeline",
     )
     json.dumps(result.details)
 
-
-def test_axes_whose_descriptions_the_sidecar_holds_are_read_from_the_chains_checkout(
-    tmp_path: Path,
-) -> None:
-    from comfy_opt.core.errors import ComfyOptError
-    from tests.support.checks import write_sidecar
-
-    checkout = fresh_target(tmp_path)
-    write_goal(
-        checkout,
-        axes=[{"name": "adherence", "weight": 1}, {"name": "realism", "weight": 1}],
-    )
-    write_sidecar(
-        checkout, axis_descriptions={"adherence": "hidden one", "realism": "hidden two"}
-    )
-    worktree = tmp_path / "worktree"
-    worktree.mkdir()
-    (worktree / "goal.yaml").write_bytes((checkout / "goal.yaml").read_bytes())
-    evidence, _ = build_run(tmp_path / "root")
-
-    with pytest.raises(ComfyOptError):
-        evaluate_run(worktree, evidence, StubCritic())
-    result = evaluate_run(worktree, evidence, StubCritic(), trusted_dir=checkout)
-
-    assert result.aggregate_metrics == {
-        "adherence": 0.0,
-        "realism": 0.0,
-        "weighted_blend": 0.0,
-        "weighted_blend_std": 0.0,
-    }

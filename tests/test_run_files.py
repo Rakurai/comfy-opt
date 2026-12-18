@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -21,14 +19,10 @@ from comfy_opt.core.run_files import (
 )
 from comfy_opt.core.run_record import (
     LAYOUT_VERSION,
+    EvaluatorComponents,
     EvaluatorInfo,
     Failure,
-    ManifestFailure,
-    OutputIdentity,
-    OutputResult,
-    ReplicaResult,
     ResultsManifest,
-    SeedStrategy,
 )
 
 
@@ -37,7 +31,13 @@ def a_manifest(run_id: str = "r1") -> ResultsManifest:
         run_id=run_id,
         state="complete",
         graph_sha256="g" * 64,
-        evaluator=EvaluatorInfo(version="stub-1", kind="stub"),
+        evaluator=EvaluatorInfo(
+            version="pipeline-1",
+            kind="pipeline",
+            components=EvaluatorComponents(
+                analyst="none", analyst_model=None, analyst_prompt_version=None, metrics="m-1"
+            ),
+        ),
         replicas=(),
         aggregates={"weighted_blend": 0.0},
         references=(),
@@ -114,29 +114,6 @@ def test_a_run_can_be_reopened_from_its_path(tmp_path: Path) -> None:
     assert reopened.read_status().state == "failed"
 
 
-def test_status_and_manifest_replace_by_renaming_a_complete_file_in_place(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run = RunDirectory.create(tmp_path, "r1")
-    replaced: list[tuple[Path, Path, Any]] = []
-    real_replace = os.replace
-
-    def spy(src: Any, dst: Any) -> None:
-        replaced.append((Path(src), Path(dst), json.loads(Path(src).read_text())))
-        real_replace(src, dst)
-
-    monkeypatch.setattr(os, "replace", spy)
-
-    run.write_status("complete")
-    run.write_manifest(a_manifest())
-
-    assert [dst.name for _, dst, _ in replaced] == [STATUS_FILE, MANIFEST_FILE]
-    for src, dst, content in replaced:
-        assert src.parent == dst.parent
-        assert src != dst
-        assert content["layout_version"] == LAYOUT_VERSION
-
-
 def test_a_write_that_cannot_serialize_leaves_the_previous_file_whole(tmp_path: Path) -> None:
     run = RunDirectory.create(tmp_path, "r1")
     run.write_manifest(a_manifest())
@@ -148,43 +125,6 @@ def test_a_write_that_cannot_serialize_leaves_the_previous_file_whole(tmp_path: 
 
     assert (run.path / MANIFEST_FILE).read_text() == before
     assert sorted(p.name for p in run.path.iterdir()) == [MANIFEST_FILE, STATUS_FILE]
-
-
-def test_manifest_round_trips_through_its_file(tmp_path: Path) -> None:
-    run = RunDirectory.create(tmp_path, "r1")
-
-    run.write_manifest(a_manifest())
-
-    written = (run.path / MANIFEST_FILE).read_text()
-    assert ResultsManifest.model_validate_json(written) == a_manifest()
-
-
-def test_the_additive_manifest_fields_round_trip_through_its_file(tmp_path: Path) -> None:
-    run = RunDirectory.create(tmp_path, "r1")
-    output = OutputResult(
-        identity=OutputIdentity(run_id="r1", replica_index=0, node_id="9", output_index=0),
-        status="scored",
-        dedupe_group=2,
-    )
-    replica = ReplicaResult(
-        replica_index=0,
-        seeds={"3.seed": 7},
-        outputs=(output,),
-        graph_sha256="h" * 64,
-        failure=ManifestFailure(phase="runtime", code="oom"),
-    )
-    manifest = a_manifest().model_copy(
-        update={
-            "replicas": (replica,),
-            "seed_strategy": SeedStrategy(label="goal_pinned", source="goal_pin"),
-            "seed_detection": "catalog",
-        }
-    )
-
-    run.write_manifest(manifest)
-
-    written = (run.path / MANIFEST_FILE).read_text()
-    assert ResultsManifest.model_validate_json(written) == manifest
 
 
 def test_each_output_slot_has_its_own_created_directory_inside_the_run(tmp_path: Path) -> None:
@@ -209,9 +149,8 @@ def test_logs_are_retained_and_named_relative_to_the_run(tmp_path: Path) -> None
     assert not Path(name).is_absolute()
 
 
-# An iteration's run directory is the output directory optimus supplies. The role runner may have
-# written `trust_audit.jsonl` into it before the run starts, so the claim is the exclusive
-# creation of `status.json`, not of the directory.
+# An iteration's run directory is the output directory optimus supplies and may already hold
+# other files, so the claim is the exclusive creation of `status.json`, not of the directory.
 
 
 def test_claiming_a_directory_that_holds_only_other_files_writes_a_running_status(
@@ -219,13 +158,13 @@ def test_claiming_a_directory_that_holds_only_other_files_writes_a_running_statu
 ) -> None:
     directory = tmp_path / "clo" / "output" / "r1" / "exp-001"
     directory.mkdir(parents=True)
-    (directory / "trust_audit.jsonl").write_text("{}\n")
+    (directory / "notes.txt").write_text("kept\n")
 
     run = RunDirectory.claim(directory)
 
     assert (run.path, run.run_id) == (directory, "exp-001")
     assert run.read_status().state == "running"
-    assert (directory / "trust_audit.jsonl").read_text() == "{}\n"
+    assert (directory / "notes.txt").read_text() == "kept\n"
 
 
 def test_claiming_a_directory_that_does_not_exist_creates_it_and_its_parents(

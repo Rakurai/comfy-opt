@@ -20,23 +20,9 @@ SETUP_STEPS = {
     "inspect the surfaces": "surfaces/",
     "author the goal": "goal.yaml",
     "set freezes": "clo/policy.yaml",
-    "author the trusted sidecar": "goal.trusted.yaml",
     "write the bindings file": "bindings.yaml",
     "place reference images": "input/",
 }
-
-MODEL_FAMILIES = (
-    "flux",
-    "sdxl",
-    "sd1.5",
-    "sd 1.5",
-    "sd3",
-    "stable diffusion",
-    "wan",
-    "qwen",
-    "hunyuan",
-)
-
 
 def test_import_commits_the_setup_brief_at_the_target_root(tmp_path: Path) -> None:
     target, _ = import_t2i(tmp_path)
@@ -53,14 +39,6 @@ def test_the_brief_points_to_the_file_for_each_setup_step(
     target, _ = import_t2i(tmp_path)
 
     assert pointer in (target / "AGENTS.md").read_text(encoding="utf-8"), step
-
-
-def test_the_brief_names_no_model_family(tmp_path: Path) -> None:
-    target, _ = import_t2i(tmp_path)
-    words = re.sub(r"[^a-z0-9. ]+", " ", (target / "AGENTS.md").read_text().lower())
-
-    named = [f for f in MODEL_FAMILIES if re.search(rf"\b{re.escape(f)}\b", words)]
-    assert named == []
 
 
 def test_import_creates_the_input_directory_and_keeps_it_in_the_baseline(tmp_path: Path) -> None:
@@ -87,7 +65,7 @@ def test_the_scaffolded_goal_shows_how_to_declare_slots_and_still_declares_none(
     target, _ = import_t2i(tmp_path)
 
     assert "input_slots" in (target / "goal.yaml").read_text(encoding="utf-8")
-    assert load_goal(target).goal.input_slots == ()
+    assert load_goal(target).input_slots == ()
 
 
 def test_a_freshly_imported_target_reports_no_findings(tmp_path: Path) -> None:

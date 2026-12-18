@@ -45,7 +45,7 @@ def test_a_slot_tied_to_a_loader_bound_to_an_existing_image_has_no_findings(
     target = bound_target(tmp_path)
 
     assert check_target(target) == ()
-    assert check_bindings(target, load_goal(target).goal.input_slots) == ()
+    assert check_bindings(target, load_goal(target).input_slots) == ()
 
 
 def test_the_mask_loader_is_an_image_loader_too(tmp_path: Path) -> None:

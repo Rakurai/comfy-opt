@@ -32,14 +32,10 @@ in comfy-opt for the shapes of the others.
 4. Set freezes. `clo/policy.yaml` lists the inputs the optimizer must leave
    alone. Freeze anything whose value you have already settled.
 
-5. Author the trusted sidecar. `goal.trusted.yaml` holds the confidential
-   parts of the goal, such as prompts and descriptions you do not want
-   committed. It is kept out of git.
-
-6. Write the bindings file. `bindings.yaml` pairs each input slot with a
+5. Write the bindings file. `bindings.yaml` pairs each input slot with a
    reference image and says in your own words what that image is for.
 
-7. Place the reference images under `input/`. Each image named in
+6. Place the reference images under `input/`. Each image named in
    `bindings.yaml` must exist there.
 
 When the files are in place, the checks that import runs report anything that

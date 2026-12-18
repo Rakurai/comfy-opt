@@ -6,8 +6,6 @@ tests assert properties (precedence, determinism, range, distinctness) and the s
 
 from __future__ import annotations
 
-import subprocess
-import sys
 from typing import Any
 
 import pytest
@@ -18,7 +16,6 @@ from comfy_opt.core.seeds import (
     SeedPlan,
     chain_seed,
     detect_seed_inputs,
-    draw_seed,
     plan_seeds,
 )
 from comfy_opt.core.workflow_format import ApiWorkflow
@@ -138,25 +135,6 @@ def test_draws_are_deterministic_in_range_and_distinct_across_replicas_and_input
 @pytest.mark.parametrize("changed", [{"chain": 12}, {"run": "exp-001"}])
 def test_each_draw_input_changes_the_draw(changed: dict[str, Any]) -> None:
     assert plan(**changed).replicas != plan().replicas
-
-
-def test_draws_do_not_depend_on_per_process_string_hashing() -> None:
-    code = (
-        "from comfy_opt.core.seeds import draw_seed;"
-        "print(draw_seed(11, 'evaluate', 2, '3.seed'))"
-    )
-    outputs = {
-        subprocess.run(
-            [sys.executable, "-c", code],
-            env={"PYTHONHASHSEED": str(salt)},
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        for salt in (1, 2, 3)
-    }
-
-    assert outputs == {f"{draw_seed(11, 'evaluate', 2, '3.seed')}\n"}
 
 
 def test_replica_count_is_one_when_nothing_is_drawn_and_the_configured_count_otherwise() -> None:

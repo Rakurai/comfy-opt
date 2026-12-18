@@ -3,7 +3,7 @@
 One call sends the system prompt, the goal's axes and elements, and the image inline, and asks for
 a JSON answer under the view's strict schema. A transport fault retries after waits and a reply
 that does not match the schema retries at once with the rejected answer fed back; the two budgets
-are separate. Every attempt appends one line to the run directory's trust audit. This module makes
+are separate. This module makes
 the analyst's own calls, outside optimus's `typed_call`, and imports no optimus type.
 """
 
@@ -30,12 +30,10 @@ from comfy_opt.core.analysis import (
     response_schema,
 )
 from comfy_opt.core.platform_schemas import RoleEndpoint
-from comfy_opt.core.run_files import append_audit
 from comfy_opt.evaluator import AnalystIdentity
 
 PROMPT_VERSION = "analyst-1"
 ANALYST_NAME = "chat-vision"
-AUDIT_ROLE = "visual_analyst"
 TRANSIENT_WAITS_S = (2.0, 4.0)
 SCHEMA_RETRIES = 2
 _PROMPT_FILE = ("skills", "system", "visual-analyst.md")
@@ -90,16 +88,12 @@ class ChatVisionAnalyst:
         endpoint: RoleEndpoint,
         api_key: str,
         *,
-        tier: str,
         client: httpx.Client,
-        audit_dir: Path,
         sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._endpoint = endpoint
         self._key = api_key
-        self._tier = tier
         self._client = client
-        self._audit_dir = audit_dir
         self._sleep = sleep
         self.identity = AnalystIdentity(
             kind="pipeline",
@@ -126,7 +120,6 @@ class ChatVisionAnalyst:
             try:
                 critique = self._attempt(messages, view)
             except _Transient as fault:
-                self._audit("transient")
                 if transient == len(TRANSIENT_WAITS_S):
                     raise AnalystUnavailable(
                         f"the analyst endpoint failed {transient + 1} times: {fault}"
@@ -134,7 +127,6 @@ class ChatVisionAnalyst:
                 (self._sleep or time.sleep)(TRANSIENT_WAITS_S[transient])
                 transient += 1
             except _Rejected as rejected:
-                self._audit("schema")
                 if schema == SCHEMA_RETRIES:
                     raise AnalystMalformed(
                         f"the analyst answered {schema + 1} times without matching the "
@@ -149,21 +141,8 @@ class ChatVisionAnalyst:
                         "matching the schema exactly.",
                     },
                 ]
-            except BaseException:
-                self._audit("other")
-                raise
             else:
-                self._audit("ok")
                 return critique
-
-    def _audit(self, outcome: str) -> None:
-        append_audit(
-            self._audit_dir,
-            role=AUDIT_ROLE,
-            endpoint=self._endpoint.base_url,
-            tier=self._tier,
-            outcome=outcome,
-        )
 
     def _attempt(self, messages: Messages, view: AnalystView) -> Critique:
         body = {

@@ -80,7 +80,7 @@ def rescore_run(target: Path, source_dir: Path) -> RescoreResult:
     run = claim_standalone_run(target, platform)
     _copy_outputs(run, source)
     evidence = _evidence(run, source, reference)
-    analyst, client = select_analyst(platform, run.path)
+    analyst, client = select_analyst(platform)
     try:
         evaluation = evaluate_run(
             target,

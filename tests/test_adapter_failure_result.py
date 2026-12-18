@@ -52,7 +52,7 @@ def submit_rejected(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def runtime_error(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    error = ExecutionError("3", "KSampler", "RUNTIME-DIAGNOSTIC", "OutOfMemoryError", True)
+    error = ExecutionError("3", "KSampler", "RUNTIME-DIAGNOSTIC", "OutOfMemoryError")
     use(monkeypatch, FakeRunSource(outcome=RunOutcome("prompt-1", "error", error)))
 
 

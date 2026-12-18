@@ -17,8 +17,6 @@ import pytest
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.checks import fresh_target
 from tests.support.optimize import (
-    LOCAL_KEY,
-    LOCAL_KEY_ENV,
     chain_target,
     configure_target,
     current_branch,
@@ -123,7 +121,7 @@ def test_an_output_directory_git_does_not_ignore_refuses_the_chain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = fresh_target(tmp_path)
-    (target / ".gitignore").write_text("goal.trusted.yaml\n")
+    (target / ".gitignore").write_text("*.log\n")
     configure_target(target, endpoints=role_endpoints())
 
     error = assert_refused_before_anything_ran(
@@ -149,39 +147,3 @@ def test_the_original_branch_is_untouched_by_a_refusal(
 
 # R3, R2: configuration the chain needs, checked at the start
 
-
-def test_a_target_without_role_endpoints_is_refused_naming_the_setting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = chain_target(tmp_path, endpoints=None)
-
-    error = assert_refused_before_anything_ran(
-        *run_chain(target, monkeypatch), target, "role_endpoints_missing"
-    )
-
-    assert "role_endpoints" in error.message
-
-
-def test_an_unset_key_variable_is_refused_naming_the_variable_and_no_value(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = chain_target(tmp_path)
-    monkeypatch.delenv(LOCAL_KEY_ENV)
-
-    error = assert_refused_before_anything_ran(
-        *run_chain(target, monkeypatch), target, "endpoint_key_missing"
-    )
-
-    assert LOCAL_KEY_ENV in error.message
-    assert LOCAL_KEY not in error.message
-
-
-def test_an_empty_key_variable_is_refused_like_an_unset_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = chain_target(tmp_path)
-    monkeypatch.setenv(LOCAL_KEY_ENV, "")
-
-    assert_refused_before_anything_ran(
-        *run_chain(target, monkeypatch), target, "endpoint_key_missing"
-    )

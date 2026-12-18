@@ -26,10 +26,10 @@ CANNED = (
         target=FindingTarget(file="clo/policy.yaml", node_id="99", key="seed"),
     ),
     Finding(
-        severity="warning",
-        rule="extra_context_long_prose",
-        message="goal.yaml: top-level key 'style_guide' holds long prose",
-        target=FindingTarget(file="goal.yaml"),
+        severity="error",
+        rule="slot_unbound",
+        message="input slot 'reference' has no binding in bindings.yaml",
+        target=FindingTarget(file="goal.yaml", node_id="10"),
     ),
 )
 
@@ -102,10 +102,10 @@ def test_the_cli_exits_zero_and_prints_the_findings_in_the_result(
             "target": {"file": "clo/policy.yaml", "node_id": "99", "key": "seed"},
         },
         {
-            "severity": "warning",
-            "rule": "extra_context_long_prose",
-            "message": "goal.yaml: top-level key 'style_guide' holds long prose",
-            "target": {"file": "goal.yaml", "node_id": None, "key": None},
+            "severity": "error",
+            "rule": "slot_unbound",
+            "message": "input slot 'reference' has no binding in bindings.yaml",
+            "target": {"file": "goal.yaml", "node_id": "10", "key": None},
         },
     ]
     assert (tmp_path / "experiment" / "template.json").is_file()

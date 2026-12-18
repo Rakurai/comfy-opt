@@ -6,9 +6,7 @@ freeze rules live in `core.policy`, shared with `parse_policy`.
 
 from __future__ import annotations
 
-from urllib.parse import urlsplit
-
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from comfy_opt.core.policy import TuningPolicy
 
@@ -27,20 +25,10 @@ class RoleEndpoint(BaseModel):
     model: str = Field(min_length=1)
     api_key_env: str = Field(min_length=1)
 
-    @field_validator("base_url")
-    @classmethod
-    def _no_credentials_in_url(cls, value: str) -> str:
-        """The URL reaches the trust audit, so it must not carry userinfo."""
-        parts = urlsplit(value)
-        if parts.username is not None or parts.password is not None or "@" in parts.netloc:
-            raise ValueError("base_url must not contain credentials; use api_key_env")
-        return value
-
 
 class RoleEndpoints(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    frontier: RoleEndpoint
     local: RoleEndpoint
 
 
@@ -50,7 +38,7 @@ class PlatformConfig(BaseModel):
     `seed_replicas` is the number of replicas per evaluation, `chain_seed` overrides the derived
     chain seed, and `bimodality_threshold` is the instability flag cutoff in (0, 1].
     `analyst_timeout_s` bounds one visual-analyst request, in seconds.
-    `role_endpoints` is optional here and required only by `clo optimize` at chain start."""
+    `role_endpoints.local` is the visual analyst's endpoint."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

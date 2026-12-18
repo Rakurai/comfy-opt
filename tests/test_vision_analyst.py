@@ -26,12 +26,9 @@ from comfy_opt.vision_analyst import (
     ChatVisionAnalyst,
 )
 from tests.support.analyst_endpoint import (
-    ANALYST_TEXTS,
     FakeAnalystEndpoint,
     Reply,
-    audit_lines,
 )
-from tests.support.checks import SECRET
 from tests.support.png import png_bytes
 
 URL = "http://local.example/v1"
@@ -40,7 +37,7 @@ KEY_ENV = "TEST_LOCAL_KEY"
 KEY = "local-key-value"
 VIEW = AnalystView(
     axes=(
-        ViewItem(name="adherence", description=SECRET),
+        ViewItem(name="adherence", description="Follows the prompt"),
         ViewItem(name="realism", description="x"),
     ),
     elements=(
@@ -53,25 +50,18 @@ VIEW = AnalystView(
 class Harness:
     def __init__(self, tmp_path: Path, endpoint: FakeAnalystEndpoint) -> None:
         self.endpoint = endpoint
-        self.audit_dir = tmp_path / "run"
-        self.audit_dir.mkdir()
         self.image = tmp_path / "out.png"
         self.image.write_bytes(png_bytes())
         self.sleeps: list[float] = []
         self.analyst = ChatVisionAnalyst(
             RoleEndpoint(base_url=URL, model=MODEL, api_key_env=KEY_ENV),
             KEY,
-            tier="local",
             client=endpoint.client(120.0),
-            audit_dir=self.audit_dir,
             sleep=self.sleeps.append,
         )
 
     def critique(self) -> Any:
         return self.analyst.critique(self.image, VIEW)
-
-    def outcomes(self) -> list[str]:
-        return [line["outcome"] for line in audit_lines(self.audit_dir)]
 
 
 def harness(tmp_path: Path, *replies: Reply, **fake: Any) -> Harness:
@@ -103,7 +93,6 @@ def test_one_call_sends_the_image_inline_with_the_view_schema_and_key(tmp_path: 
         "apple": "present",
         "text": "absent",
     }
-    assert h.outcomes() == ["ok"]
 
 
 def test_the_request_carries_the_views_names_and_descriptions(tmp_path: Path) -> None:
@@ -112,7 +101,7 @@ def test_the_request_carries_the_views_names_and_descriptions(tmp_path: Path) ->
     h.critique()
 
     text = h.endpoint.user_text()
-    for expected in ("adherence", SECRET, "realism", "apple", "A red apple", "text"):
+    for expected in ("adherence", "Follows the prompt", "realism", "apple", "A red apple", "text"):
         assert expected in text
 
 
@@ -138,7 +127,6 @@ def test_a_transient_failure_retries_twice_with_backoff_then_is_unavailable(
 
     assert len(h.endpoint.requests) == 3
     assert h.sleeps == [2.0, 4.0]
-    assert h.outcomes() == ["transient"] * 3
 
 
 def test_a_transient_failure_that_recovers_returns_the_critique(tmp_path: Path) -> None:
@@ -148,7 +136,6 @@ def test_a_transient_failure_that_recovers_returns_the_critique(tmp_path: Path) 
 
     assert critique.axes["adherence"].score == 0.6
     assert h.sleeps == [2.0]
-    assert h.outcomes() == ["transient", "ok"]
 
 
 def test_a_malformed_answer_retries_twice_with_the_error_fed_back_then_is_malformed(
@@ -161,7 +148,6 @@ def test_a_malformed_answer_retries_twice_with_the_error_fed_back_then_is_malfor
 
     assert len(h.endpoint.requests) == 3
     assert h.sleeps == []
-    assert h.outcomes() == ["schema"] * 3
     first, second, third = (r["messages"] for r in h.endpoint.requests)
     assert len(second) == len(first) + 2 and len(third) == len(second) + 2
     assert second[: len(first)] == first
@@ -175,22 +161,5 @@ def test_the_transport_and_schema_budgets_are_separate(tmp_path: Path) -> None:
 
     h.critique()
 
-    assert h.outcomes() == ["transient", "schema", "transient", "schema", "ok"]
     assert h.sleeps == [2.0, 4.0]
 
-
-def test_audit_lines_name_role_endpoint_tier_and_outcome_and_hold_no_content(
-    tmp_path: Path,
-) -> None:
-    h = harness(tmp_path, "not_json")
-
-    h.critique()
-
-    lines = audit_lines(h.audit_dir)
-    assert lines == [
-        {"role": "visual_analyst", "endpoint": URL, "endpoint_tier": "local", "outcome": "schema"},
-        {"role": "visual_analyst", "endpoint": URL, "endpoint_tier": "local", "outcome": "ok"},
-    ]
-    text = (h.audit_dir / "trust_audit.jsonl").read_text()
-    for content in (KEY, SECRET, *ANALYST_TEXTS):
-        assert content not in text

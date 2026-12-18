@@ -119,16 +119,6 @@ def test_a_goal_without_checks_maps_no_constraints(tmp_path: Path) -> None:
     }
 
 
-def test_a_manifest_written_by_main_maps_with_its_stub_version_and_no_constraints() -> None:
-    manifest = ResultsManifest.model_validate_json((FIXTURES / "manifest.json").read_text())
-
-    result = mapped(manifest, "evaluations/r1")
-
-    assert result.aggregate_metrics == manifest.aggregates
-    assert result.constraints == {}
-    assert result.evaluator_version == "stub-1"
-
-
 def test_no_prose_enters_the_mapping_and_the_prose_is_never_read(
     target: Path, tmp_path: Path
 ) -> None:

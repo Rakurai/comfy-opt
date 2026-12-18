@@ -1,7 +1,7 @@
-"""R5 and R6 support: submitting a graph, waiting for it, and the server's `strip` conversion.
+"""Submitting a graph and waiting for it.
 
 These are the facade operations the live checks drive. Responses are shaped from the pinned
-server's source (`enqueue_workflow` `enqueue`, `queue` `status`, `get_workflow` `strip`). The
+server's source (`enqueue_workflow` `enqueue`, `queue` `status`). The
 history read, output retrieval, upload and logs the runner needs are in
 `test_comfy_client_run_records.py`; the live seed check still reads ComfyUI's own `/history`
 record as its independent oracle.
@@ -19,16 +19,13 @@ from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from tests.support.mcp_fakes import (
     ENQUEUE,
     QUEUE_STATUS,
-    STRIP,
     ScriptedSession,
     client_over,
     enqueued,
     job_status,
     reply,
     statuses_in_turn,
-    stripped,
 )
-from tests.support.ui import load_fixture
 
 GRAPH: dict[str, Any] = {
     "3": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 4}},
@@ -116,33 +113,3 @@ def test_await_tool_error_is_a_typed_unreachable_error() -> None:
     session = ScriptedSession({QUEUE_STATUS: lambda _a: reply("ECONNREFUSED", is_error=True)})
     with client_over(session) as client, pytest.raises(ComfyUnreachableError):
         client.await_completion("prompt-7", timeout_s=1, poll_s=0)
-
-
-def test_strip_returns_the_server_graph_from_the_second_block_and_keeps_the_notes() -> None:
-    ui = load_fixture("conversion_13_ui.json")
-    api = load_fixture("conversion_13_frontend_api.json")
-    summary = "Stripped to 11 nodes\nNode types: 2x CLIPTextEncode"
-    session = ScriptedSession({STRIP: lambda _a: stripped(summary, api)})
-    with client_over(session) as client:
-        result = client.strip_workflow(ui)
-
-    assert result.graph == api
-    assert "Stripped to 11 nodes" in result.notes
-    assert session.calls == [("get_workflow", {"action": "strip", "graph": ui, "format": "api"})]
-
-
-@pytest.mark.parametrize(
-    "blocks",
-    [
-        ("only a summary, no graph",),
-        ("Stripped to 1 nodes", "this is not json"),
-        ("Stripped to 1 nodes", "[1, 2]"),
-    ],
-)
-def test_strip_answer_without_a_graph_is_reported_not_guessed(blocks: tuple[str, ...]) -> None:
-    session = ScriptedSession({STRIP: lambda _a: reply(*blocks)})
-    with client_over(session) as client, pytest.raises(ComfyOptError) as raised:
-        client.strip_workflow({"nodes": [], "links": []})
-
-    assert raised.value.code == "comfy_response_unrecognized"
-    assert not isinstance(raised.value, ComfyUnreachableError)

@@ -10,7 +10,6 @@ and defaults to the target's gitignored `output/`.
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +20,7 @@ from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from comfy_opt.core.platform_schemas import PlatformConfig
 from tests.support.adapter import make_adapter, optimus_context
 from tests.support.analyst_endpoint import FakeAnalystEndpoint, configure_analyst
-from tests.support.checks import SECRET, edit_surface, fresh_target, write_sidecar
+from tests.support.checks import fresh_target
 from tests.support.models import ModelConnector
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, set_platform_config, use
@@ -162,32 +161,6 @@ def test_an_unreachable_comfyui_fails_the_run_before_submission_with_a_clear_err
     status = json.loads((target / "output" / "evaluations" / "down" / "status.json").read_text())
     assert status["state"] == "failed"
     assert status["failure"]["phase"] == "unreachable"
-
-
-def test_the_assembled_graph_with_trusted_values_is_never_written_into_the_target(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
-    write_sidecar(target, trusted_variables={"hero": SECRET})
-    subprocess.run(["git", "-C", str(target), "add", "-A"], check=True)
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    result = evaluate(target)
-
-    assert result.exit_code == 0, result.output
-    assert source.submitted[0]["6"]["inputs"]["text"] == f"a {SECRET}"
-    assert SECRET not in result.stdout
-    for path in target.rglob("*"):
-        if path.is_file() and ".git" not in path.parts and path.name != "goal.trusted.yaml":
-            assert SECRET.encode() not in path.read_bytes(), path
-    tracked = subprocess.run(
-        ["git", "-C", str(target), "status", "--porcelain", "--untracked-files=all"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    assert "output" not in tracked
 
 
 def test_the_output_root_is_configurable_relative_to_the_target_or_absolute(

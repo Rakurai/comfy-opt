@@ -146,7 +146,7 @@ def test_with_no_analyst_every_constraint_is_unverified_and_nothing_was_scored(
 def test_a_replica_that_failed_leaves_its_checks_unverified_and_is_counted_in_replica_count(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = ExecutionError("3", "KSampler", "THE-RUNTIME-TEXT", "OutOfMemoryError", True)
+    error = ExecutionError("3", "KSampler", "THE-RUNTIME-TEXT", "OutOfMemoryError")
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     use(monkeypatch, FakeRunSource(outcomes=outcomes))

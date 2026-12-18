@@ -10,27 +10,25 @@ Name a plausible broken implementation and trace whether the assertions would st
 
 ## Where to test
 
-Keep the pure modules (`goal_schema`, `workflow_format`, `decomposition`, `assembler`, `tuning_policy`, `objective_metrics`) free of ComfyUI, LLM and filesystem assumptions beyond reading fixtures, and test them directly. Pure policy belongs at a cheap interface; do not stand up the adapter to test precedence rules.
+Keep the pure modules (`goal`, `workflow_format`, `decomposition`, `assembler`, `policy`, `objective_metrics`) free of ComfyUI, LLM and filesystem assumptions beyond reading fixtures, and test them directly. Pure policy belongs at a cheap interface; do not stand up the adapter to test pin and seed precedence rules.
 
 Substitute at established seams only:
 - the `comfy_client` facade, with a fake ComfyUI HTTP fixture (recorded `/prompt`, `/object_info`, `/history/<id>` and output retrieval) covering success, graph rejection, runtime error and unreachable or timeout;
 - the optimus LLM client boundary, mocked, per optimus's convention. Never make real LLM calls in routine tests;
 - the vision-model HTTP client behind `ChatVisionAnalyst`, faked with httpx's mock transport.
 
-Use the real local dependency when the claim is about it: ffmpeg and PIL for `frame_sampler` through the evaluator-pipeline integration test, and git for diff-based prechecks.
+Use the real local dependency when the claim is about it: PIL for objective metrics and image decoding, and git for the chain-start checks.
 
 ## Claims that must be pinned
 
 The following protect guarantees the system depends on, and need an explicit test when the code lands:
-- The Output transform's defensive merge. With a sidecar present and a mocked scrubber that returns arbitrary values, `repair_target`, `repair_direction` and `revise_direction` round-trip unchanged. With no sidecar, the transform is identity. A malformed scrubber result past retries raises and halts rather than abandons.
 - `has_comparable_output` for each branch: accepted and decoded, rejected, runtime error, missing output, undecodable output, and a partial-replica success.
-- Frozen-key and pinned-input precedence (goal pin over policy freeze over tunable), and the four mechanical precheck rules.
-- The trust partition. Frontier-role inputs built from a goal with a sidecar contain no sidecar values.
+- Pinned-input and seed precedence (goal pin over surface override over runner draw), and that a pin overrides the template at assembly.
 - Failures versus absence in the facade: a failed read never appears as an empty result.
 
 ## Not unit-tested
 
-Skill and prompt prose is validated through the smoke test and design iteration, not asserted. Test the composition machinery instead: system bracketing files appear verbatim regardless of user layers, layering precedence holds, and per-entry provenance is reported.
+The analyst's prompt prose is validated through the smoke test and design iteration, not asserted. Test the machinery around it: the view the analyst is given, the response schema, and the validation and retry of its answers.
 
 ## Running and reporting
 

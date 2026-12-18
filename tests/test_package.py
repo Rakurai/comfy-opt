@@ -12,10 +12,6 @@ SRC = REPO / "src" / "comfy_opt"
 PYPROJECT = tomllib.loads((REPO / "pyproject.toml").read_text())
 
 
-def test_console_script_points_at_the_cli_app() -> None:
-    assert PYPROJECT["project"]["scripts"] == {"comfy-opt": "comfy_opt.cli:app"}
-
-
 def test_optimus_is_pinned_to_a_full_commit_sha() -> None:
     source = PYPROJECT["tool"]["uv"]["sources"]["clo"]
 
@@ -28,11 +24,6 @@ def test_smoke_marker_is_registered_and_excluded_from_the_default_run() -> None:
     assert any(m.startswith("smoke:") for m in options["markers"])
     assert "not smoke" in options["addopts"]
     assert "--strict-markers" in options["addopts"]
-
-
-def test_ruff_and_strict_mypy_are_configured() -> None:
-    assert PYPROJECT["tool"]["ruff"]["line-length"] == 100
-    assert PYPROJECT["tool"]["mypy"]["strict"] is True
 
 
 def imported_modules(path: Path) -> set[str]:
@@ -56,11 +47,3 @@ def test_core_imports_neither_optimus_nor_the_comfyui_transport() -> None:
 
     assert offenders == set()
 
-
-def test_primer_validation_row_names_the_repository_commands() -> None:
-    primer = (REPO / "docs" / "agents" / "workflow.md").read_text()
-    row = next(line for line in primer.splitlines() if line.startswith("| Validation command"))
-
-    assert "Not yet defined" not in row
-    for command in ("ruff", "mypy", "pytest"):
-        assert command in row

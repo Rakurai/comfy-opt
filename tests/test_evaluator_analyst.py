@@ -18,8 +18,8 @@ from comfy_opt.core.run_record import (
     AnalystSkipped,
     MissingEvidence,
 )
-from comfy_opt.evaluator import StubCritic, evaluate_run
-from tests.support.checks import SECRET, fresh_target, write_goal, write_sidecar
+from comfy_opt.evaluator import evaluate_run
+from tests.support.checks import fresh_target, write_goal
 from tests.support.critics import CRITIC_TEXTS, Malformed, ScriptedCritic, Unavailable
 from tests.support.evidence import DECODED, MISSING, build_replicas, build_run
 from tests.support.goals import axis
@@ -89,22 +89,6 @@ def test_each_scored_output_has_every_axis_score_and_every_element_detection(
         evaluator.components.analyst_model,
         evaluator.components.analyst_prompt_version,
     ) == ("scripted", "scripted-model", "scripted-1")
-
-
-def test_the_critic_is_shown_the_trusted_descriptions(target: Path, tmp_path: Path) -> None:
-    write_sidecar(target, axis_descriptions={"adherence": SECRET})
-    evidence, run = build_run(tmp_path / "root")
-    critic = ScriptedCritic({"adherence": 0.5, "realism": 0.5})
-
-    evaluate_run(target, evidence, critic)
-
-    [(image, view)] = critic.seen
-    assert image == run.path / "outputs/replica-0/9-0/out.png"
-    assert [(i.name, i.description) for i in view.axes] == [
-        ("adherence", SECRET),
-        ("realism", "What realism means"),
-    ]
-    assert [i.name for i in view.elements] == list(ELEMENTS)
 
 
 def test_two_identical_replicas_of_four_cost_three_calls_and_all_four_carry_scores(
@@ -256,7 +240,6 @@ def test_with_no_analyst_outputs_are_measured_unjudged_and_the_run_is_complete(
     assert "instability" not in result.details
     assert run.read_status().state == "complete"
     assert not (run.path / "analysis").exists()
-    assert not (run.path / "trust_audit.jsonl").exists()
 
 
 # The result mapping and the stub critic
@@ -284,15 +267,3 @@ def test_a_run_outside_the_output_root_is_referenced_by_its_absolute_path(
     assert result.evidence_ref == str(run.path)
     assert Path(result.evidence_ref).is_absolute()
 
-
-def test_the_stub_critic_scores_zero_and_judges_no_element(target: Path, tmp_path: Path) -> None:
-    evidence, _ = build_run(tmp_path / "root")
-
-    result = evaluate_run(target, evidence, StubCritic())
-
-    [output] = outputs(result)
-    assert output.scores == {"adherence": 0.0, "realism": 0.0}
-    assert output.detections == dict.fromkeys(ELEMENTS, "not_judged")
-    assert result.manifest.evaluator.kind == "stub"
-    assert result.manifest.evaluator.components is not None
-    assert result.manifest.evaluator.components.analyst == "stub"

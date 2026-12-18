@@ -12,7 +12,6 @@ import yaml
 from comfy_opt.core.checks import Finding, FindingTarget
 from tests.support.targets import import_t2i, load_yaml
 
-SECRET = "SIDECAR-SECRET-7f3a"
 LONG_TEXT = "A sentence that keeps going and going so it reads as prose. " * 8
 
 
@@ -34,10 +33,6 @@ def write_goal(target: Path, **changes: Any) -> None:
     }
     document.update(changes)
     write_yaml(target / "goal.yaml", document)
-
-
-def write_sidecar(target: Path, **fields: Any) -> None:
-    write_yaml(target / "goal.trusted.yaml", fields)
 
 
 def set_policy(

@@ -1,0 +1,167 @@
+{
+  "layout_version": 1,
+  "run_id": "example-run",
+  "state": "complete",
+  "graph_sha256": "ac3ce65b5859aa42cec8f78ba3d1f99ea977cc7f58d9e6da00138453d867b3f9",
+  "evaluator": {
+    "version": "pipeline-1",
+    "kind": "pipeline",
+    "components": {
+      "analyst": "chat-vision",
+      "analyst_model": "local-model",
+      "analyst_prompt_version": "analyst-1",
+      "metrics": "metrics-1"
+    }
+  },
+  "replicas": [
+    {
+      "replica_index": 0,
+      "seeds": {
+        "3.seed": 13344515765560719602
+      },
+      "outputs": [
+        {
+          "identity": {
+            "run_id": "example-run",
+            "replica_index": 0,
+            "node_id": "9",
+            "output_index": 0
+          },
+          "status": "scored",
+          "file": "outputs/replica-0/9-0/ComfyUI_00001_.png",
+          "sha256": "017a4235a826fd3fd55d67e6e7af529254c515d7cfa063b2c2473a60cbab9eb0",
+          "decoded": true,
+          "width": 8,
+          "height": 4,
+          "scores": {
+            "adherence": 0.5
+          },
+          "detections": {
+            "apple": "present",
+            "text": "present"
+          },
+          "checks": [
+            {
+              "name": "required.apple",
+              "status": "passed",
+              "reason": null
+            },
+            {
+              "name": "forbidden.text",
+              "status": "failed",
+              "reason": null
+            }
+          ],
+          "dedupe_group": 0,
+          "metrics": {
+            "sharpness": 0.0,
+            "luminance_mean": 0.3176470588235294,
+            "luminance_std": 0.0,
+            "clipped_dark": 0.0,
+            "clipped_bright": 0.0
+          },
+          "missing_evidence": []
+        }
+      ],
+      "graph_sha256": "ac3ce65b5859aa42cec8f78ba3d1f99ea977cc7f58d9e6da00138453d867b3f9",
+      "failure": null
+    },
+    {
+      "replica_index": 1,
+      "seeds": {
+        "3.seed": 13522901244267904050
+      },
+      "outputs": [
+        {
+          "identity": {
+            "run_id": "example-run",
+            "replica_index": 1,
+            "node_id": "9",
+            "output_index": 0
+          },
+          "status": "missing",
+          "file": null,
+          "sha256": null,
+          "decoded": false,
+          "width": null,
+          "height": null,
+          "scores": null,
+          "detections": null,
+          "checks": [
+            {
+              "name": "required.apple",
+              "status": "unverified",
+              "reason": "not_judged"
+            },
+            {
+              "name": "forbidden.text",
+              "status": "unverified",
+              "reason": "not_judged"
+            }
+          ],
+          "dedupe_group": null,
+          "metrics": null,
+          "missing_evidence": [
+            {
+              "kind": "replica_failed",
+              "target": null
+            }
+          ]
+        }
+      ],
+      "graph_sha256": "441b94d7c41a9211037ab9c180f02c3fb4771f3118b1c93697506e6fbcea85d1",
+      "failure": {
+        "phase": "runtime",
+        "code": "RuntimeError"
+      }
+    }
+  ],
+  "aggregates": {
+    "adherence": 0.5,
+    "weighted_blend": 0.5,
+    "weighted_blend_std": 0.0
+  },
+  "references": [],
+  "failure": null,
+  "prose": {
+    "outputs": {},
+    "replicas": {
+      "1": "KSampler (node 3) failed: boom"
+    }
+  },
+  "seed_strategy": {
+    "label": "random",
+    "source": "random"
+  },
+  "seed_detection": "catalog",
+  "metrics": {
+    "sharpness": 0.0,
+    "luminance_mean": 0.3176470588235294,
+    "luminance_std": 0.0,
+    "clipped_dark": 0.0,
+    "clipped_bright": 0.0
+  },
+  "missing_evidence": {
+    "replica_failed": 1,
+    "analyst_not_configured": 0,
+    "analyst_unavailable": 0,
+    "analyst_malformed": 0,
+    "not_judged": 0
+  },
+  "analyst_skipped": null,
+  "checks": {
+    "required.apple": {
+      "status": "unverified",
+      "passed": 1,
+      "failed": 0,
+      "unverified": 1
+    },
+    "forbidden.text": {
+      "status": "failed",
+      "passed": 0,
+      "failed": 1,
+      "unverified": 1
+    }
+  },
+  "source_run": null
+}
