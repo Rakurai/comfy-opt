@@ -349,7 +349,7 @@ def restructure(
         entries = [entry for entry in entries if entry.slot != slot.name]
         found.extend(_remove(result, removal, slot.node_id))
     new_bindings = Bindings(entries=tuple(entries))
-    difference, judged = _judge(
+    difference, judged = judge(
         graph,
         result,
         kept=kept,
@@ -369,7 +369,7 @@ def restructure(
     )
 
 
-def _judge(
+def judge(
     before: ApiWorkflow,
     after: ApiWorkflow,
     *,
@@ -481,7 +481,7 @@ def adapt(
     _bring_over(result, source, selection, placed)
     problems.extend(_selection_objections(source, selection, current))
     problems.extend(_loop_objections(result, selection, placed))
-    difference, judged = _judge(
+    difference, judged = judge(
         current,
         result,
         kept=kept,
