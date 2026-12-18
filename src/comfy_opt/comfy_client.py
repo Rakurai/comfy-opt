@@ -65,6 +65,7 @@ class Operation:
 
 OPERATIONS: tuple[Operation, ...] = (
     Operation("node_catalog", _NODE_INFO_TOOL, "node_info"),
+    Operation("node_matches", _NODE_INFO_TOOL, "node_info"),
     Operation("raw_node_info", _NODE_INFO_TOOL, "node_info"),
     Operation("submit", _ENQUEUE_TOOL, "enqueue"),
     Operation("await_completion", _QUEUE_TOOL, "status"),
@@ -184,6 +185,14 @@ class ComfyClient:
                 if spec is not None:
                     nodes[class_type] = spec
         return NodeCatalog(nodes=nodes)
+
+    def node_matches(self, query: str) -> NodeCatalog:
+        """Every definition the server's substring match for `query` returns, parsed as exact
+        reads are. A listing without definitions raises `catalog_unresolved`."""
+        with self._lock:
+            loop, session = self._ensure_open()
+            text = self._raw_node_info(loop, session, query)
+        return NodeCatalog(nodes=_parse_matches(text, query))
 
     def raw_node_info(self, node_type: str) -> str:
         """The server's verbatim text answer to a verbose `node_info` call for `node_type`."""
@@ -605,8 +614,8 @@ def _check_listing(nodes: Any, node_type: str) -> None:
         )
 
 
-def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
-    """The one place that interprets `node_info` output; `None` means the type is absent."""
+def _node_payload(text: str, node_type: str) -> dict[str, Any] | None:
+    """The JSON object a `node_info` answer carries; `None` when the server found no match."""
     if text.startswith(_ABSENT_PREFIX):
         return None
     try:
@@ -615,12 +624,41 @@ def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
         raise _unrecognized(node_type, "not JSON") from exc
     if not isinstance(payload, dict):
         raise _unrecognized(node_type, "not a JSON object")
+    return payload
+
+
+def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
+    """The exact type's definition from a `node_info` answer; `None` means the type is absent."""
+    payload = _node_payload(text, node_type)
+    if payload is None:
+        return None
     if "count" in payload and "nodes" in payload:
         _check_listing(payload["nodes"], node_type)
         return None
     entry = payload.get(node_type)
     if entry is None:
         return None
+    return _node_spec(entry, node_type)
+
+
+def _parse_matches(text: str, query: str) -> dict[str, NodeSpec]:
+    """Every definition a `node_info` answer carries. A name listing defines nothing, so it is an
+    incomplete answer rather than an empty one."""
+    payload = _node_payload(text, query)
+    if payload is None:
+        return {}
+    if "count" in payload and "nodes" in payload:
+        _check_listing(payload["nodes"], query)
+        raise ComfyOptError(
+            "catalog_unresolved",
+            f"the server's match cap listed names for {query!r} without their definitions",
+            {"node_type": query},
+        )
+    return {name: _node_spec(entry, name) for name, entry in payload.items()}
+
+
+def _node_spec(entry: Any, node_type: str) -> NodeSpec:
+    """The one place that interprets a node definition."""
     if not isinstance(entry, dict) or not isinstance(entry.get("input"), dict):
         raise _unrecognized(node_type, "entry has no input definitions")
 
