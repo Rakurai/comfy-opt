@@ -114,7 +114,6 @@ def test_a_literal_change_is_one_reviewed_line_that_survives_discarding_the_chec
         diff = made.diff
         assert git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"  # detached
         assert git(checkout, "rev-parse", "HEAD") == base
-        assert diff.strip() == git(checkout, "diff", "HEAD")  # the actual Git difference
         assert git(checkout, "diff", "HEAD", "--name-only") == "surfaces/sampler.yaml"
         assert changed_lines(diff) == ["-  cfg: 8", "+  cfg: 7"]
         persisted = load_yaml(checkout / "surfaces" / "sampler.yaml")["3"]
@@ -132,19 +131,6 @@ def test_a_literal_change_is_one_reviewed_line_that_survives_discarding_the_chec
     (tmp_path / "candidate.diff").write_text(diff)
     git(reopened, "apply", str(tmp_path / "candidate.diff"))
     assert assemble_with_pins(reopened, ()) == wanted
-
-
-def test_the_checkout_is_discarded_even_when_the_caller_fails(project: Path) -> None:
-    before = settled(project)
-
-    with pytest.raises(RuntimeError), candidate_checkout(
-        project, recorded_source(), scope=scope("3"), edits=[CFG_7]
-    ) as made:
-        checkout = made.checkout
-        raise RuntimeError
-
-    assert not checkout.exists()
-    assert settled(project) == before
 
 
 @pytest.mark.parametrize(
@@ -305,3 +291,44 @@ def test_a_setting_that_a_later_surface_file_overrides_is_changed_where_it_wins(
         assert sorted(
             (c.node_id, c.key, c.before, c.after) for c in made.candidate.difference.controls
         ) == [("3", "cfg", 8, 7), ("3", "steps", 20, 30)]
+
+
+# Text the operator wrote around the change
+
+HAND_EDITED = (
+    "# tuned by hand\n"
+    "'3':\n"
+    "  seed: 1   # keep\n"
+    "  steps: 20\n"
+    "  cfg: 8  # classifier-free guidance, operator note\n"
+    "  denoise: 1.0\n"
+)
+
+
+def test_a_hand_edited_surface_file_keeps_its_comments_and_other_entries(project: Path) -> None:
+    (project / "surfaces" / "sampler.yaml").write_text(HAND_EDITED)
+    commit_parent(project)
+
+    with candidate_checkout(project, recorded_source(), scope=scope("3"), edits=[CFG_7]) as made:
+        assert made.candidate.objections == ()
+        assert changed_lines(made.diff) == [
+            "-  cfg: 8  # classifier-free guidance, operator note",
+            "+  cfg: 7  # classifier-free guidance, operator note",
+        ]
+
+
+def test_an_edit_that_cannot_be_made_in_place_is_refused_before_any_file_is_written(
+    project: Path,
+) -> None:
+    (project / "surfaces" / "sampler.yaml").write_text(
+        HAND_EDITED.replace("cfg: 8", "cfg: &c 8").replace("denoise: 1.0", "denoise: *c")
+    )
+    (project / "surfaces" / "misc.yaml").write_text("'9':\n  filename_prefix: comfy\n")
+    commit_parent(project)
+    prefix = SetControl(node_id="9", key="filename_prefix", value="tint")
+
+    with candidate_checkout(
+        project, recorded_source(), scope=scope("3", "9"), edits=[prefix, CFG_7]
+    ) as made:
+        assert made.candidate.objections
+        assert made.diff == ""

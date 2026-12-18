@@ -34,10 +34,10 @@ def write_change(
     """Prepare `edits` against `checkout` and write the resulting control changes to its files.
 
     Preparation is `prepare_materialization`, with the same scope, policy, pins and freezes as a
-    file proposal. When it objects, or a changed input has no surface file entry to change, no file
-    is touched and the candidate carries the objection. Each changed setting is written where the
-    last surface file naming it wins, so the written files assemble to the prepared graph; other
-    entries stay as they are.
+    file proposal. When it objects, or a changed input has no supported scalar entry in a surface
+    file, no file is touched and the candidate carries the objection. Each changed setting is
+    written where the last surface file naming it wins, replacing only that scalar's text, so
+    the written files assemble to the prepared graph and everything around it stays as written.
     """
     prepared = prepare_materialization(
         checkout, source, scope=scope, platform_policy=platform_policy, inputs=inputs,
@@ -64,16 +64,84 @@ def write_change(
             for node_id, key in missing
         )
         return candidate.model_copy(update={"objections": (*candidate.objections, *notes)})
-    touched: set[Path] = set()
+    by_file: dict[Path, list[tuple[str, str, Any]]] = {}
     for node_id, key, value in changed:
-        path = owners[(node_id, key)]
-        values = next(v for raw, v in documents[path].items() if str(raw) == node_id)
-        values[next(name for name in values if str(name) == key)] = value
-        touched.add(path)
-    for path in sorted(touched):
-        path.write_text(yaml.safe_dump(documents[path], sort_keys=False, allow_unicode=True))
+        by_file.setdefault(owners[(node_id, key)], []).append((node_id, key, value))
+    rewritten: dict[Path, str] = {}
+    for path, file_edits in sorted(by_file.items()):
+        text = _replace_scalars(path, documents[path], file_edits)
+        if isinstance(text, str):
+            rewritten[path] = text
+        else:
+            return candidate.model_copy(
+                update={"objections": (*candidate.objections, *text)}
+            )
+    for path, text in rewritten.items():  # every edit is supported, so nothing is half-written
+        path.write_bytes(text.encode("utf-8"))
     if assemble_with_pins(checkout, prepared.pins) != prepared.graph:
         raise ComfyOptError(
             "internal_error", "the written surface files do not assemble to the prepared graph"
         )
     return candidate
+
+
+def _replace_scalars(
+    path: Path, document: Mapping[Any, Any], edits: Sequence[tuple[str, str, Any]]
+) -> str | tuple[str, ...]:
+    """The file's text with each edited scalar replaced in place, or the reasons it cannot be.
+
+    Only the characters of each existing scalar change, so comments, quoting elsewhere, ordering
+    and unrelated entries stay as written. Anything but a plain or quoted scalar replaced by a
+    scalar is unsupported, and so is an edit that would not read back as exactly the requested
+    change (an anchor or alias, for example).
+    """
+    name = f"{SURFACES_DIR}/{path.name}"
+    text = path.read_bytes().decode("utf-8")
+    loader = yaml.SafeLoader(text)
+    try:
+        root = loader.get_single_node()
+        spans: list[tuple[int, int, str]] = []
+        expected = {k: dict(v) for k, v in document.items()}
+        for node_id, key, value in edits:
+            node = _value_node(loader, root, node_id, key)
+            if (
+                node is None
+                or node.style in ("|", ">")
+                or not isinstance(value, bool | int | float | str | None)
+            ):
+                return (f"Input {key} of node {node_id} in {name} is not a plain scalar to "
+                        "replace, so it cannot be edited there.",)
+            rendered = yaml.safe_dump(value, allow_unicode=True, width=2**31).removesuffix("...\n")
+            spans.append((node.start_mark.index, node.end_mark.index, rendered.rstrip("\n")))
+            for raw_id in expected:
+                if str(raw_id) == node_id:
+                    for raw_key in expected[raw_id]:
+                        if str(raw_key) == key:
+                            expected[raw_id][raw_key] = value
+    finally:
+        loader.dispose()
+    for start, end, rendered in sorted(spans, reverse=True):
+        text = text[:start] + rendered + text[end:]
+    try:
+        if yaml.safe_load(text) != expected:
+            raise ValueError
+    except (yaml.YAMLError, ValueError):
+        return (f"The edit to {name} would not read back as exactly the requested change, "
+                "so it cannot be written there.",)
+    return text
+
+
+def _value_node(loader: yaml.SafeLoader, root: Any, node_id: str, key: str) -> Any:
+    """The scalar node holding `key` of `node_id` (the last such entry), or None."""
+    found = None
+    if not isinstance(root, yaml.MappingNode):
+        return None
+    for id_node, values in root.value:
+        if str(loader.construct_object(id_node, deep=True)) != node_id:
+            continue
+        if not isinstance(values, yaml.MappingNode):
+            continue
+        for key_node, value_node in values.value:
+            if str(loader.construct_object(key_node, deep=True)) == key:
+                found = value_node
+    return found if isinstance(found, yaml.ScalarNode) else None
