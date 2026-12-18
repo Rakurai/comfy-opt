@@ -28,9 +28,12 @@ from tests.support.execution import (
     Driver,
     Enqueue,
     Ids,
+    Interrupted,
     ScriptedComfy,
+    Seen,
     product,
 )
+from tests.support.png import png_bytes
 from tests.support.proposals import commit_parent, set_surface
 from tests.support.targets import git
 
@@ -528,3 +531,101 @@ def test_a_goal_free_target_runs_once_with_nothing_to_upload(tmp_path: Path) -> 
     assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
     assert [s.status for s in seen.slots] == ["verified"]
     assert seen.seeds == ({"3.seed": 42},)
+
+
+# Observers reading one accepted job while it is being recovered
+
+OVERLAP_IDS = Ids()
+
+
+class FetchingComfy(ScriptedComfy):
+    """A scripted service whose every fetch returns a different valid image, and that lets a
+    scripted event happen as a fetch begins, so an overlap needs no threads and no timing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.as_fetch_begins: Callable[[], None] | None = None
+        self.fetches = 0
+
+    def fetch_output(self, ref: Any, dest_dir: Path) -> Path:
+        event, self.as_fetch_begins = self.as_fetch_begins, None
+        if event is not None:
+            event()
+        self.fetches += 1
+        path = super().fetch_output(ref, dest_dir)
+        path.write_bytes(png_bytes(8, 4, (self.fetches, 0, 0)))
+        return path
+
+
+def test_a_reader_arriving_while_recovery_is_active_reads_pending_and_settles_nothing(
+    tmp_path: Path,
+) -> None:
+    service = FetchingComfy()
+    driver = Driver(tmp_path, service)
+    service.die_on_first_await = True
+    driver.run()  # acknowledged, then the process died
+    during: list[Seen] = []
+    service.as_fetch_begins = lambda: during.append(driver.reopen())
+
+    recovered = driver.reopen()
+    after = driver.reopen(with_service=False)
+
+    assert [seen.state for seen in during] == ["uncertain"]
+    assert recovered.state == after.state == "completed"
+    assert [s.status for s in recovered.slots] == [s.status for s in after.slots] == ["verified"]
+    assert driver.service.enqueue_calls == 1
+
+
+def test_an_interrupted_recovery_does_not_hold_the_attempt_against_the_next_reader(
+    tmp_path: Path,
+) -> None:
+    service = FetchingComfy()
+    driver = Driver(tmp_path, service)
+    service.die_on_first_await = True
+    driver.run()
+
+    def die() -> None:
+        raise Interrupted
+
+    service.as_fetch_begins = die
+    with pytest.raises(Interrupted):
+        driver.reopen()
+    later = driver.reopen()
+    after = driver.reopen(with_service=False)
+
+    assert later.state == after.state == "completed"
+    assert [s.status for s in after.slots] == ["verified"]
+    assert driver.service.enqueue_calls == 1
+
+
+def test_a_stale_reader_resumes_after_another_recovery_settled_and_neither_fetches_nor_overwrites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = FetchingComfy()
+    driver = Driver(tmp_path, service)
+    service.die_on_first_await = True
+    driver.run()
+    module = product()
+    real_recovering = module._recovering
+    settled: list[Seen] = []
+
+    def recovering_after_another_recovery(run: Any) -> Any:
+        # This reader has already read the pending record; another recovery finishes before it
+        # gets the hold, once, and then it proceeds.
+        monkeypatch.setattr(module, "_recovering", real_recovering)
+        settled.append(driver.reopen())
+        return real_recovering(run)
+
+    monkeypatch.setattr(module, "_recovering", recovering_after_another_recovery)
+
+    stale = driver.reopen()
+
+    (first,) = settled
+    (settled_slot,) = first.slots
+    (stale_slot,) = stale.slots
+    assert first.state == stale.state == "completed"
+    assert service.fetches == 1  # the stale reader did not fetch again
+    assert stale_slot.sha256 == settled_slot.sha256
+    assert stale_slot.path is not None and settled_slot.path is not None
+    assert stale_slot.path.read_bytes() == png_bytes(8, 4, (1, 0, 0))  # first fetch's bytes stand
+    assert driver.service.enqueue_calls == 1

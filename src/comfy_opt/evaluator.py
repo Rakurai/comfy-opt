@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 from statistics import median, pstdev
 from typing import Any, Protocol
@@ -101,6 +102,24 @@ def evaluate_run(
     bimodality_threshold: float = DEFAULT_BIMODALITY_THRESHOLD,
     output_root: Path | None = None,
 ) -> Evaluation:
+    """`evaluate_goal` under the goal `target`'s `goal.yaml` holds."""
+    return evaluate_goal(
+        load_goal(target),
+        evidence,
+        analyst,
+        bimodality_threshold=bimodality_threshold,
+        output_root=output_root,
+    )
+
+
+def evaluate_goal(
+    goal: Goal,
+    evidence: RunEvidence,
+    analyst: MediaCritic | AnalystSkipped,
+    *,
+    bimodality_threshold: float = DEFAULT_BIMODALITY_THRESHOLD,
+    output_root: Path | None = None,
+) -> Evaluation:
     """Write the run's manifest, then its final status, and return the optimus-facing result.
 
     Every output whose retained file decodes is also measured (`objective_metrics`), whatever
@@ -118,7 +137,6 @@ def evaluate_run(
     scored nothing. An unjudged run is `complete` with empty aggregates. `bimodality_threshold` is
     the instability cutoff and `output_root` decides how the evidence reference is written.
     """
-    goal = load_goal(target)
     axes = goal.axes
     run = RunDirectory.open(Path(evidence.run_dir), evidence.execution)
     comparable = evidence.comparable
@@ -398,12 +416,21 @@ class _Judge:
                 else "analyst_malformed"
             )
             return _Verdict("evaluator_failed_with_image", missing=(MissingEvidence(kind=kind),))
+        scores = {item.name: critique.axes[item.name].score for item in self._view.axes}
+        if not all(isfinite(score) for score in scores.values()):
+            # A score that is not a number is a reply the schema should have refused: nothing
+            # in it is a measurement, so the group is judged as a malformed answer.
+            self.faults[key] = "The analyst returned a score that is not a finite number."
+            return _Verdict(
+                "evaluator_failed_with_image",
+                missing=(MissingEvidence(kind="analyst_malformed"),),
+            )
         if group is not None:
             self.run.write_analysis(group, critique)
         detections = {name: finding.detection for name, finding in critique.elements.items()}
         return _Verdict(
             "scored",
-            scores={item.name: critique.axes[item.name].score for item in self._view.axes},
+            scores=scores,
             detections={item.name: detections[item.name] for item in self._view.elements},
             missing=tuple(
                 MissingEvidence(kind="not_judged", target=item.name)
