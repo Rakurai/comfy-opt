@@ -19,7 +19,6 @@ from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
 from tests.support.mcp_fakes import (
     ENQUEUE,
     QUEUE_STATUS,
-    STRIP,
     ScriptedSession,
     client_over,
     enqueued,
@@ -27,10 +26,8 @@ from tests.support.mcp_fakes import (
     recorded_node_info,
     reply,
     statuses_in_turn,
-    stripped,
 )
 from tests.support.primer import REPO, pinned_package, read_pinned_surface
-from tests.support.ui import load_fixture
 
 SRC = REPO / "src" / "comfy_opt"
 TESTS = REPO / "tests"
@@ -43,7 +40,6 @@ def test_the_primer_table_yields_a_surface_to_check_against() -> None:
     assert ("create_workflow", "node_info") in surface.pairs
     assert ("enqueue_workflow", "enqueue") in surface.pairs
     assert ("queue", "status") in surface.pairs
-    assert ("get_workflow", "strip") in surface.pairs
     assert surface.retired
     assert "enqueue_workflow" not in surface.retired
 
@@ -54,7 +50,6 @@ def test_every_call_the_facade_makes_is_a_tool_and_action_on_the_pinned_surface(
             **recorded_node_info(),
             ENQUEUE: lambda _a: reply(enqueued("p-1")),
             QUEUE_STATUS: statuses_in_turn(job_status(done=True, status_str="success")),
-            STRIP: lambda _a: stripped("Stripped to 1 nodes", {"1": {"class_type": "X"}}),
         }
     )
     with client_over(session) as client:
@@ -62,7 +57,6 @@ def test_every_call_the_facade_makes_is_a_tool_and_action_on_the_pinned_surface(
         client.raw_node_info("KSampler")
         prompt_id = client.submit({"1": {"class_type": "X", "inputs": {}}})
         client.await_completion(prompt_id, timeout_s=5, poll_s=0)
-        client.strip_workflow(load_fixture("t2i_ui.json"))
 
     surface = read_pinned_surface()
     named = {(name, arguments.get("action")) for name, arguments in session.calls}

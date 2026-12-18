@@ -1,4 +1,4 @@
-"""R1: the assembler merges surfaces into the template and substitutes trusted references.
+"""R1: the assembler merges surfaces and pins into the template.
 
 The expected graphs are written by hand from `fixtures/t2i_api_expected.json` (node 6 is the
 positive prompt, node 3 the sampler with seed 156680208700286, node 9 the only `SaveImage`).
@@ -20,12 +20,10 @@ from comfy_opt.core.assembler import (
 )
 from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from tests.support.checks import (
-    SECRET,
     add_image_loader,
     edit_surface,
     fresh_target,
     write_goal,
-    write_sidecar,
 )
 from tests.support.ui import load_fixture
 
@@ -78,71 +76,12 @@ def test_a_surface_entry_for_a_missing_node_or_a_connection_is_refused(tmp_path:
         assert raised.value.code in ERROR_CODES
 
 
-def test_a_trusted_reference_is_replaced_by_the_sidecar_value(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    edit_surface(
-        target,
-        "prompts.yaml",
-        lambda doc: doc["6"].update({"text": "a photo of {{hero}} on a beach, {{hero}} smiling"}),
-    )
-    write_sidecar(target, trusted_variables={"hero": SECRET})
-
-    graph = assemble_target(target)
-
-    assert graph["6"]["inputs"]["text"] == f"a photo of {SECRET} on a beach, {SECRET} smiling"
-    assert SECRET not in json.dumps({k: v for k, v in graph.items() if k != "6"})
-
-
-def test_a_substituted_value_is_not_scanned_again_for_references(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "{{a}}"}))
-    write_sidecar(target, trusted_variables={"a": "{{b}}", "b": SECRET})
-
-    assert assemble_target(target)["6"]["inputs"]["text"] == "{{b}}"
-
-
-def test_an_unresolved_reference_is_refused_without_naming_any_value(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "{{missing}}"}))
-    write_sidecar(target, trusted_variables={"other": SECRET})
-
-    with pytest.raises(ComfyOptError) as raised:
-        assemble_target(target)
-
-    assert raised.value.code == "unresolved_reference"
-    assert raised.value.code in ERROR_CODES
-    assert "missing" in raised.value.message
-    assert "6" in raised.value.message
-    assert SECRET not in raised.value.message + json.dumps(raised.value.details)
-
-
-def test_a_reference_with_no_sidecar_at_all_is_refused(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "{{hero}}"}))
-
-    with pytest.raises(ComfyOptError) as raised:
-        assemble_target(target)
-
-    assert raised.value.code == "unresolved_reference"
-
-
 def test_a_goal_pin_holds_over_the_surface_value(tmp_path: Path) -> None:
     target = fresh_target(tmp_path)
     write_goal(target, pinned_inputs=[{"node_id": "3", "key": "steps", "value": 12}])
     edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"steps": 33}))
 
     assert assemble_target(target)["3"]["inputs"]["steps"] == 12
-
-
-def test_a_trusted_pin_takes_its_value_from_the_sidecar(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    write_goal(target, pinned_inputs=[{"node_id": "7", "key": "text", "trusted": True}])
-    write_sidecar(target, pinned_input_values={"7": {"text": SECRET}})
-
-    graph = assemble_target(target)
-
-    assert graph["7"]["inputs"]["text"] == SECRET
-    assert graph["6"]["inputs"]["text"] == "beautiful scenery nature glass bottle landscape"
 
 
 def test_the_hash_is_of_the_canonical_graph_and_tracks_every_change() -> None:

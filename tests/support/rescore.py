@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
@@ -32,7 +31,6 @@ from tests.support.standalone import evaluated, use
 
 runner = CliRunner()
 
-FIXTURE_OLD_RUN = Path(__file__).parent.parent / "fixtures" / "run_written_by_main"
 RUNTIME_TEXT = "THE-RUNTIME-TEXT-9c1e"
 RESULT_KEYS = {
     "run_id",
@@ -75,7 +73,7 @@ def partial_source(target: Path) -> FakeRunSource:
     does not decode, node 21 has no file, and the second replica's run errors."""
     for node_id in ("20", "21"):
         add_node(target, node_id, "SaveImage", {"filename_prefix": "x"})
-    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError", False)
+    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError")
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     return FakeRunSource(
@@ -192,19 +190,3 @@ def edit_manifest(run_dir: Path, change: Callable[[dict[str, Any]], None]) -> No
     manifest = manifest_of(run_dir)
     change(manifest)
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
-
-
-def old_layout_run(destination: Path) -> Path:
-    """A copy of the run `main` wrote before the evaluator pipeline, with the one decoded output's
-    file on disk and its hash set to that file's."""
-    shutil.copytree(FIXTURE_OLD_RUN, destination)
-    data = png_bytes()
-    file = destination / "outputs" / "replica-0" / "9-0" / "out.png"
-    file.parent.mkdir(parents=True)
-    file.write_bytes(data)
-
-    def set_hash(manifest: dict[str, Any]) -> None:
-        manifest["replicas"][0]["outputs"][0]["sha256"] = sha256(data)
-
-    edit_manifest(destination, set_hash)
-    return destination

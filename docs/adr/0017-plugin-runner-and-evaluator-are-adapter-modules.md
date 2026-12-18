@@ -11,7 +11,7 @@ The **Plugin runner** and **Plugin evaluator** are comfy-opt's own modules, `com
 ## Rationale
 
 - Scripts written into a target would have to import comfy-opt to do anything, so each target would pin a copy that drifts from the installed adapter, and a comfy-opt upgrade would leave old targets running old logic.
-- A script behind a subprocess boundary would bypass the facade's single event-loop thread and the trust discipline of resolving handles only inside the assembler.
+- A script behind a subprocess boundary would bypass the facade's single event-loop thread.
 - Proposer surfaces are declared files; extra scripts in `clo/` would either be editable by the proposer or need further surface exclusions.
 - Nothing in the pinned optimus requires them for an adapter that is not `CLISubprocessAdapter`.
 

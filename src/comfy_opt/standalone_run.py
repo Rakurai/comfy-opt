@@ -80,7 +80,7 @@ def read_target_platform(target: Path) -> PlatformConfig:
 
 
 def select_analyst(
-    platform: PlatformConfig, run_dir: Path
+    platform: PlatformConfig,
 ) -> tuple[MediaCritic | AnalystSkipped, httpx.Client | None]:
     """The analyst the configuration selects, with the HTTP client it owns, or the record of why
     none runs (`analyst_skip`). The caller closes the client."""
@@ -90,5 +90,5 @@ def select_analyst(
     endpoint: RoleEndpoint = getattr(platform.role_endpoints, ANALYST_TIER)
     key = os.environ[endpoint.api_key_env]
     client = open_analyst_http(float(platform.analyst_timeout_s))
-    analyst = ChatVisionAnalyst(endpoint, key, tier=ANALYST_TIER, client=client, audit_dir=run_dir)
+    analyst = ChatVisionAnalyst(endpoint, key, client=client)
     return analyst, client

@@ -5,14 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-from comfy_opt.core.checks import (
-    TEMPLATE_FILE,
-    Finding,
-    FindingTarget,
-    check_target,
-    read_template,
-)
+from comfy_opt.core.checks import Finding, FindingTarget, check_target
+from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
+from comfy_opt.core.template import TEMPLATE_FILE, read_template
 
 MODEL_FILE_INPUTS = frozenset(
     {
@@ -46,11 +42,12 @@ def check_scaffold(target: Path, models: InstalledModels) -> tuple[Finding, ...]
 
 
 def _check_models(target: Path, models: InstalledModels) -> Iterator[Finding]:
-    template = read_template(target)
-    if template is None:
+    try:
+        template = read_template(target)
+    except ComfyOptError:
         return
     for node_id, node in template.items():
-        for key, value in node.inputs.items():
+        for key, value in node["inputs"].items():
             if key in MODEL_FILE_INPUTS and isinstance(value, str) and not models.has(value):
                 yield Finding(
                     severity="error",

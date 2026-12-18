@@ -7,46 +7,22 @@ from typing import Any
 import pytest
 
 from comfy_opt.core.goal import InputSlot
-from tests.support.goals import failure, goal_document, load, reachable_strings
+from tests.support.goals import failure, goal_document, load
 
 
 def slots_of(*slots: dict[str, Any]) -> dict[str, Any]:
     return goal_document(input_slots=list(slots))
 
 
-def test_a_goal_without_slots_declares_none() -> None:
-    partition = load(goal_document())
-
-    assert partition.goal.input_slots == ()
-    assert "input_slots" not in partition.goal.extra_context
-
-
 def test_declared_slots_load_in_order_with_their_nodes() -> None:
-    partition = load(
-        slots_of({"name": "reference", "node_id": "10"}, {"name": "style", "node_id": "11"})
+    goal = load(
+        slots_of({"name": "reference", "node_id": "10"}, {"name": "style", "node_id": 11})
     )
 
-    assert partition.goal.input_slots == (
+    assert goal.input_slots == (
         InputSlot(name="reference", node_id="10"),
         InputSlot(name="style", node_id="11"),
     )
-    assert partition.goal.extra_context == {}
-
-
-def test_a_numeric_node_id_reads_as_its_string() -> None:
-    partition = load(slots_of({"name": "reference", "node_id": 10}))
-
-    assert partition.goal.input_slots == (InputSlot(name="reference", node_id="10"),)
-
-
-def test_slots_stay_in_the_non_trusted_half_when_a_sidecar_exists() -> None:
-    partition = load(
-        slots_of({"name": "reference", "node_id": "10"}),
-        {"prompt": "SIDECAR-SECRET-7f3a"},
-    )
-
-    assert partition.goal.input_slots == (InputSlot(name="reference", node_id="10"),)
-    assert "SIDECAR-SECRET-7f3a" not in reachable_strings(partition.goal)
 
 
 def test_a_repeated_slot_name_fails_the_load_naming_it() -> None:

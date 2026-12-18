@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from comfy_opt.core.goal import GoalPartition
+from comfy_opt.core.goal import Goal
 from comfy_opt.core.run_record import DETECTIONS, Detection
 
 
@@ -62,22 +62,16 @@ class Critique(_Value):
     improvement_pressure: str
 
 
-def analyst_view(partition: GoalPartition) -> AnalystView:
-    """The goal's axes in goal order, then its elements: required, optional, forbidden. A
-    description comes from the trusted half when the sidecar holds it, else from the goal file."""
-    trusted = partition.trusted
-    held_axes = trusted.axis_descriptions if trusted else {}
-    held_elements = trusted.element_descriptions if trusted else {}
-    goal = partition.goal
-    axes = tuple(
-        ViewItem(name=a.name, description=held_axes.get(a.name, a.description)) for a in goal.axes
+def analyst_view(goal: Goal) -> AnalystView:
+    """The goal's axes in goal order, then its elements: required, optional, forbidden."""
+    return AnalystView(
+        axes=tuple(ViewItem(name=a.name, description=a.description) for a in goal.axes),
+        elements=tuple(
+            ViewItem(name=e.name, description=e.description)
+            for group in (goal.required_elements, goal.optional_elements, goal.forbidden_elements)
+            for e in group
+        ),
     )
-    elements = tuple(
-        ViewItem(name=e.name, description=held_elements.get(e.name, e.description))
-        for group in (goal.required_elements, goal.optional_elements, goal.forbidden_elements)
-        for e in group
-    )
-    return AnalystView(axes=axes, elements=elements)
 
 
 def _object(properties: dict[str, Any]) -> dict[str, Any]:

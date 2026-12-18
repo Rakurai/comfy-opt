@@ -5,14 +5,12 @@ Layout version 1:
     <output_root>/evaluations/<run_id>/status.json
                                       /manifest.json
                                       /logs.txt
-                                      /trust_audit.jsonl   (analyst calls)
                                       /analysis/<group>.json
                                       /outputs/replica-<r>/<node_id>-<output_index>/<file>
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import secrets
@@ -29,7 +27,6 @@ EVALUATIONS_DIR = "evaluations"
 STATUS_FILE = "status.json"
 MANIFEST_FILE = "manifest.json"
 LOGS_FILE = "logs.txt"
-AUDIT_FILE = "trust_audit.jsonl"
 ANALYSIS_DIR = "analysis"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -38,26 +35,23 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _replace_atomically(target: Path, record: BaseModel) -> None:
-    """Serialize first, then rename a complete temporary file over `target`."""
+def _replace_atomically(target: Path, record: BaseModel, *, exclusive: bool = False) -> None:
+    """Serialize first, then put a complete temporary file at `target`: renamed over it, or with
+    `exclusive` linked there so an existing `target` raises `FileExistsError` and is kept."""
     text = record.model_dump_json(indent=2)
     handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             file.write(text)
-        os.replace(temporary, target)
+        if exclusive:
+            os.link(temporary, target)
+        else:
+            os.replace(temporary, target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
-
-
-def append_audit(directory: Path, *, role: str, endpoint: str, tier: str, outcome: str) -> None:
-    """Append one model call's line to the directory's trust audit: role, endpoint, tier and
-    outcome, nothing from a prompt or an output, and no key."""
-    record = {"role": role, "endpoint": endpoint, "endpoint_tier": tier, "outcome": outcome}
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / AUDIT_FILE).open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+    if exclusive:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def evidence_ref(run_dir: Path, output_root: Path | None) -> str:
@@ -99,39 +93,22 @@ class RunDirectory:
 
     @classmethod
     def create(cls, output_root: Path, run_id: str) -> RunDirectory:
-        """Claim `run_id` atomically and write a `running` status. An id already claimed raises
-        `run_id_reused`; a malformed one raises `invalid_run_id`. Nothing is overwritten."""
+        """Claim `run_id` under `output_root`; see `claim`."""
         validate_run_id(run_id)
-        parent = output_root / EVALUATIONS_DIR
-        parent.mkdir(parents=True, exist_ok=True)
-        path = parent / run_id
-        try:
-            path.mkdir()
-        except FileExistsError as error:
-            raise ComfyOptError(
-                "run_id_reused", f"Run id {run_id!r} is already in use.", {"run_id": run_id}
-            ) from error
-        run = cls(path)
-        now = _now()
-        _replace_atomically(
-            path / STATUS_FILE,
-            RunStatus(run_id=run_id, state="running", started_at=now, updated_at=now),
-        )
-        return run
+        return cls.claim(output_root / EVALUATIONS_DIR / run_id)
 
     @classmethod
     def claim(cls, path: Path) -> RunDirectory:
-        """Claim the supplied directory by creating `status.json` exclusively. The directory may
-        already hold other files and is created when absent. A directory whose run was started
-        raises `run_id_reused`; a name that is not a run id raises `invalid_run_id` before
-        anything is written."""
+        """Claim the directory by creating its `running` `status.json` exclusively and whole. The
+        directory may already hold other files and is created when absent. A directory whose run
+        was started raises `run_id_reused`; a name that is not a run id raises `invalid_run_id`
+        before anything is written. Nothing is overwritten."""
         run_id = validate_run_id(path.name)
         path.mkdir(parents=True, exist_ok=True)
         now = _now()
         status = RunStatus(run_id=run_id, state="running", started_at=now, updated_at=now)
         try:
-            with (path / STATUS_FILE).open("x", encoding="utf-8") as file:
-                file.write(status.model_dump_json(indent=2))
+            _replace_atomically(path / STATUS_FILE, status, exclusive=True)
         except FileExistsError as error:
             raise ComfyOptError(
                 "run_id_reused", f"Run id {run_id!r} is already in use.", {"run_id": run_id}

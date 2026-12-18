@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -24,20 +23,20 @@ from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.runner import ReplicaSettings, run_evaluation
 from tests.support.checks import (
-    SECRET,
     add_image_loader,
     add_node,
     declare_slots,
     edit_surface,
     fresh_target,
     write_bindings,
-    write_sidecar,
+    write_goal,
 )
 from tests.support.png import png_bytes, truncated_png
 from tests.support.run_source import FakeRunSource
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
+PROMPT_TEXT = "a lighthouse INPUT-OF-THE-FAILED-NODE"
 ONE_REPLICA = ReplicaSettings(count=1, chain_seed=0, run_identity="evaluate")
 
 FULL_RUN = [
@@ -109,22 +108,6 @@ def test_the_same_files_submit_the_same_graph_every_time(tmp_path: Path) -> None
     run_evaluation(target, second, RunDirectory.create(tmp_path / "root", "b"), ONE_REPLICA)
 
     assert json.dumps(first.submitted[0]) == json.dumps(second.submitted[0])
-
-
-def test_a_trusted_value_reaches_comfyui_and_is_written_nowhere(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
-    write_sidecar(target, trusted_variables={"hero": SECRET})
-    source = FakeRunSource()
-
-    evidence, run, _ = go(tmp_path, source, target)
-
-    assert source.submitted[0]["6"]["inputs"]["text"] == f"a {SECRET}"
-    for root in (tmp_path / "experiment", tmp_path / "root"):
-        for path in root.rglob("*"):
-            if path.is_file() and ".git" not in path.parts and path.name != "goal.trusted.yaml":
-                assert SECRET.encode() not in path.read_bytes(), path
-    assert SECRET not in evidence.model_dump_json()
 
 
 def test_outputs_of_nodes_the_graph_does_not_save_are_not_collected(tmp_path: Path) -> None:
@@ -229,7 +212,7 @@ def test_a_graph_comfyui_rejects_is_a_submit_fault_with_its_slot_kept(tmp_path: 
 
 
 def test_a_node_that_raises_is_a_runtime_fault_naming_the_node(tmp_path: Path) -> None:
-    error = ExecutionError("3", "KSampler", "CUDA out of memory", "OutOfMemoryError", True)
+    error = ExecutionError("3", "KSampler", "CUDA out of memory", "OutOfMemoryError")
     source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
 
     evidence, run, _ = go(tmp_path, source)
@@ -369,33 +352,18 @@ def test_a_bound_file_that_is_missing_fails_before_any_call_to_comfyui(tmp_path:
     assert (status.failure.phase, status.failure.code) == (None, "invalid_bindings")
 
 
-def test_an_unresolved_reference_fails_before_any_call_to_comfyui(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "{{nobody}}"}))
-    source = FakeRunSource()
-    run = RunDirectory.create(tmp_path / "root", "r1")
-
-    with pytest.raises(ComfyOptError) as raised:
-        run_evaluation(target, source, run, ONE_REPLICA)
-
-    assert raised.value.code == "unresolved_reference"
-    assert source.calls == []
-    assert run.read_status().state == "failed"
-
-
 def test_the_failure_the_runner_records_never_carries_inputs_of_the_failed_node(
     tmp_path: Path,
 ) -> None:
-    error = ExecutionError("3", "KSampler", "boom", None, False)
+    error = ExecutionError("3", "KSampler", "boom", None)
     source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
     target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
-    write_sidecar(target, trusted_variables={"hero": SECRET})
+    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": PROMPT_TEXT}))
 
     evidence, run, _ = go(tmp_path, source, target)
 
     blobs: list[Any] = [evidence.model_dump_json(), (run.path / "status.json").read_text()]
-    assert all(SECRET not in blob for blob in blobs)
+    assert all(PROMPT_TEXT not in blob for blob in blobs)
 
 
 # An iteration runs in a worktree, which holds tracked files only, and records an unreachable
@@ -423,28 +391,11 @@ def test_an_unreachable_start_can_be_recorded_as_evidence_instead_of_raised(
 
 def test_a_local_fault_still_raises_when_an_unreachable_start_is_recorded(tmp_path: Path) -> None:
     target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
+    write_goal(target, pinned_inputs=[{"node_id": "99", "key": "seed", "value": 1}])
     run = RunDirectory.create(tmp_path / "root", "r1")
 
     with pytest.raises(ComfyOptError) as raised:
         run_evaluation(target, FakeRunSource(), run, ONE_REPLICA, raise_when_unreachable=False)
 
-    assert raised.value.code == "unresolved_reference"
+    assert raised.value.code == "invalid_template"
 
-
-def test_the_sidecar_is_read_from_the_chains_checkout_when_the_worktree_lacks_it(
-    tmp_path: Path,
-) -> None:
-    checkout = fresh_target(tmp_path)
-    edit_surface(checkout, "prompts.yaml", lambda doc: doc["6"].update({"text": "a {{hero}}"}))
-    write_sidecar(checkout, trusted_variables={"hero": SECRET})
-    worktree = tmp_path / "worktree"
-    shutil.copytree(checkout, worktree, ignore=shutil.ignore_patterns("goal.trusted.yaml", ".git"))
-    source = FakeRunSource()
-    run = RunDirectory.create(tmp_path / "root", "r1")
-
-    evidence = run_evaluation(worktree, source, run, ONE_REPLICA, trusted_dir=checkout)
-
-    assert source.submitted[0]["6"]["inputs"]["text"] == f"a {SECRET}"
-    assert evidence.failure is None
-    assert not (worktree / "goal.trusted.yaml").exists()

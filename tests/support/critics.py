@@ -57,7 +57,16 @@ class ScriptedCritic:
     def __init__(self, *replies: Reply, detections: Mapping[str, str] | None = None) -> None:
         self._replies = list(replies)
         self._detections = dict(detections or {})
+        self._uniform: tuple[float, str] | None = None
         self.seen: list[tuple[Path, Any]] = []
+
+    @classmethod
+    def uniform(cls, score: float = 0.0, detection: str = "not_judged") -> ScriptedCritic:
+        """A critic that answers every image alike: `score` on each axis, `detection` on each
+        element of the view."""
+        critic = cls()
+        critic._uniform = (score, detection)
+        return critic
 
     @property
     def identity(self) -> Any:
@@ -80,6 +89,17 @@ class ScriptedCritic:
         )
 
         self.seen.append((image, view))
+        if self._uniform is not None:
+            score, detection = self._uniform
+            return Critique(
+                axes={i.name: AxisFinding(score=score, rationale=RATIONALE) for i in view.axes},
+                elements={
+                    i.name: ElementFinding(detection=detection, note=NOTE) for i in view.elements
+                },
+                issues=(ISSUE,),
+                positive_traits=(TRAIT,),
+                improvement_pressure=PRESSURE,
+            )
         reply = self._replies.pop(0)
         if isinstance(reply, Unavailable):
             raise AnalystUnavailable(reply.message)

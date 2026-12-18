@@ -20,7 +20,6 @@ from comfy_opt.core.analysis import (
     parse_critique,
     response_schema,
 )
-from tests.support.checks import SECRET
 from tests.support.goals import axis, goal_document, load
 
 VIEW = AnalystView(
@@ -47,34 +46,25 @@ def good_answer(**changes: Any) -> dict[str, Any]:
     return answer
 
 
-def test_the_view_lists_axes_then_elements_with_sidecar_descriptions_winning() -> None:
+def test_the_view_lists_axes_then_elements_with_their_goal_descriptions() -> None:
     document = goal_document(
         axes=[axis("adherence", 3, "From the goal file"), axis("realism", 1)],
         required_elements=[{"name": "apple", "description": "A red apple"}],
         optional_elements=["table"],
         forbidden_elements=[{"name": "text", "description": "Any lettering"}],
     )
-    sidecar = {"axis_descriptions": {"adherence": SECRET}, "element_descriptions": {"text": SECRET}}
 
-    view = analyst_view(load(document, sidecar))
+    view = analyst_view(load(document))
 
     assert view.axes == (
-        ViewItem(name="adherence", description=SECRET),
+        ViewItem(name="adherence", description="From the goal file"),
         ViewItem(name="realism", description="What realism means"),
     )
     assert view.elements == (
         ViewItem(name="apple", description="A red apple"),
         ViewItem(name="table", description=None),
-        ViewItem(name="text", description=SECRET),
+        ViewItem(name="text", description="Any lettering"),
     )
-
-
-def test_without_a_sidecar_the_view_takes_the_goal_files_descriptions() -> None:
-    view = analyst_view(load(goal_document()))
-
-    assert [item.name for item in view.axes] == ["adherence", "realism", "composition"]
-    assert view.axes[0].description == "What adherence means"
-    assert view.elements == ()
 
 
 def test_the_schema_requires_every_axis_and_element_by_name_and_nothing_else() -> None:

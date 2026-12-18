@@ -18,13 +18,11 @@ import pytest
 from tests.support.analyst_endpoint import (
     ANALYST_TEXTS,
     FakeAnalystEndpoint,
-    audit_lines,
     configure_analyst,
 )
-from tests.support.checks import SECRET, fresh_target, write_goal, write_sidecar
+from tests.support.checks import fresh_target, write_goal
 from tests.support.goals import axis
 from tests.support.optimize import (
-    FRONTIER_URL,
     LOCAL_KEY,
     LOCAL_KEY_ENV,
     LOCAL_MODEL,
@@ -114,7 +112,6 @@ def test_without_role_endpoints_clo_evaluate_renders_measures_and_judges_nothing
         assert output["missing_evidence"] == [{"kind": "analyst_not_configured", "target": None}]
     assert manifest["missing_evidence"] == {**NO_MISSING, "analyst_not_configured": 4}
     assert manifest["evaluator"]["components"]["analyst"] == "none"
-    assert audit_lines(run_dir) == []
 
 
 @pytest.mark.parametrize("key", [None, ""], ids=["unset", "empty"])
@@ -139,7 +136,6 @@ def test_an_unset_or_empty_key_skips_the_analyst_and_names_only_the_variable(
         o["missing_evidence"] == [{"kind": "analyst_not_configured", "target": None}]
         for o in outputs_of(manifest)
     )
-    assert audit_lines(run_dir) == []
 
 
 # A configured analyst
@@ -188,9 +184,6 @@ def test_a_configured_analyst_scores_every_axis_and_detects_every_element_once_p
         },
     }
     assert manifest.get("analyst_skipped") is None
-    assert audit_lines(run_dir) == [
-        {"role": "visual_analyst", "endpoint": LOCAL_URL, "endpoint_tier": "local", "outcome": "ok"}
-    ] * 2
     assert sorted(p.name for p in (run_dir / "analysis").iterdir()) == ["0.json", "1.json"]
 
 
@@ -214,7 +207,6 @@ def test_an_unreachable_analyst_leaves_every_output_unscored_and_the_run_failed(
     assert manifest["state"] == "failed"
     assert manifest["failure"]["code"] == "evaluator_failed"
     assert evaluation["aggregate_metrics"] == UNJUDGED_CHECK_COUNTS
-    assert [line["outcome"] for line in audit_lines(run_dir)] == ["transient"] * 6
 
 
 def test_the_result_carries_its_evidence_reference_and_evaluator_version(
@@ -228,21 +220,6 @@ def test_the_result_carries_its_evidence_reference_and_evaluator_version(
     assert evaluation["evaluator_version"] == "pipeline-1"
     assert evaluation["details"]["evaluator_version"] == "pipeline-1"
     assert evaluation["details"]["evidence_ref"] == "evaluations/consumer-7"
-
-
-def test_trusted_descriptions_reach_the_analyst_request_and_no_record(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    two_images(monkeypatch)
-    write_sidecar(target, axis_descriptions={"adherence": SECRET})
-    endpoint = configure_analyst(target, monkeypatch)
-
-    evaluation, manifest, run_dir = run(target, monkeypatch)
-
-    assert SECRET in endpoint.user_text()
-    assert SECRET not in json.dumps(manifest)
-    assert SECRET not in json.dumps(evaluation)
-    assert SECRET not in (run_dir / "trust_audit.jsonl").read_text()
 
 
 def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
@@ -259,9 +236,8 @@ def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
         assert text in analysis
         assert text not in numeric
         assert text not in json.dumps(evaluation)
-    for record in (numeric, json.dumps(evaluation), (run_dir / "trust_audit.jsonl").read_text()):
+    for record in (numeric, json.dumps(evaluation)):
         assert LOCAL_KEY not in record
-        assert FRONTIER_URL not in record
 
 
 def test_the_analyst_request_timeout_comes_from_platform_config(

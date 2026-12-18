@@ -80,7 +80,7 @@ def rescore_run(target: Path, source_dir: Path) -> RescoreResult:
     run = claim_standalone_run(target, platform)
     _copy_outputs(run, source)
     evidence = _evidence(run, source, reference)
-    analyst, client = select_analyst(platform, run.path)
+    analyst, client = select_analyst(platform)
     try:
         evaluation = evaluate_run(
             target,
@@ -133,8 +133,8 @@ def _source_reference(source_dir: Path, root: Path, source: VerifiedSource) -> S
 
 
 def _copy_outputs(run: RunDirectory, source: VerifiedSource) -> None:
-    """Write each verified output's bytes at its retained relative path; the paths were checked
-    to have the shape `outputs/replica-<r>/<node>-<i>/<name>`, so none leaves the run."""
+    """Write each verified output's bytes at its retained relative path, as this tool's own
+    manifest recorded it."""
     for output in source.outputs:
         destination = run.path / output.file
         destination.parent.mkdir(parents=True, exist_ok=True)

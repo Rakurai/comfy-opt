@@ -26,10 +26,6 @@ from tests.support.models import ModelConnector
 from tests.support.run_source import FakeRunSource
 from tests.support.targets import commit_all
 
-FRONTIER_URL = "http://frontier.example/v1"
-FRONTIER_MODEL = "frontier-model"
-FRONTIER_KEY_ENV = "TEST_FRONTIER_KEY"
-FRONTIER_KEY = "frontier-key-value"
 LOCAL_URL = "http://local.example/v1"
 LOCAL_MODEL = "local-model"
 LOCAL_KEY_ENV = "TEST_LOCAL_KEY"
@@ -48,11 +44,6 @@ DIAGNOSIS = "The run did not produce an image."
 
 def role_endpoints() -> dict[str, Any]:
     return {
-        "frontier": {
-            "base_url": FRONTIER_URL,
-            "model": FRONTIER_MODEL,
-            "api_key_env": FRONTIER_KEY_ENV,
-        },
         "local": {"base_url": LOCAL_URL, "model": LOCAL_MODEL, "api_key_env": LOCAL_KEY_ENV},
     }
 

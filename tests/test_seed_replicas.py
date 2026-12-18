@@ -300,7 +300,7 @@ def test_a_catalog_that_cannot_be_read_falls_back_to_names_and_the_manifest_says
 def test_one_replica_failing_at_runtime_leaves_a_comparable_run_with_three_scored(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = ExecutionError("3", "KSampler", "THE-RUNTIME-TEXT", "OutOfMemoryError", True)
+    error = ExecutionError("3", "KSampler", "THE-RUNTIME-TEXT", "OutOfMemoryError")
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     source = FakeRunSource(outcomes=outcomes)
@@ -326,7 +326,7 @@ def test_one_replica_failing_at_runtime_leaves_a_comparable_run_with_three_score
 def test_every_replica_failing_at_runtime_fails_the_run_with_the_runtime_phase(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = ExecutionError("3", "KSampler", "boom", None, False)
+    error = ExecutionError("3", "KSampler", "boom", None)
     source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
     use(monkeypatch, source)
 

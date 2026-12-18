@@ -10,8 +10,7 @@ At assignment start, apply published and local-only entries in `docs/agents/over
 
 - `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
 - `docs/architecture.md` owns approved engineering structure and architectural constraints, including the optimus contract comfy-opt targets.
-- `docs/model.md`, when present, owns distinctive computational semantics (metric aggregation, seed handling, proposer-check schema, output-transform invariants).
-- `docs/agent-design.md` owns the content of the LLM-driven roles: prompt-level rules, taxonomies, and skill composition. Wire schemas belong to optimus.
+- `docs/model.md`, when present, owns distinctive computational semantics (metric aggregation, seed handling, run and evidence semantics).
 - `docs/primer-comfyui-mcp.md` owns upstream facts about the `comfyui-mcp` server and plugin: the tool surface, the facade's tool mapping and verified behavior. It records no comfy-opt decisions.
 - `CONTEXT.md` owns the glossary. Use its canonical terms.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.

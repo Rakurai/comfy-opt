@@ -12,9 +12,9 @@ The only thing that actually breaks is calling `asyncio.run()` while a loop is a
 
 Quarantine all async inside the `comfy_client` facade. The facade owns **one persistent MCP session on a dedicated event-loop thread**, started once for the chain (the `npx comfyui-mcp` server is a persistent process; one session, not one per call). The facade's public methods (submit, graph-shape check, node catalog, poll, …) are **synchronous** — each marshals its coroutine onto the facade thread via `run_coroutine_threadsafe(...).result()` and blocks.
 
-Everything upstream — `runner.py`, `evaluator.py`, the prechecks, `adapter.run`, `adapter.evaluate` — is ordinary synchronous Python. `adapter.run` blocks optimus's executor thread, exactly as optimus expects. No portal, no async/sync straddle anywhere except inside the one genuinely-async seam.
+Everything upstream — the runner, the evaluator, `adapter.run`, `adapter.evaluate` — is ordinary synchronous Python. `adapter.run` blocks optimus's executor thread, exactly as optimus expects. No portal, no async/sync straddle anywhere except inside the one genuinely-async seam.
 
-The VisualAnalyst's VLM `typed_call` (optimus's own async primitive, used inside `evaluate`) rides the same facade thread rather than spinning up a second loop.
+The visual analyst does not use the facade: it calls its model endpoint through its own synchronous HTTP client (ADR-0018).
 
 ## Considered alternatives
 

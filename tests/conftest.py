@@ -15,11 +15,10 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 @pytest.fixture
 def chain_environment(monkeypatch: pytest.MonkeyPatch, isolated_git: None) -> None:
-    """The keys the configured endpoints name, a git identity for optimus's commits, and no
+    """The key the configured endpoint names, a git identity for optimus's commits, and no
     environment that could select an endpoint by itself."""
-    from tests.support.optimize import FRONTIER_KEY, FRONTIER_KEY_ENV, LOCAL_KEY, LOCAL_KEY_ENV
+    from tests.support.optimize import LOCAL_KEY, LOCAL_KEY_ENV
 
-    monkeypatch.setenv(FRONTIER_KEY_ENV, FRONTIER_KEY)
     monkeypatch.setenv(LOCAL_KEY_ENV, LOCAL_KEY)
     monkeypatch.setenv("GIT_AUTHOR_NAME", "chain")
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "chain@localhost")

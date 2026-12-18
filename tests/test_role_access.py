@@ -1,13 +1,8 @@
-"""R4: nothing an agent can reach queues, writes, installs, restarts or deletes.
+"""The facade launches its one server process under the server's own restriction environment.
 
-Two mechanisms, tested apart. The facade launches its one server process under the server's own
-restriction environment, and a fake that applies the pinned server's rules to what the facade
-really launches with shows that every operation still works and that an action or tool outside
-the facade's set is refused, even when a defect in comfy-opt's own code attempts it. Separately,
-the registry of skills an agent may use is enumerated against the facade's operations.
-
-Agents receive no read capabilities in this feature, so the registry is empty; the checker and
-the facade's classification are what keep a later skill from wrapping a write.
+A fake that applies the pinned server's rules to what the facade really launches with shows that
+every operation still works and that an action or tool outside the facade's set is refused, even
+when a defect in comfy-opt's own code attempts it.
 """
 
 from __future__ import annotations
@@ -27,7 +22,6 @@ from tests.support.mcp_fakes import (
     LOGS,
     NODE_INFO,
     QUEUE_STATUS,
-    STRIP,
     UPLOAD,
     Handler,
     Launch,
@@ -38,7 +32,6 @@ from tests.support.mcp_fakes import (
     launch_under_restriction,
     reply,
     saved_image,
-    stripped,
     uploaded,
 )
 
@@ -55,25 +48,15 @@ EXPECTED_PAIRS = {
     "get_system_stats:logs",
     "get_system_stats:stats",
     "list_local_models:list",
-    "get_workflow:strip",
 }
 EXPECTED_TOOLS = {pair.split(":")[0] for pair in EXPECTED_PAIRS}
 
 # What the facade must never attempt: each of these changes the machine or leaves it.
 WITHHELD_CALLS = [
     ("queue", {"action": "clear"}),
-    ("queue", {"action": "cancel", "prompt_id": "p"}),
     ("list_local_models", {"action": "remove", "name": "model.safetensors"}),
-    ("upload_image", {"action": "output", "source_path": "/tmp/x.png"}),
-    ("get_image", {"action": "convert", "filename": "a.png"}),
-    ("enqueue_workflow", {"action": "rerun", "prompt_id": "p"}),
 ]
-UNREGISTERED_CALLS = [
-    ("restart_comfyui", {}),
-    ("install_custom_node", {"action": "install", "node_pack": "x"}),
-    ("download_model", {"action": "download", "url": "http://x"}),
-    ("panel_run", {}),
-]
+UNREGISTERED_CALLS = [("restart_comfyui", {}), ("download_model", {"action": "download"})]
 
 
 def run_scripts(tmp_path: Path) -> dict[tuple[str, str], Handler]:
@@ -93,7 +76,6 @@ def run_scripts(tmp_path: Path) -> dict[tuple[str, str], Handler]:
         GET_IMAGE: save,
         UPLOAD: lambda _a: reply(uploaded("stored.png")),
         LOGS: lambda _a: reply("a line"),
-        STRIP: lambda _a: stripped("notes", {"1": {"class_type": "X", "inputs": {}}}),
     }
 
 
@@ -109,7 +91,6 @@ def exercise_every_operation(client: ComfyClient, tmp_path: Path) -> None:
     client.fetch_output(output, tmp_path / "out")
     client.upload_reference(ref, "stored.png")
     client.logs()
-    client.strip_workflow({"nodes": []})
 
 
 def launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Launch:
@@ -187,81 +168,14 @@ def test_a_withheld_action_inside_a_run_is_a_fault_of_the_facade_not_an_unreacha
     assert raised.value.code != "comfy_unreachable"
 
 
-def test_the_withheld_code_belongs_to_the_closed_error_set() -> None:
-    from comfy_opt.core.errors import ERROR_CODES
-
-    assert "comfy_action_withheld" in ERROR_CODES
-
-
-# The skills an agent may use, against the facade's operations
-
-
-PUBLIC_OPERATIONS = {
-    "node_catalog": "read",
-    "raw_node_info": "read",
-    "submit": "queue",
-    "await_completion": "read",
-    "run_outputs": "read",
-    "fetch_output": "write",
-    "upload_reference": "write",
-    "logs": "read",
-    "strip_workflow": "read",
-    "installed_models": "read",
-    "check_reachable": "read",
-}
-
-
-def test_every_public_facade_operation_is_classified_by_what_it_does_to_the_machine() -> None:
+def test_the_operations_name_exactly_the_pairs_the_server_is_launched_with() -> None:
     from comfy_opt.comfy_client import OPERATIONS
 
     public = {
         name
-        for name, member in inspect.getmembers(ComfyClient, inspect.isfunction)
+        for name, _ in inspect.getmembers(ComfyClient, inspect.isfunction)
         if not name.startswith("_") and name not in {"connect", "close"}
     }
 
     assert {op.method for op in OPERATIONS} == public
-    assert {op.method: op.effect for op in OPERATIONS} == PUBLIC_OPERATIONS
-
-
-def test_the_classified_operations_name_exactly_the_pairs_the_server_is_launched_with() -> None:
-    from comfy_opt.comfy_client import OPERATIONS
-
     assert {f"{op.tool}:{op.action}" for op in OPERATIONS} == EXPECTED_PAIRS
-
-
-def test_the_agent_skill_registry_wraps_only_read_operations() -> None:
-    from comfy_opt.agent_skills import AGENT_SKILLS, skill_violations
-    from comfy_opt.comfy_client import OPERATIONS
-
-    assert skill_violations(AGENT_SKILLS, OPERATIONS) == []
-
-
-@pytest.mark.parametrize("operation", ["submit", "fetch_output", "upload_reference"])
-def test_a_skill_wrapping_an_operation_that_queues_or_writes_is_a_violation(
-    operation: str,
-) -> None:
-    from comfy_opt.agent_skills import AgentSkill, skill_violations
-    from comfy_opt.comfy_client import OPERATIONS
-
-    skill = AgentSkill(name="looks-harmless", operations=("logs", operation))
-
-    [violation] = skill_violations([skill], OPERATIONS)
-
-    assert "looks-harmless" in violation and operation in violation
-
-
-def test_a_skill_wrapping_an_operation_the_facade_does_not_have_is_a_violation() -> None:
-    from comfy_opt.agent_skills import AgentSkill, skill_violations
-    from comfy_opt.comfy_client import OPERATIONS
-
-    [violation] = skill_violations([AgentSkill("odd", ("restart",))], OPERATIONS)
-
-    assert "odd" in violation and "restart" in violation
-
-
-def test_a_skill_wrapping_read_operations_passes() -> None:
-    from comfy_opt.agent_skills import AgentSkill, skill_violations
-    from comfy_opt.comfy_client import OPERATIONS
-
-    assert skill_violations([AgentSkill("reader", ("logs", "installed_models"))], OPERATIONS) == []

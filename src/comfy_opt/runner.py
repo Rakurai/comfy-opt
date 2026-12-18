@@ -19,7 +19,6 @@ from comfy_opt.core.assembler import (
     assemble_target,
     expected_outputs,
     graph_sha256,
-    read_template,
     wire_references,
 )
 from comfy_opt.core.catalog import NodeCatalog
@@ -41,6 +40,7 @@ from comfy_opt.core.run_record import (
     SeedStrategy,
 )
 from comfy_opt.core.seeds import SeedPlan, plan_seeds
+from comfy_opt.core.template import read_template
 from comfy_opt.core.workflow_format import ApiWorkflow
 
 LOG_TAIL_LINES = 2000
@@ -85,7 +85,6 @@ def run_evaluation(
     settings: ReplicaSettings,
     *,
     timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
-    trusted_dir: Path | None = None,
     raise_when_unreachable: bool = True,
 ) -> RunEvidence:
     """Run `target`'s current state as seed replicas, one after another, and return what happened.
@@ -101,15 +100,14 @@ def run_evaluation(
     decoded, the run's failure is the first replica's. The status stays `running` on a clean run
     until the evaluator completes it.
 
-    The sidecar is read from `trusted_dir` when given (a worktree has none). With
-    `raise_when_unreachable` false, an unreachable probe is returned as evidence with phase
+    With `raise_when_unreachable` false, an unreachable probe is returned as evidence with phase
     `unreachable` instead of raised; the status is marked failed either way. The log capture is
     the window between a tail read just before the first submission and one after the last run.
     """
     started = time.monotonic()
     _LOG.info("run %s started", run.run_id)
     try:
-        graph, template, pins, plans = _prepare(target, trusted_dir)
+        graph, template, pins, plans = _prepare(target)
     except ComfyOptError as error:
         run.write_status("failed", Failure(code=error.code, message=error.message))
         _LOG.warning("run %s failed locally (%s), %.1fs", run.run_id, error.code, _since(started))
@@ -149,13 +147,13 @@ def _since(started: float) -> float:
 
 
 def _prepare(
-    target: Path, trusted_dir: Path | None
+    target: Path,
 ) -> tuple[ApiWorkflow, ApiWorkflow, tuple[PinnedInput, ...], tuple[ReferencePlan, ...]]:
     """Assemble the graph, read the template and pins, plan reference uploads; every fault here
     is local."""
-    graph = assemble_target(target, trusted_dir)
-    pins = load_goal(target, trusted_dir).goal.pinned_inputs
-    return graph, read_template(target), pins, plan_references(target, trusted_dir)
+    graph = assemble_target(target)
+    pins = load_goal(target).pinned_inputs
+    return graph, read_template(target), pins, plan_references(target)
 
 
 def _read_catalog(source: RunSource, template: ApiWorkflow) -> NodeCatalog | None:

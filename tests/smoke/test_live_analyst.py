@@ -17,7 +17,6 @@ from comfy_opt import standalone_run
 from comfy_opt.cli import app
 from tests.smoke.live import comfyui_url, smoke_workflow, write_report
 from tests.smoke.test_live_standalone_evaluation import evaluate, read, run_dir
-from tests.support.analyst_endpoint import audit_lines
 from tests.support.checks import write_goal
 from tests.support.goals import axis
 
@@ -40,11 +39,6 @@ def configure(target: Path, url: str, model: str) -> None:
         "comfyui_url": comfyui_url(),
         "role_endpoints": {
             "local": {"base_url": url, "model": model, "api_key_env": "COMFY_OPT_ANALYST_KEY"},
-            "frontier": {
-                "base_url": "http://127.0.0.1:9/v1",
-                "model": "unused",
-                "api_key_env": "UNUSED_FRONTIER_KEY",
-            },
         },
     }
     path.write_text(json.dumps(manifest))
@@ -112,25 +106,19 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     directory = run_dir(target, run_id)
     start = time.monotonic()
     done = evaluate(target, run_id, monkeypatch)
-    audit = audit_lines(directory)
     manifest = read(directory / "manifest.json") if (directory / "manifest.json").exists() else {}
     outputs = [o for r in manifest.get("replicas", []) for o in r["outputs"]]
     write_report("analyst", {
         "run_id": run_id,
         "elapsed_s": time.monotonic() - start,
         "calls": len(calls),
-        "outcomes": [entry["outcome"] for entry in audit],
         "state": manifest.get("state"),
         "model": model,
         "outputs": outputs,
     })
     assert done.exit_code == 0, done.output
     assert read(directory / "status.json")["state"] == manifest["state"] == "complete"
-    assert outputs and len(audit) == len(calls) > 0
-    for entry in audit:
-        assert set(entry) == {"role", "endpoint", "endpoint_tier", "outcome"}
-        assert entry["role"] == "visual_analyst"
-        assert entry["endpoint_tier"] == "local" and entry["endpoint"] == url
+    assert outputs and len(calls) > 0
     components = manifest["evaluator"]["components"]
     assert components["analyst"] == "chat-vision"
     assert components["analyst_model"] == model

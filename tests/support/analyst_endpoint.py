@@ -138,7 +138,7 @@ def configure_analyst(
     endpoint: FakeAnalystEndpoint | None = None,
     **config: Any,
 ) -> FakeAnalystEndpoint:
-    """Give `target` both tiers' endpoints and the local key, and answer from a fake."""
+    """Give `target` the analyst endpoint and its key, and answer from a fake."""
     path = target / "clo" / "manifest.json"
     manifest = json.loads(path.read_text())
     manifest["platform_config"] = {
@@ -151,10 +151,3 @@ def configure_analyst(
     used = endpoint if endpoint is not None else FakeAnalystEndpoint()
     use_analyst(monkeypatch, used)
     return used
-
-
-def audit_lines(run_dir: Path) -> list[dict[str, Any]]:
-    path = run_dir / "trust_audit.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text().splitlines()]

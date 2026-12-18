@@ -29,7 +29,6 @@ _WITHHELD_MARKER = "is withheld by COMFYUI_MCP_TOOL_ACTION_ALLOW"
 _NODE_INFO_TOOL = "create_workflow"
 _ENQUEUE_TOOL = "enqueue_workflow"
 _QUEUE_TOOL = "queue"
-_WORKFLOW_TOOL = "get_workflow"
 _MODELS_TOOL = "list_local_models"
 _STATS_TOOL = "get_system_stats"
 _HISTORY_TOOL = "get_history"
@@ -57,30 +56,27 @@ _SECTIONS = ("required", "optional")
 
 @dataclass(frozen=True)
 class Operation:
-    """One public facade method, the server tool and action it calls, and what it does to the
-    machine (`read`, `write` or `queue`)."""
+    """One public facade method and the server tool and action it calls."""
 
     method: str
     tool: str
     action: str
-    effect: str
 
 
 OPERATIONS: tuple[Operation, ...] = (
-    Operation("node_catalog", _NODE_INFO_TOOL, "node_info", "read"),
-    Operation("raw_node_info", _NODE_INFO_TOOL, "node_info", "read"),
-    Operation("submit", _ENQUEUE_TOOL, "enqueue", "queue"),
-    Operation("await_completion", _QUEUE_TOOL, "status", "read"),
-    Operation("run_outputs", _HISTORY_TOOL, "list", "read"),
-    Operation("fetch_output", _IMAGE_TOOL, "get", "write"),
-    Operation("upload_reference", _UPLOAD_TOOL, "image", "write"),
-    Operation("logs", _STATS_TOOL, "logs", "read"),
-    Operation("strip_workflow", _WORKFLOW_TOOL, "strip", "read"),
-    Operation("installed_models", _MODELS_TOOL, "list", "read"),
-    Operation("check_reachable", _STATS_TOOL, "stats", "read"),
+    Operation("node_catalog", _NODE_INFO_TOOL, "node_info"),
+    Operation("raw_node_info", _NODE_INFO_TOOL, "node_info"),
+    Operation("submit", _ENQUEUE_TOOL, "enqueue"),
+    Operation("await_completion", _QUEUE_TOOL, "status"),
+    Operation("run_outputs", _HISTORY_TOOL, "list"),
+    Operation("fetch_output", _IMAGE_TOOL, "get"),
+    Operation("upload_reference", _UPLOAD_TOOL, "image"),
+    Operation("logs", _STATS_TOOL, "logs"),
+    Operation("installed_models", _MODELS_TOOL, "list"),
+    Operation("check_reachable", _STATS_TOOL, "stats"),
 )
-"""Every facade method, classified; the server is launched allowing exactly their tools and
-actions (R4)."""
+"""Every facade method with the server tool and action it calls; the server is launched allowing
+exactly those tools and actions."""
 
 
 def _allowed_tools() -> str:
@@ -106,7 +102,6 @@ class ExecutionError:
     node_type: str
     message: str
     exception_type: str | None = None
-    is_oom: bool = False
 
 
 @dataclass(frozen=True)
@@ -130,14 +125,6 @@ class OutputRef:
     subfolder: str
     filename: str
     type: str
-
-
-@dataclass(frozen=True)
-class StrippedWorkflow:
-    """The server's `strip` conversion: the API graph and its summary block."""
-
-    graph: dict[str, Any]
-    notes: str
 
 
 class McpSession(Protocol):
@@ -309,20 +296,6 @@ class ComfyClient:
                 f"{_STATS_TOOL} reported an error: {text}", {"reason": text}
             )
         return "" if text.startswith(_NO_LOG_LINES) else text
-
-    def strip_workflow(self, ui_graph: Mapping[str, Any]) -> StrippedWorkflow:
-        """The server's `strip` conversion of a UI graph to API format."""
-        arguments = {"action": "strip", "graph": ui_graph, "format": "api"}
-        blocks = self._locked_blocks(_WORKFLOW_TOOL, arguments)
-        if len(blocks) < 2:
-            raise _strip_unrecognized("the answer has no graph block")
-        try:
-            graph = json.loads(blocks[-1])
-        except ValueError as exc:
-            raise _strip_unrecognized("the last block is not JSON") from exc
-        if not isinstance(graph, dict):
-            raise _strip_unrecognized("the last block is not a JSON object")
-        return StrippedWorkflow(graph=graph, notes=blocks[0])
 
     def installed_models(self) -> InstalledModels:
         """Every installed model file by type. A listing that is partial or undetermined raises."""
@@ -502,7 +475,6 @@ def _execution_error(error: Any) -> ExecutionError | None:
         node_type=node_type,
         message=str(error.get("exception_message", "")),
         exception_type=exception_type if isinstance(exception_type, str) else None,
-        is_oom=error.get("is_oom") is True,
     )
 
 
@@ -611,14 +583,6 @@ def _parse_models(text: str) -> InstalledModels:
                 f"{model_type!r} declares {counts[model_type]} files but lists {len(files)}"
             )
     return InstalledModels(by_type={t: tuple(f) for t, f in by_type.items()})
-
-
-def _strip_unrecognized(why: str) -> ComfyOptError:
-    return ComfyOptError(
-        "comfy_response_unrecognized",
-        f"get_workflow strip answer is not a summary and a graph: {why}",
-        {"tool": "get_workflow", "reason": why},
-    )
 
 
 def _unrecognized(node_type: str, why: str) -> ComfyOptError:

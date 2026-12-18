@@ -21,10 +21,8 @@ from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.adapter import make_adapter, optimus_context, tree_snapshot
 from tests.support.checks import (
-    LONG_TEXT,
     edit_surface,
     set_policy,
-    write_goal,
 )
 from tests.support.models import FakeModelSource, ModelConnector, installed, sd15_installed
 from tests.support.targets import git, import_t2i
@@ -85,12 +83,6 @@ def test_a_declared_model_file_comfyui_lacks_is_reported(target: Path) -> None:
     assert error.category == "model_file_missing"
     assert error.path == "template.json"
     assert "v1-5-pruned-emaonly.safetensors" in error.message
-
-
-def test_a_finding_that_is_only_a_warning_is_not_a_scaffold_error(target: Path) -> None:
-    write_goal(target, notes_and_such=LONG_TEXT)
-
-    assert check(target, reachable()) == []
 
 
 def test_an_unreadable_goal_file_is_a_scaffold_error_not_a_crash(target: Path) -> None:

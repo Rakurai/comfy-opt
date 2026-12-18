@@ -20,9 +20,7 @@ from comfy_opt.core.analysis import (
     AnalystMalformed,
     AnalystUnavailable,
     AnalystView,
-    AxisFinding,
     Critique,
-    ElementFinding,
     analyst_view,
 )
 from comfy_opt.core.goal import Goal, GoalElement
@@ -59,7 +57,6 @@ from comfy_opt.core.run_record import (
 )
 
 EVALUATOR_VERSION = "pipeline-1"
-STUB_SCORE = 0.0
 
 
 @dataclass(frozen=True)
@@ -84,24 +81,6 @@ class MediaCritic(Protocol):
         ...
 
 
-class StubCritic:
-    """Scores every axis `STUB_SCORE` and judges no element: structurally valid, and no
-    assessment of the image. For tests and demonstrations; production never falls back to it."""
-
-    identity = AnalystIdentity(kind="stub", analyst="stub")
-
-    def critique(self, image: Path, view: AnalystView) -> Critique:
-        return Critique(
-            axes={i.name: AxisFinding(score=STUB_SCORE, rationale="") for i in view.axes},
-            elements={
-                i.name: ElementFinding(detection="not_judged", note="") for i in view.elements
-            },
-            issues=(),
-            positive_traits=(),
-            improvement_pressure="",
-        )
-
-
 @dataclass(frozen=True)
 class Evaluation:
     aggregate_metrics: dict[str, float]
@@ -119,7 +98,6 @@ def evaluate_run(
     evidence: RunEvidence,
     analyst: MediaCritic | AnalystSkipped,
     *,
-    trusted_dir: Path | None = None,
     bimodality_threshold: float = DEFAULT_BIMODALITY_THRESHOLD,
     output_root: Path | None = None,
 ) -> Evaluation:
@@ -137,12 +115,11 @@ def evaluate_run(
     missing evidence. Aggregates are the per-axis median across scored outputs, `weighted_blend`
     as the median of the output blends under the goal's normalized axis weights, and
     `weighted_blend_std`. A recorded run failure makes the run `failed`; so does a critic that
-    scored nothing. An unjudged run is `complete` with empty aggregates. The sidecar is read from
-    `trusted_dir` when given; `bimodality_threshold` is the instability cutoff and `output_root`
-    decides how the evidence reference is written.
+    scored nothing. An unjudged run is `complete` with empty aggregates. `bimodality_threshold` is
+    the instability cutoff and `output_root` decides how the evidence reference is written.
     """
-    partition = load_goal(target, trusted_dir)
-    axes = partition.goal.axes
+    goal = load_goal(target)
+    axes = goal.axes
     run = RunDirectory.open(Path(evidence.run_dir))
     comparable = evidence.comparable
     skipped = analyst if isinstance(analyst, AnalystSkipped) else None
@@ -157,8 +134,8 @@ def evaluate_run(
             metrics=METRICS_VERSION,
         ),
     )
-    judge = _Judge(run, analyst, analyst_view(partition), comparable)
-    specs = _check_specs(partition.goal)
+    judge = _Judge(run, analyst, analyst_view(goal), comparable)
+    specs = _check_specs(goal)
 
     replicas: list[ReplicaResult] = []
     errors: dict[str, str] = {}
@@ -412,7 +389,6 @@ class _Judge:
         key = str(group) if group is not None else slot
         try:
             critique = analyst.critique(self.run.path / file, self._view)
-            _require_view(critique, self._view)
         except (AnalystUnavailable, AnalystMalformed) as error:
             self.faults[key] = str(error)
             kind: MissingEvidenceKind = (
@@ -434,14 +410,6 @@ class _Judge:
                 if detections[item.name] == "not_judged"
             ),
         )
-
-
-def _require_view(critique: Critique, view: AnalystView) -> None:
-    """A critic's answer names exactly the view's axes and elements, or it is malformed."""
-    if set(critique.axes) != {i.name for i in view.axes} or set(critique.elements) != {
-        i.name for i in view.elements
-    }:
-        raise AnalystMalformed("The critique did not name exactly the view's axes and elements.")
 
 
 def _metrics(

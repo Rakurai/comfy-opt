@@ -239,7 +239,6 @@ def test_a_finished_run_that_errored_reports_the_failed_node() -> None:
         "node_type": "KSampler",
         "exception_message": "CUDA out of memory",
         "exception_type": "OutOfMemoryError",
-        "is_oom": True,
         "current_inputs": {"text": "CONFIDENTIAL"},
     }
     session = ScriptedSession(
@@ -250,7 +249,7 @@ def test_a_finished_run_that_errored_reports_the_failed_node() -> None:
 
     assert outcome.status == "error"
     assert outcome.error == ExecutionError(
-        "3", "KSampler", "CUDA out of memory", "OutOfMemoryError", True
+        "3", "KSampler", "CUDA out of memory", "OutOfMemoryError"
     )
     assert "CONFIDENTIAL" not in repr(outcome)
 

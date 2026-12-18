@@ -1,81 +1,33 @@
-"""E18: the status and manifest layout only grows.
+"""The manifest and status layout a consumer such as Trellis reads.
 
-A run written by `main` before the evaluator pipeline stays readable by the current reader, a
-run written now keeps every field of that layout with its type, and the numeric part of a full
-manifest holds no free text.
+`tests/fixtures/consumer_example` holds manifests written by the real serializer: a scored run
+with a partially failed replica, and a run with an unjudged image (no analyst). A change to what
+the serializer writes shows up as a diff of the examples, and the numeric part of a full manifest
+holds no free text. Regenerate the examples with `UPDATE_CONSUMER_EXAMPLE=1 uv run pytest
+tests/test_manifest_compatibility.py` after a deliberate, additive layout change.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
-from comfy_opt.core.run_record import LAYOUT_VERSION, ResultsManifest, RunStatus
+from comfy_opt.core.run_record import ResultsManifest
 from tests.support.analyst_endpoint import ANALYST_TEXTS, configure_analyst
 from tests.support.checks import add_node, fresh_target, write_goal
 from tests.support.goals import axis
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
-from tests.support.standalone import evaluated, use
+from tests.support.standalone import evaluated, set_platform_config, use
 
-FIXTURES = Path(__file__).parent / "fixtures" / "run_written_by_main"
+EXAMPLES = Path(__file__).parent / "fixtures" / "consumer_example"
 RUNTIME_TEXT = "THE-RUNTIME-TEXT-9c1e"
 DECODE_TEXT = "image file is truncated"
-
-
-def test_a_manifest_and_status_written_by_main_are_read_by_the_current_reader() -> None:
-    manifest = ResultsManifest.model_validate_json((FIXTURES / "manifest.json").read_text())
-    status = RunStatus.model_validate_json((FIXTURES / "status.json").read_text())
-
-    assert (manifest.layout_version, status.layout_version) == (1, 1)
-    assert manifest.state == "complete"
-    assert [o.status for o in manifest.replicas[0].outputs] == [
-        "scored",
-        "render_failed",
-        "missing",
-    ]
-    assert manifest.evaluator.version == "stub-1"
-    assert manifest.model_dump()["evaluator"].get("components") is None
-
-
-def test_a_manifest_written_before_output_checks_reads_with_no_checks() -> None:
-    manifest = ResultsManifest.model_validate_json((FIXTURES / "manifest.json").read_text())
-
-    document = json.loads(manifest.model_dump_json())
-    assert document["checks"] == {}
-    assert [o["checks"] for r in document["replicas"] for o in r["outputs"]] == [[], [], []]
-
-
-def test_a_manifest_reads_with_no_source_run_and_a_recorded_source_run_round_trips() -> None:
-    old = ResultsManifest.model_validate_json((FIXTURES / "manifest.json").read_text())
-    assert old.source_run is None
-    assert json.loads(old.model_dump_json())["source_run"] is None
-
-    recorded = {"run_id": "render-1", "path": "evaluations/render-1", "graph_sha256": None}
-    document = {**json.loads(old.model_dump_json()), "source_run": recorded}
-    new = ResultsManifest.model_validate(document)
-
-    assert json.loads(new.model_dump_json())["source_run"] == recorded
-    assert ResultsManifest.model_validate_json(new.model_dump_json()) == new
-
-
-def additive(old: Any, new: Any, path: str = "$") -> None:
-    """`new` keeps every key of `old`, recursively, and every scalar keeps its type."""
-    if isinstance(old, dict):
-        assert isinstance(new, dict), path
-        for key, value in old.items():
-            assert key in new, f"{path}.{key} was removed"
-            additive(value, new[key], f"{path}.{key}")
-    elif isinstance(old, list):
-        assert isinstance(new, list), path
-        if old and new:
-            additive(old[0], new[0], f"{path}[]")
-    elif old is not None and new is not None:
-        assert type(old) is type(new), f"{path} changed type"
 
 
 @pytest.fixture
@@ -88,7 +40,7 @@ def full_run(
     write_goal(target, axes=[axis("adherence", 1), axis("realism", 1)])
     for node_id in ("20", "21"):
         add_node(target, node_id, "SaveImage", {"filename_prefix": "x"})
-    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError", False)
+    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError")
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     source = FakeRunSource(
@@ -99,18 +51,6 @@ def full_run(
     use(monkeypatch, source)
     configure_analyst(target, monkeypatch)
     return evaluated(target)
-
-
-def test_a_run_written_now_keeps_the_layout_version_and_every_field_main_wrote(
-    full_run: tuple[dict[str, Any], dict[str, Any]],
-) -> None:
-    _, manifest = full_run
-    main = json.loads((FIXTURES / "manifest.json").read_text())
-
-    assert len(manifest["replicas"]) == 4
-    assert manifest["layout_version"] == LAYOUT_VERSION == 1
-    additive(main, manifest)
-    ResultsManifest.model_validate(manifest)
 
 
 def test_the_numeric_part_of_a_full_manifest_holds_no_free_text(
@@ -168,7 +108,7 @@ def test_output_checks_add_only_names_statuses_reasons_and_counts_to_the_numeric
         required_elements=["apple"],
         forbidden_elements=["text"],
     )
-    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError", False)
+    error = ExecutionError("3", "KSampler", RUNTIME_TEXT, "RuntimeError")
     outcomes = [RunOutcome("prompt-1", "success")] * 4
     outcomes[1] = RunOutcome("prompt-1", "error", error)
     use(monkeypatch, FakeRunSource(outcomes=outcomes))
@@ -194,3 +134,54 @@ def test_output_checks_add_only_names_statuses_reasons_and_counts_to_the_numeric
     for text in ANALYST_TEXTS:
         assert text not in numeric
         assert text not in json.dumps(evaluation)
+
+
+def build_examples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, dict[str, Any]]:
+    """The two example manifests, written by the real evaluation under fixed ids and seeds."""
+    monkeypatch.delenv("COMFYUI_URL", raising=False)
+    monkeypatch.setenv("COMFY_OPT_RUN_ID", "example-run")
+    examples: dict[str, dict[str, Any]] = {}
+    for name, analyst in (("scored_partial_failure", True), ("unjudged_image", False)):
+        (tmp_path / name).mkdir()
+        target = fresh_target(tmp_path / name)
+        write_goal(
+            target,
+            axes=[axis("adherence", 1)],
+            required_elements=["apple"],
+            forbidden_elements=["text"],
+        )
+        outcomes = [RunOutcome("prompt-1", "success")] * 2
+        if analyst:
+            outcomes[1] = RunOutcome(
+                "prompt-1", "error", ExecutionError("3", "KSampler", "boom", "RuntimeError")
+            )
+        use(monkeypatch, FakeRunSource(outcomes=outcomes))
+        if analyst:
+            configure_analyst(target, monkeypatch, seed_replicas=2, chain_seed=1)
+        else:
+            set_platform_config(target, seed_replicas=2, chain_seed=1)
+        _, examples[name] = evaluated(target)
+    return examples
+
+
+def test_the_committed_consumer_examples_are_what_the_serializer_writes(
+    tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    examples = build_examples(tmp_path, monkeypatch)
+
+    if os.environ.get("UPDATE_CONSUMER_EXAMPLE"):
+        EXAMPLES.mkdir(parents=True, exist_ok=True)
+        for name, manifest in examples.items():
+            (EXAMPLES / f"{name}.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    for name, manifest in examples.items():
+        assert json.loads((EXAMPLES / f"{name}.json").read_text()) == manifest, name
+    unjudged = examples["unjudged_image"]
+    assert unjudged["analyst_skipped"]["reason"] == "analyst_not_configured"
+    assert {
+        (e["kind"], e["target"])
+        for o in unjudged["replicas"][0]["outputs"]
+        for e in o["missing_evidence"]
+    } == {("analyst_not_configured", None)}
+    assert examples["scored_partial_failure"]["replicas"][1]["failure"] is not None
