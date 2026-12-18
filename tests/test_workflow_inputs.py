@@ -30,7 +30,7 @@ from tests.support.checks import (
 )
 from tests.support.detached import detached, prepare, write_literal
 from tests.support.execution import REFERENCE_BYTES, TINT, Driver, Ids
-from tests.support.proposals import commit_parent, mentions, set_surface
+from tests.support.proposals import commit_parent, mentions, objections, set_surface
 from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
@@ -269,6 +269,19 @@ def test_an_exact_edit_cannot_overwrite_a_pin_or_a_bound_image_and_is_refused_be
         assert mentions(found, refusal)
         assert not mentions(found, "goal")  # there is no goal to point at
     assert driver.service.uploads == [] and driver.service.enqueue_calls == 0
+
+
+def test_the_scripted_check_and_the_candidate_agree_on_an_edit_of_a_bound_image(
+    driver: Driver,
+) -> None:
+    project = driver.target
+    write_goal(project)  # a scored project that gained its reference slot through the inputs file
+    bind(project)
+    set_surface(project, "misc.yaml", "11", image="other.png")
+
+    assert mentions(objections(project), "node 11", "image")
+    candidate = prepare_change(project, driver.service, scope=("11",))
+    assert mentions(candidate.objections, "node 11", "image")
 
 
 # A permitted change keeps what is protected
