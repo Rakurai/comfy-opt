@@ -108,28 +108,29 @@ def _observed(raw: Any) -> Observed:
     """Map the implementation's result onto `Observed`. Provisional attribute names."""
     media = tuple(
         MediaSeen(
-            node_id=item.node_id,
-            sha256=item.sha256,
-            scores=None if item.scores is None else dict(item.scores),
-            gaps=tuple(item.gaps),
+            node_id=output.identity.node_id,
+            sha256=output.sha256,
+            scores=None if output.scores is None else dict(output.scores),
+            gaps=tuple(entry.kind for entry in output.missing_evidence),
         )
-        for item in raw.media
+        for replica in raw.manifest.replicas
+        for output in replica.outputs
     )
-    evaluator = raw.evaluator
+    evaluator = raw.manifest.evaluator
     return Observed(
         state="measured" if any(m.scores is not None for m in media) else "gap",
         assessment_id=raw.assessment_id,
         operation_id=raw.operation_id,
         iteration_id=raw.iteration_id,
         attempt_id=raw.attempt_id,
-        criteria=tuple(raw.criteria),
-        analyst=evaluator.analyst,
-        analyst_model=evaluator.analyst_model,
-        analyst_prompt_version=evaluator.analyst_prompt_version,
+        criteria=tuple(axis.name for axis in raw.criteria.axes),
+        analyst=evaluator.components.analyst,
+        analyst_model=evaluator.components.analyst_model,
+        analyst_prompt_version=evaluator.components.analyst_prompt_version,
         evaluator_version=evaluator.version,
         media=media,
-        aggregates=dict(raw.aggregates),
-        constraints=dict(raw.constraints),
+        aggregates=dict(raw.result.aggregate_metrics),
+        constraints=dict(raw.result.constraints),
     )
 
 

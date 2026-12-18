@@ -101,6 +101,24 @@ def evaluate_run(
     bimodality_threshold: float = DEFAULT_BIMODALITY_THRESHOLD,
     output_root: Path | None = None,
 ) -> Evaluation:
+    """`evaluate_goal` under the goal `target`'s `goal.yaml` holds."""
+    return evaluate_goal(
+        load_goal(target),
+        evidence,
+        analyst,
+        bimodality_threshold=bimodality_threshold,
+        output_root=output_root,
+    )
+
+
+def evaluate_goal(
+    goal: Goal,
+    evidence: RunEvidence,
+    analyst: MediaCritic | AnalystSkipped,
+    *,
+    bimodality_threshold: float = DEFAULT_BIMODALITY_THRESHOLD,
+    output_root: Path | None = None,
+) -> Evaluation:
     """Write the run's manifest, then its final status, and return the optimus-facing result.
 
     Every output whose retained file decodes is also measured (`objective_metrics`), whatever
@@ -118,7 +136,6 @@ def evaluate_run(
     scored nothing. An unjudged run is `complete` with empty aggregates. `bimodality_threshold` is
     the instability cutoff and `output_root` decides how the evidence reference is written.
     """
-    goal = load_goal(target)
     axes = goal.axes
     run = RunDirectory.open(Path(evidence.run_dir), evidence.execution)
     comparable = evidence.comparable
