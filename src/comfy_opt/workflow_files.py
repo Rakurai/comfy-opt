@@ -80,7 +80,7 @@ def write_workflow(
 
     found, graph, slots, wanted = _unpack(version, bindings, base)
     names = {slot.name for slot in slots}
-    found.extend(_binding_objections(wanted, slots, base, set(scope)))
+    found.extend(_binding_objections(wanted, slots, declared.slots, base, set(scope)))
     found.extend(
         f"Slot {slot.name} reads node {slot.node_id}, which the version lacks; "
         "declare a node it has."
@@ -162,10 +162,15 @@ def _unpack(
 
 
 def _binding_objections(
-    wanted: Bindings, slots: tuple[InputSlot, ...], base: Bindings, scope: set[str]
+    wanted: Bindings,
+    slots: tuple[InputSlot, ...],
+    declared: tuple[InputSlot, ...],
+    base: Bindings,
+    scope: set[str],
 ) -> list[str]:
     """What the bindings break: the rules `parse_bindings` applies, a slot the version does not
-    declare, and a changed binding on a slot whose node the grant does not cover."""
+    declare, and a slot whose declaration or binding changes, is renamed or is dropped while its
+    loader node, as declared before or after, lies outside the grant."""
     found: list[str] = []
     document = {
         "bindings": [
@@ -176,18 +181,29 @@ def _binding_objections(
         parse_bindings(document)
     except ComfyOptError as error:
         found.append(error.message)
-    node_of = {slot.name: slot.node_id for slot in slots}
     for entry in wanted.entries:
-        if entry.slot not in node_of:
+        if entry.slot not in {slot.name for slot in slots}:
             found.append(f"Binding names slot {entry.slot}, which the version does not declare.")
+    old_slots = {slot.name: slot for slot in declared}
+    new_slots = {slot.name: slot for slot in slots}
     before = {e.slot: e for e in base.entries}
     after = {e.slot: e for e in wanted.entries}
-    for name in dict.fromkeys((*before, *after)):
-        if before.get(name) != after.get(name) and name in node_of and node_of[name] not in scope:
-            found.append(
-                f"The binding of slot {name} changes, and its node {node_of[name]} is outside "
-                "the granted edit scope."
+    for name in dict.fromkeys((*old_slots, *new_slots, *before, *after)):
+        changes = [
+            kind
+            for kind, differs in (
+                ("declaration", old_slots.get(name) != new_slots.get(name)),
+                ("binding", before.get(name) != after.get(name)),
             )
+            if differs
+        ]
+        nodes = {s.node_id for s in (old_slots.get(name), new_slots.get(name)) if s}
+        found.extend(
+            f"The {' and '.join(changes)} of slot {name} changes, and its node {node_id} is "
+            "outside the granted edit scope."
+            for node_id in sorted(nodes - scope)
+            if changes
+        )
     return found
 
 

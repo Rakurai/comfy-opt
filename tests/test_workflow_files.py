@@ -267,6 +267,41 @@ def test_a_draft_with_an_objection_or_an_unresolved_choice_is_not_written(
     assert snapshot(checkout) == before
 
 
+def test_renaming_a_role_outside_the_grant_changes_no_slot_or_binding(tmp_path: Path) -> None:
+    checkout = empty_checkout(tmp_path)
+    stored = three_input_draft()
+    bindings = Bindings(
+        entries=tuple(
+            Binding(slot=role, image=IMAGES[role], purpose=f"the {role} image") for role in ROLES
+        )
+    )
+    assert write(checkout, stored, scope=granted(stored), bindings=bindings) == ()
+    renamed = construct(
+        Choices(
+            roles=("Scene", "Palette", "Texture"),
+            operations=(
+                replace(
+                    MATCH_OP,
+                    connections={**MATCH_OP.connections, "image_target": "Scene"},
+                ),
+                BLEND_OP,
+                GRAIN_OP,
+                RESULT_OP,
+            ),
+        ),
+        image_catalog(),
+    )
+    assert renamed.graph == stored.graph and renamed.slots != stored.slots
+    before = snapshot(checkout)
+
+    objections = write(checkout, renamed, scope={renamed.node_id("Grain")})
+
+    assert mentions(objections, "Composition")
+    assert snapshot(checkout) == before
+    assert load_bindings(checkout) == bindings
+    assert read_declarations(checkout).slots == stored.slots
+
+
 def test_a_draft_node_outside_the_grant_is_not_written(tmp_path: Path) -> None:
     checkout = empty_checkout(tmp_path)
     draft = three_input_draft()
