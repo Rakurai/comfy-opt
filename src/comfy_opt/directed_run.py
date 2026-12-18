@@ -35,11 +35,14 @@ place. Nothing already retained is written, and an assessment identity is never 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
+import fcntl
 import hashlib
 import json
-from collections.abc import Collection, Mapping, Sequence
+import os
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -610,8 +613,32 @@ def _resolve(
     run: RunDirectory, record: _Attempt, source: RunSource | None, store: Path, timeout_s: float
 ) -> Result:
     if record.phase == "acknowledged" and source is not None:
-        record = _recover(run, record, source, timeout_s)
+        with _recovering(run) as active:
+            if active:
+                # Read again now the recovery is ours: an earlier one may have settled it.
+                current = _read(run, record.operation_id, record.iteration_id, record.attempt_id)
+                if current.phase == "acknowledged":
+                    current = _recover(run, current, source, timeout_s)
+                record = current
     return _result(run, record, store)
+
+
+@contextlib.contextmanager
+def _recovering(run: RunDirectory) -> Iterator[bool]:
+    """Be the one observer recovering this attempt, or yield False without waiting. The hold is a
+    lock on the open attempt directory: it ends when the block does, however it ends, and with
+    the process, so nothing is left to clear. A reader that does not get it reads the record as
+    it stands (pending) and may reopen once the recovery has finished."""
+    descriptor = os.open(run.path, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(descriptor)
 
 
 def _recover(
@@ -631,7 +658,8 @@ def _recover(
         outputs, failure, unfinished = collect_outputs(source, run, 0, record.prompt_id, expected)
         if unfinished:
             partial = record.model_copy(update={"outputs": outputs, "failure": failure})
-            return _record_unless_settled(run, partial)
+            run.write_record(RECORD_FILE, partial)
+            return partial
     done = record.model_copy(
         update={
             "phase": "failed" if failure else "completed",
@@ -639,17 +667,8 @@ def _recover(
             "outputs": outputs,
         }
     )
-    return _record_unless_settled(run, done)
-
-
-def _record_unless_settled(run: RunDirectory, record: _Attempt) -> _Attempt:
-    """Write `record` unless another observer settled the attempt meanwhile; that record stands
-    and is returned, so a slower recovery never replaces a finished one."""
-    current = _read(run, record.operation_id, record.iteration_id, record.attempt_id)
-    if current.phase != "acknowledged":
-        return current
-    run.write_record(RECORD_FILE, record)
-    return record
+    run.write_record(RECORD_FILE, done)
+    return done
 
 
 def _result(run: RunDirectory, record: _Attempt, store: Path) -> Result:

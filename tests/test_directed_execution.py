@@ -9,7 +9,6 @@ place that names them.
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import hashlib
 import json
@@ -22,9 +21,7 @@ from typing import Any
 import pytest
 
 from comfy_opt.change import SetControl
-from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.assembler import assemble_target, graph_sha256
-from comfy_opt.core.media import probe_image
 from tests.support.execution import (
     REFERENCE_BYTES,
     TINT,
@@ -33,8 +30,10 @@ from tests.support.execution import (
     Ids,
     Interrupted,
     ScriptedComfy,
+    Seen,
     product,
 )
+from tests.support.png import png_bytes
 from tests.support.proposals import commit_parent, set_surface
 from tests.support.targets import git
 
@@ -534,74 +533,66 @@ def test_a_goal_free_target_runs_once_with_nothing_to_upload(tmp_path: Path) -> 
     assert seen.seeds == ({"3.seed": 42},)
 
 
-# Two observers recovering one accepted job
+# Observers reading one accepted job while it is being recovered
 
 OVERLAP_IDS = Ids()
 
 
-class OverlappingComfy(ScriptedComfy):
-    """A scripted service that lets a second observer act at a scripted point of the first one's
-    recovery, so the overlap needs no threads and no timing."""
+class FetchingComfy(ScriptedComfy):
+    """A scripted service whose every fetch returns a different valid image, and that lets a
+    scripted event happen as a fetch begins, so an overlap needs no threads and no timing."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.before_fetch: Callable[[], None] | None = None
-        self.midway = False
+        self.as_fetch_begins: Callable[[], None] | None = None
+        self.fetches = 0
 
     def fetch_output(self, ref: Any, dest_dir: Path) -> Path:
-        if self.midway:  # a writer that has truncated its file and goes no further
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            (dest_dir / ref.filename).write_bytes(b"")
-            raise Interrupted
-        hook, self.before_fetch = self.before_fetch, None
-        if hook is not None:
-            hook()
-        return super().fetch_output(ref, dest_dir)
+        event, self.as_fetch_begins = self.as_fetch_begins, None
+        if event is not None:
+            event()
+        self.fetches += 1
+        path = super().fetch_output(ref, dest_dir)
+        path.write_bytes(png_bytes(8, 4, (self.fetches, 0, 0)))
+        return path
 
 
-def test_a_second_writer_midway_never_makes_the_first_inspection_fail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_reader_arriving_while_recovery_is_active_reads_pending_and_settles_nothing(
+    tmp_path: Path,
 ) -> None:
-    service = OverlappingComfy()
+    service = FetchingComfy()
     driver = Driver(tmp_path, service)
     service.die_on_first_await = True
     driver.run()  # acknowledged, then the process died
+    during: list[Seen] = []
+    service.as_fetch_begins = lambda: during.append(driver.reopen())
 
-    def competing_writer(path: Path) -> Any:
-        if service.midway is False:
-            service.midway = True
-            with contextlib.suppress(Interrupted):
-                driver.reopen()
-            service.midway = False
-        return probe_image(path)
-
-    monkeypatch.setattr("comfy_opt.runner.probe_image", competing_writer)
-
-    first = driver.reopen()
+    recovered = driver.reopen()
     after = driver.reopen(with_service=False)
 
-    assert first.state == after.state == "completed"
-    assert [s.status for s in after.slots] == ["verified"]
+    assert [seen.state for seen in during] == ["uncertain"]
+    assert recovered.state == after.state == "completed"
+    assert [s.status for s in recovered.slots] == [s.status for s in after.slots] == ["verified"]
     assert driver.service.enqueue_calls == 1
 
 
-def test_a_recovery_that_falls_behind_a_completed_one_leaves_its_record_alone(
+def test_an_interrupted_recovery_does_not_hold_the_attempt_against_the_next_reader(
     tmp_path: Path,
 ) -> None:
-    service = OverlappingComfy()
+    service = FetchingComfy()
     driver = Driver(tmp_path, service)
     service.die_on_first_await = True
     driver.run()
 
-    def other_observer_finishes() -> None:
-        driver.reopen()
-        raise ComfyUnreachableError("the connection dropped")
+    def die() -> None:
+        raise Interrupted
 
-    service.before_fetch = other_observer_finishes
-    driver.reopen()
+    service.as_fetch_begins = die
+    with pytest.raises(Interrupted):
+        driver.reopen()
+    later = driver.reopen()
     after = driver.reopen(with_service=False)
 
-    assert after.state == "completed"
+    assert later.state == after.state == "completed"
     assert [s.status for s in after.slots] == ["verified"]
     assert driver.service.enqueue_calls == 1
-
