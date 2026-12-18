@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from comfy_opt.core.bindings import image_exists, load_bindings
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal_files import load_goal
+from comfy_opt.core.workflow_inputs import read_declarations
 
 
 class ReferencePlan(BaseModel):
@@ -29,7 +29,7 @@ def plan_references(target: Path) -> tuple[ReferencePlan, ...]:
     an undeclared slot, raises `invalid_bindings` naming the slot and path (never the purpose).
     """
     bindings = load_bindings(target)
-    slots = load_goal(target).input_slots
+    slots = read_declarations(target).slots
     declared = {slot.name for slot in slots}
     for entry in bindings.entries:
         if entry.slot not in declared:

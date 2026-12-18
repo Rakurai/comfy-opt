@@ -17,16 +17,22 @@ from comfy_opt.core.bindings import (
 )
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import GOAL_FILE, Goal, InputSlot
+from comfy_opt.core.goal import GOAL_FILE, Goal, InputSlot, PinnedInput
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.policy import POLICY_FILE, WEIGHTED_BLEND, Policy, load_policy
 from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE, read_template
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import (
+    WORKFLOW_INPUTS_FILE,
+    WorkflowInputs,
+    read_declarations,
+)
 from comfy_opt.core.yaml_mapping import read_mapping
 
 type Severity = Literal["error"]
 type Rule = Literal[
     "goal_invalid",
+    "workflow_inputs_invalid",
     "policy_invalid",
     "file_unreadable",
     "surface_node_unknown",
@@ -72,6 +78,7 @@ def check_target(target: Path) -> tuple[Finding, ...]:
     """
     findings: list[Finding] = []
     goal = _load_goal(target, findings)
+    declared = _load_declarations(target, findings) if goal is not None else None
     policy = _load_policy(target, findings)
     if policy is not None and goal is not None:
         findings.extend(_check_primary_metric(policy, goal))
@@ -82,16 +89,30 @@ def check_target(target: Path) -> tuple[Finding, ...]:
             findings.extend(_check_surfaces(template, surfaces))
         if policy is not None:
             findings.extend(_check_freezes(template, policy))
-        if goal is not None:
-            findings.extend(_check_pins(template, goal))
-            findings.extend(_check_slot_nodes(template, goal.input_slots))
-    if goal is not None:
-        findings.extend(check_bindings(target, goal.input_slots))
+        if goal is not None and declared is not None:
+            findings.extend(_check_pins(template, declared.pins, _source(goal.pinned_inputs)))
+            findings.extend(
+                _check_slot_nodes(template, declared.slots, _source(goal.input_slots))
+            )
+    if goal is not None and declared is not None:
+        findings.extend(
+            check_bindings(target, declared.slots, declared_in=_source(goal.input_slots))
+        )
     return tuple(findings)
 
 
-def check_bindings(target: Path, slots: tuple[InputSlot, ...]) -> tuple[Finding, ...]:
+def _source(goal_entries: tuple[object, ...]) -> str:
+    """The file that supplies a kind of declaration: the goal when it lists any, else the inputs
+    file (a kind both declare is refused before this point)."""
+    return GOAL_FILE if goal_entries else WORKFLOW_INPUTS_FILE
+
+
+def check_bindings(
+    target: Path, slots: tuple[InputSlot, ...], *, declared_in: str = GOAL_FILE
+) -> tuple[Finding, ...]:
     """Load `bindings.yaml` under `target` against the declared slots and the files on disk.
+
+    `declared_in` names the file the slots come from, for the findings that point at it.
 
     Reports a bindings file that does not load, a slot with no binding, a binding for an
     undeclared slot and a bound image that does not exist.
@@ -107,7 +128,7 @@ def check_bindings(target: Path, slots: tuple[InputSlot, ...]) -> tuple[Finding,
                 target=FindingTarget(file=BINDINGS_FILE),
             ),
         )
-    return tuple(_compare_bindings(target, slots, bindings))
+    return tuple(_compare_bindings(target, slots, bindings, declared_in))
 
 
 def _load_goal(target: Path, findings: list[Finding]) -> Goal | None:
@@ -121,6 +142,23 @@ def _load_goal(target: Path, findings: list[Finding]) -> Goal | None:
                 rule="goal_invalid",
                 message=error.message,
                 target=FindingTarget(file=file if isinstance(file, str) else GOAL_FILE),
+            )
+        )
+        return None
+
+
+def _load_declarations(target: Path, findings: list[Finding]) -> WorkflowInputs | None:
+    """The slots and pins the workflow files declare, read as every other consumer reads them."""
+    try:
+        return read_declarations(target)
+    except ComfyOptError as error:
+        file = error.details.get("file")
+        findings.append(
+            Finding(
+                severity="error",
+                rule="workflow_inputs_invalid",
+                message=error.message,
+                target=FindingTarget(file=file if isinstance(file, str) else WORKFLOW_INPUTS_FILE),
             )
         )
         return None
@@ -281,11 +319,13 @@ def _check_freezes(template: Template, policy: Policy) -> Iterator[Finding]:
         )
 
 
-def _check_pins(template: Template, goal: Goal) -> Iterator[Finding]:
-    for pin in goal.pinned_inputs:
+def _check_pins(
+    template: Template, pins: tuple[PinnedInput, ...], file: str
+) -> Iterator[Finding]:
+    for pin in pins:
         yield from _check_reference(
             template,
-            GOAL_FILE,
+            file,
             pin.node_id,
             pin.key,
             "pin_node_unknown",
@@ -294,9 +334,11 @@ def _check_pins(template: Template, goal: Goal) -> Iterator[Finding]:
         )
 
 
-def _check_slot_nodes(template: Template, slots: tuple[InputSlot, ...]) -> Iterator[Finding]:
+def _check_slot_nodes(
+    template: Template, slots: tuple[InputSlot, ...], file: str
+) -> Iterator[Finding]:
     for slot in slots:
-        target = FindingTarget(file=GOAL_FILE, node_id=slot.node_id)
+        target = FindingTarget(file=file, node_id=slot.node_id)
         node = template.get(slot.node_id)
         if node is None:
             yield Finding(
@@ -321,7 +363,7 @@ def _check_slot_nodes(template: Template, slots: tuple[InputSlot, ...]) -> Itera
 
 
 def _compare_bindings(
-    target: Path, slots: tuple[InputSlot, ...], bindings: Bindings
+    target: Path, slots: tuple[InputSlot, ...], bindings: Bindings, declared_in: str
 ) -> Iterator[Finding]:
     bound = {binding.slot for binding in bindings.entries}
     declared = {slot.name for slot in slots}
@@ -331,7 +373,7 @@ def _compare_bindings(
                 severity="error",
                 rule="slot_unbound",
                 message=f"input slot {slot.name!r} has no binding in {BINDINGS_FILE}",
-                target=FindingTarget(file=GOAL_FILE, node_id=slot.node_id),
+                target=FindingTarget(file=declared_in, node_id=slot.node_id),
             )
     for binding in bindings.entries:
         if binding.slot not in declared:
@@ -340,7 +382,7 @@ def _compare_bindings(
                 rule="binding_slot_unknown",
                 message=(
                     f"{BINDINGS_FILE} binds slot {binding.slot!r}, "
-                    f"which {GOAL_FILE} does not declare"
+                    f"which {declared_in} does not declare"
                 ),
                 target=FindingTarget(file=BINDINGS_FILE),
             )

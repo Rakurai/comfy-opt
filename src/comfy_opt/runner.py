@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef, RunOutcome
 from comfy_opt.core.assembler import (
-    assemble_target,
+    assemble_with_pins,
     expected_outputs,
     graph_sha256,
     wire_references,
@@ -24,7 +24,6 @@ from comfy_opt.core.assembler import (
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.goal import PinnedInput
-from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.log_window import log_window
 from comfy_opt.core.media import probe_image
 from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
@@ -42,6 +41,7 @@ from comfy_opt.core.run_record import (
 from comfy_opt.core.seeds import SeedPlan, plan_seeds
 from comfy_opt.core.template import read_template
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.core.workflow_inputs import read_declarations
 
 LOG_TAIL_LINES = 2000
 
@@ -144,8 +144,8 @@ def _prepare(
 ) -> tuple[ApiWorkflow, ApiWorkflow, tuple[PinnedInput, ...], tuple[ReferencePlan, ...]]:
     """Assemble the graph, read the template and pins, plan reference uploads; every fault here
     is local."""
-    graph = assemble_target(target)
-    pins = load_goal(target).pinned_inputs
+    pins = read_declarations(target).pins
+    graph = assemble_with_pins(target, pins)
     return graph, read_template(target), pins, plan_references(target)
 
 
