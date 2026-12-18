@@ -8,19 +8,31 @@ files and bytes as they are now, and returns the exact graph with the approved s
 reference images still to upload. Files, images and the node catalog are each read once, in that
 preparation: what is returned is what was judged, whatever changes on disk or during discovery
 afterwards. It touches no service but catalog discovery and writes nothing, so a refusal means
-nothing was submitted. Operation, iteration and attempt identities are
-provisional and the grant covers one replica. Dispatch and recovery are not here.
+nothing was submitted. Operation, iteration and attempt identities are provisional and the grant
+covers one replica.
+
+`dispatch` then submits that graph at most once per attempt. It claims the attempt's directory in
+the store exclusively by writing its record, writes `submitting` before the one enqueue and the
+prompt ID before the first wait, so a restart knows how far the attempt got. Calling it again with
+the same request, or `reopen`, only reads the record and queries a known job: it never enqueues.
+A job the server cannot vouch for, or an enqueue whose acknowledgement was lost, is `uncertain`,
+never retried; an explicit rejection is a `failed` attempt. New work uses a fresh operation,
+iteration, attempt and grant. Collecting the full evidence record and verifying the retained
+bytes belong to the next step.
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
 
 from comfy_opt.change import (
     Blocker,
@@ -30,10 +42,15 @@ from comfy_opt.change import (
     SetControl,
     prepare_materialization,
 )
-from comfy_opt.core.assembler import expected_outputs, wire_references
+from comfy_opt.core.assembler import expected_outputs, graph_sha256, wire_references
 from comfy_opt.core.catalog import CatalogSource
+from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
+from comfy_opt.core.run_files import RunDirectory, validate_run_id
+from comfy_opt.core.run_record import Failure, OutputEvidence, ReferenceRecord
 from comfy_opt.core.seeds import detect_seed_inputs
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.runner import RunSource, collect_outputs, fault_of, missing_slots, outcome_failure
 
 REPLICAS = 1
 """The replicas one grant covers."""
@@ -288,3 +305,284 @@ def _seeds(seeds: Sequence[Mapping[str, int]]) -> tuple[Mapping[str, int], ...]:
 def _digest(difference: Difference) -> str:
     text = json.dumps(difference.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+RECORD_FILE = "dispatch.json"
+"""The attempt's record, in its directory `<store>/<operation>/<iteration>/<attempt>`."""
+
+type Phase = Literal["claimed", "submitting", "acknowledged", "completed", "failed"]
+type State = Literal["completed", "failed", "uncertain"]
+
+
+class _Attempt(BaseModel):
+    """What survives a restart of one attempt. Written whole and atomically at each step."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    phase: Phase
+    operation_id: str
+    iteration_id: str
+    attempt_id: str
+    request_sha256: str
+    """Digest of the grant and the reviewed graph: a replay must present the same."""
+    expected: tuple[str, ...]
+    inputs: dict[str, str]
+    seeds: dict[str, int]
+    references: tuple[ReferenceRecord, ...] = ()
+    graph_sha256: str | None = None
+    """The graph as enqueued, with the stored reference names; set before the enqueue."""
+    prompt_id: str | None = None
+    failure: Failure | None = None
+    outputs: tuple[OutputEvidence, ...] = ()
+
+
+@dataclass(frozen=True)
+class Slot:
+    """One expected output as retained so far. `file` is relative to the store."""
+
+    node_id: str
+    replica: int
+    file: str | None
+    path: Path | None
+    sha256: str | None
+    width: int | None
+    height: int | None
+    status: Literal["verified", "gap"]
+
+
+@dataclass(frozen=True)
+class Result:
+    """Where an attempt stands. `uncertain` means acceptance or completion cannot be established
+    from the record and the server: the graph is never submitted again to find out."""
+
+    state: State
+    operation_id: str
+    iteration_id: str
+    attempt_id: str
+    prompt_id: str | None
+    graph_sha256: str | None
+    inputs: Mapping[str, str]
+    seeds: tuple[Mapping[str, int], ...]
+    failure: str | None
+    slots: tuple[Slot, ...]
+
+
+def dispatch(
+    target: Path,
+    source: RunSource,
+    approval: Approval | None,
+    *,
+    store: Path,
+    operation_id: str,
+    iteration_id: str,
+    attempt_id: str,
+    scope: Collection[str],
+    inputs: Mapping[str, str],
+    seeds: Sequence[Mapping[str, int]],
+    replicas: int,
+    outputs: int,
+    budget: int,
+    edits: Sequence[SetControl] = (),
+    platform_policy: Mapping[str, Any] | None = None,
+    timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
+) -> Result:
+    """Submit the approved graph once and wait for it, or `Refusal` with nothing submitted.
+
+    The grant is checked as `materialize` does, then the attempt is claimed exclusively. A claim
+    already held means this request was made before (or is running now): its recorded state is
+    recovered and nothing is enqueued, unless the request differs from the recorded one, which
+    refuses. Wire or server faults after the enqueue are recorded, not raised.
+    """
+    materialized = materialize(
+        target,
+        source,
+        approval,
+        operation_id=operation_id,
+        iteration_id=iteration_id,
+        attempt_id=attempt_id,
+        scope=scope,
+        inputs=inputs,
+        seeds=seeds,
+        replicas=replicas,
+        outputs=outputs,
+        budget=budget,
+        edits=edits,
+        platform_policy=platform_policy,
+    )
+    run = _attempt_directory(store, operation_id, iteration_id, attempt_id)
+    held = _Attempt(
+        phase="claimed",
+        operation_id=operation_id,
+        iteration_id=iteration_id,
+        attempt_id=attempt_id,
+        request_sha256=_request_digest(materialized),
+        expected=expected_outputs(materialized.graph),
+        inputs=dict(materialized.approval.inputs),
+        seeds=dict(materialized.approval.seeds[0]),
+    )
+    run.path.mkdir(parents=True, exist_ok=True)
+    try:
+        run.write_record(RECORD_FILE, held, exclusive=True)
+    except FileExistsError:
+        earlier = _read(run)
+        if earlier.request_sha256 != held.request_sha256:
+            raise Refusal(
+                "This attempt already holds a different request: new work needs a fresh "
+                "operation, iteration, attempt and approval."
+            ) from None
+        return _resolve(run, earlier, source, store, timeout_s)
+    try:
+        wired, references = _upload(run, source, materialized)
+    except ComfyOptError as error:
+        failed = held.model_copy(update={"phase": "failed", "failure": fault_of(error)})
+        run.write_record(RECORD_FILE, failed)
+        return _result(run, failed, store)
+    held = held.model_copy(
+        update={
+            "phase": "submitting",
+            "references": references,
+            "graph_sha256": graph_sha256(wired),
+        }
+    )
+    run.write_record(RECORD_FILE, held)  # the intent, durable before the one enqueue
+    try:
+        prompt_id = source.submit(wired)
+    except ComfyOptError as error:
+        if error.code != "comfy_rejected":
+            return _result(run, held, store)  # no acknowledgement: uncertain, never retried
+        held = held.model_copy(
+            update={
+                "phase": "failed",
+                "failure": Failure(phase="submit", code=error.code, message=error.message),
+            }
+        )
+        run.write_record(RECORD_FILE, held)
+        return _result(run, held, store)
+    held = held.model_copy(update={"phase": "acknowledged", "prompt_id": prompt_id})
+    run.write_record(RECORD_FILE, held)  # the prompt ID, durable before the first wait
+    return _resolve(run, held, source, store, timeout_s)
+
+
+def reopen(
+    store: Path,
+    *,
+    operation_id: str,
+    iteration_id: str,
+    attempt_id: str,
+    source: RunSource | None = None,
+    timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
+) -> Result:
+    """Where an earlier attempt stands, from the store alone. With `source` a known job is
+    queried and its outputs retained; nothing is ever enqueued."""
+    run = _attempt_directory(store, operation_id, iteration_id, attempt_id)
+    if not (run.path / RECORD_FILE).exists():
+        raise Refusal(f"The store holds no attempt {operation_id}/{iteration_id}/{attempt_id}.")
+    return _resolve(run, _read(run), source, store, timeout_s)
+
+
+def _attempt_directory(store: Path, operation: str, iteration: str, attempt: str) -> RunDirectory:
+    parts = (validate_run_id(part) for part in (operation, iteration, attempt))
+    return RunDirectory(store.joinpath(*parts))
+
+
+def _read(run: RunDirectory) -> _Attempt:
+    return _Attempt.model_validate_json((run.path / RECORD_FILE).read_text("utf-8"))
+
+
+def _request_digest(materialized: Materialized) -> str:
+    return graph_sha256(
+        {"approval": dataclasses.asdict(materialized.approval), "graph": materialized.graph}
+    )
+
+
+def _upload(
+    run: RunDirectory, source: RunSource, materialized: Materialized
+) -> tuple[ApiWorkflow, tuple[ReferenceRecord, ...]]:
+    """Upload the approved bytes, staged under the attempt so no mutable file is read again."""
+    stored: dict[str, str] = {}
+    references: list[ReferenceRecord] = []
+    for upload in materialized.uploads:
+        name = f"comfy-opt-{upload.sha256[:16]}{PurePosixPath(upload.name).suffix}"
+        staged = run.path / "inputs" / name
+        staged.parent.mkdir(exist_ok=True)
+        staged.write_bytes(upload.content)
+        stored[upload.node_id] = source.upload_reference(staged, name)
+        references.append(
+            ReferenceRecord(
+                slot=upload.slot,
+                node_id=upload.node_id,
+                image=upload.name,
+                sha256=upload.sha256,
+                uploaded_as=stored[upload.node_id],
+            )
+        )
+    return materialized.wired(stored), tuple(references)
+
+
+def _resolve(
+    run: RunDirectory, record: _Attempt, source: RunSource | None, store: Path, timeout_s: float
+) -> Result:
+    if record.phase == "acknowledged" and source is not None:
+        record = _recover(run, record, source, timeout_s)
+    return _result(run, record, store)
+
+
+def _recover(
+    run: RunDirectory, record: _Attempt, source: RunSource, timeout_s: float
+) -> _Attempt:
+    """Query the acknowledged job and keep what it produced. A job the server cannot answer for,
+    or outputs that cannot be fetched, leave the phase `acknowledged`, to be asked again."""
+    assert record.prompt_id is not None
+    expected = list(record.expected)
+    try:
+        outcome = source.await_completion(record.prompt_id, timeout_s=timeout_s)
+    except ComfyOptError:
+        return record
+    outputs = missing_slots(expected)
+    failure = outcome_failure(outcome)
+    if failure is None:
+        outputs, failure, unfinished = collect_outputs(source, run, 0, record.prompt_id, expected)
+        if unfinished:
+            partial = record.model_copy(update={"outputs": outputs, "failure": failure})
+            run.write_record(RECORD_FILE, partial)
+            return partial
+    done = record.model_copy(
+        update={
+            "phase": "failed" if failure else "completed",
+            "failure": failure,
+            "outputs": outputs,
+        }
+    )
+    run.write_record(RECORD_FILE, done)
+    return done
+
+
+def _result(run: RunDirectory, record: _Attempt, store: Path) -> Result:
+    state: State = "uncertain"
+    if record.phase == "completed" or record.phase == "failed":
+        state = record.phase
+    slots = tuple(
+        Slot(
+            node_id=o.node_id,
+            replica=0,
+            file=None if o.file is None else (run.path / o.file).relative_to(store).as_posix(),
+            path=None if o.file is None else run.path / o.file,
+            sha256=o.sha256,
+            width=o.width,
+            height=o.height,
+            status="verified" if o.file and o.decoded and not o.missing else "gap",
+        )
+        for o in record.outputs
+    )
+    return Result(
+        state=state,
+        operation_id=record.operation_id,
+        iteration_id=record.iteration_id,
+        attempt_id=record.attempt_id,
+        prompt_id=record.prompt_id,
+        graph_sha256=record.graph_sha256,
+        inputs=record.inputs,
+        seeds=(record.seeds,),
+        failure=None if record.failure is None else record.failure.message,
+        slots=slots,
+    )

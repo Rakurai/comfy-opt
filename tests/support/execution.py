@@ -52,7 +52,7 @@ APPROVED_SEED = 42
 TINT = SetControl(node_id="20", key="strength", value=0.15)
 SCOPE = ("20",)
 
-type Enqueue = Literal["accept", "die_before_accept", "lose_acknowledgement"]
+type Enqueue = Literal["accept", "die_before_accept", "lose_acknowledgement", "reject"]
 type State = Literal["completed", "failed", "refused", "uncertain", "interrupted"]
 type SlotStatus = Literal["verified", "missing", "altered", "gap"]
 
@@ -92,6 +92,8 @@ class ScriptedComfy:
         self.accepted: list[Job] = []
         self.enqueue_calls = 0
         self.uploads: list[str] = []
+        self.uploaded: list[bytes] = []
+        """The bytes each upload held when the server took it."""
         self._jobs: dict[str, Job] = {}
 
     # What a test reads back from the server
@@ -143,6 +145,7 @@ class ScriptedComfy:
 
     def upload_reference(self, source: Path, name: str) -> str:
         self.uploads.append(name)
+        self.uploaded.append(source.read_bytes())
         return f"stored-{name}"
 
     def submit(self, graph: Mapping[str, Any]) -> str:
@@ -151,6 +154,8 @@ class ScriptedComfy:
         self.enqueue_calls += 1
         if script == "die_before_accept":
             raise Interrupted
+        if script == "reject":
+            raise ComfyOptError("comfy_rejected", "the server refused the graph", {})
         index = len(self.accepted)
         error = (
             ExecutionError("3", "KSampler", "out of memory", "OutOfMemoryError")

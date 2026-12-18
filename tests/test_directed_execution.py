@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import shutil
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +26,10 @@ from tests.support.execution import (
     REFERENCE_BYTES,
     TINT,
     Driver,
+    Enqueue,
     Ids,
     ScriptedComfy,
+    product,
 )
 from tests.support.proposals import commit_parent, set_surface
 from tests.support.targets import git
@@ -306,3 +310,78 @@ def test_a_failed_baseline_keeps_its_failure_and_a_new_attempt_leaves_it_readabl
     assert reopened_failure.state == "failed"
     assert reopened_failure.failure == failed.failure
     assert driver.service.submissions == 2
+
+
+# Replaying one request recovers it and never enqueues again
+
+@pytest.mark.parametrize(
+    "script", ["accept", "lose_acknowledgement", "die_before_accept"]
+)
+def test_the_same_approval_replays_the_recorded_attempt_without_a_second_enqueue(
+    tmp_path: Path, script: Enqueue
+) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(enqueue=(script,)))
+    first = driver.run()
+
+    replay = driver.run(approval=first.approval)
+
+    assert replay.state == ("completed" if script == "accept" else "uncertain")
+    assert replay.prompt_id == first.prompt_id
+    assert driver.service.enqueue_calls == 1
+
+
+def test_a_replay_that_changes_the_recorded_request_is_refused(tmp_path: Path) -> None:
+    driver = Driver(tmp_path)
+    first = driver.run()
+    record = driver.store / "op-1" / "iter-1" / "attempt-1" / "dispatch.json"
+    held = json.loads(record.read_text())
+    held["request_sha256"] = "0" * 64
+    record.write_text(json.dumps(held))
+
+    replay = driver.run(approval=first.approval)
+
+    assert replay.state == "refused" and replay.objections
+    assert driver.service.enqueue_calls == 1
+
+
+def test_concurrent_calls_with_one_approval_enqueue_once(tmp_path: Path) -> None:
+    driver = Driver(tmp_path)
+    approval = product().approve(driver.candidate(), **Ids().kwargs(), **driver.request())
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: driver.run(approval=approval), range(4)))
+
+    assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
+    assert {r.state for r in results} <= {"completed", "uncertain"}
+    assert "completed" in {r.state for r in results}
+
+
+def test_an_explicit_rejection_is_a_failed_attempt_and_not_uncertain(tmp_path: Path) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(enqueue=("reject",)))
+
+    rejected = driver.run()
+    reopened = driver.reopen(with_service=False)
+
+    assert rejected.state == reopened.state == "failed"
+    assert reopened.failure is not None and "refused" in reopened.failure
+    assert driver.service.enqueue_calls == 1 and driver.service.submissions == 0
+
+
+def test_the_service_receives_the_approved_bytes_staged_for_it(tmp_path: Path) -> None:
+    driver = Driver(tmp_path)
+
+    driver.run()
+
+    assert driver.service.uploaded == [REFERENCE_BYTES]
+
+
+def test_a_goal_free_target_runs_once_with_nothing_to_upload(tmp_path: Path) -> None:
+    driver = Driver(tmp_path, reference=False)
+
+    seen = driver.run()
+
+    assert seen.state == "completed" and seen.inputs == {}
+    assert driver.service.uploads == []
+    assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
+    assert [s.status for s in seen.slots] == ["verified"]
+    assert seen.seeds == ({"3.seed": 42},)

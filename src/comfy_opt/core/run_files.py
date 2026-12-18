@@ -179,6 +179,11 @@ class RunDirectory:
         _replace_atomically(self.path / name, critique)
         return name
 
+    def write_record(self, name: str, record: BaseModel, *, exclusive: bool = False) -> None:
+        """Atomically write `record` as `name` in the run directory. With `exclusive` an existing
+        file raises `FileExistsError` and is kept, which makes the write a claim."""
+        _replace_atomically(self.path / name, record, exclusive=exclusive)
+
     def write_manifest(self, manifest: ResultsManifest) -> None:
         """Atomically replace `manifest.json`."""
         _replace_atomically(self.path / MANIFEST_FILE, manifest)

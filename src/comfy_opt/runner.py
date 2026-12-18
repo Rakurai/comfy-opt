@@ -113,7 +113,7 @@ def run_evaluation(
     try:
         source.check_reachable()
     except ComfyOptError as error:
-        run.write_status("failed", _fault(error))
+        run.write_status("failed", fault_of(error))
         _LOG.warning("run %s failed to start (%s), %.1fs", run.run_id, error.code, _since(started))
         raise
     plan = plan_seeds(
@@ -159,12 +159,12 @@ def _read_catalog(source: RunSource, template: ApiWorkflow) -> NodeCatalog | Non
         return None
 
 
-def _fault(error: ComfyOptError) -> Failure:
+def fault_of(error: ComfyOptError) -> Failure:
     phase: Phase = "unreachable" if isinstance(error, ComfyUnreachableError) else "mcp"
     return Failure(phase=phase, code=error.code, message=error.message)
 
 
-def _missing_slots(nodes: list[str]) -> tuple[OutputEvidence, ...]:
+def missing_slots(nodes: list[str]) -> tuple[OutputEvidence, ...]:
     return tuple(OutputEvidence(node_id=n, output_index=0, missing=True) for n in nodes)
 
 
@@ -179,7 +179,7 @@ def _unrun_replica(
     return ReplicaEvidence(
         index=index,
         seeds=dict(seeds),
-        outputs=_missing_slots(list(expected_outputs(graph))),
+        outputs=missing_slots(list(expected_outputs(graph))),
         graph_sha256=digest,
     )
 
@@ -237,7 +237,7 @@ def _execute(
             )
     except ComfyOptError as error:
         return _evidence(
-            run, references=references, failure=_fault(error), logs=None,
+            run, references=references, failure=fault_of(error), logs=None,
             replicas=[_unrun_replica(0, graph, plan.replicas[0])], plan=plan,
         )  # fmt: skip
     wired = wire_references(graph, uploaded)
@@ -256,22 +256,24 @@ def _execute(
             fatal = (
                 Failure(phase="submit", code=error.code, message=error.message)
                 if rejected
-                else _fault(error)
+                else fault_of(error)
             )
             replicas.append(_unrun_replica(index, graph, seeds, digest=digest))
             break
         submitted = True
         first_prompt = first_prompt or prompt_id
-        outputs = _missing_slots(expected)
+        outputs = missing_slots(expected)
         failure: Failure | None
         try:
             outcome = source.await_completion(prompt_id, timeout_s=timeout_s)
         except ComfyOptError as error:
-            failure, fatal_here = _fault(error), True
+            failure, fatal_here = fault_of(error), True
         else:
-            failure, fatal_here = _outcome_failure(outcome), False
+            failure, fatal_here = outcome_failure(outcome), False
             if failure is None:
-                outputs, failure, fatal_here = _collect(source, run, index, prompt_id, expected)
+                outputs, failure, fatal_here = collect_outputs(
+                    source, run, index, prompt_id, expected
+                )
         if fatal_here:
             fatal = failure
             failure = None
@@ -303,7 +305,7 @@ def _with_seeds(graph: ApiWorkflow, seeds: Mapping[str, int]) -> ApiWorkflow:
     return seeded
 
 
-def _outcome_failure(outcome: RunOutcome) -> Failure | None:
+def outcome_failure(outcome: RunOutcome) -> Failure | None:
     error = outcome.error
     if error is not None:
         return Failure(
@@ -331,14 +333,14 @@ def _capture_logs(source: RunSource, run: RunDirectory, before: str | None) -> s
     return logs
 
 
-def _collect(
+def collect_outputs(
     source: RunSource, run: RunDirectory, replica: int, prompt_id: str, expected: list[str]
 ) -> tuple[tuple[OutputEvidence, ...], Failure | None, bool]:
     """The replica's outputs, its failure, and whether that failure is run-level."""
     try:
         refs = source.run_outputs(prompt_id)
     except ComfyOptError as error:
-        return _missing_slots(expected), _fault(error), True
+        return missing_slots(expected), fault_of(error), True
     outputs: list[OutputEvidence] = []
     for node_id in expected:
         node_refs = [ref for ref in refs if ref.node_id == node_id]
@@ -350,8 +352,8 @@ def _collect(
             except ComfyUnreachableError as error:
                 reached = {o.node_id for o in outputs}
                 pending = [n for n in expected if n not in reached]
-                outputs.extend(_missing_slots(pending))
-                return tuple(outputs), _fault(error), True
+                outputs.extend(missing_slots(pending))
+                return tuple(outputs), fault_of(error), True
             except ComfyOptError as error:
                 outputs.append(
                     OutputEvidence(
