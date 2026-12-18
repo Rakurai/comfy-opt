@@ -11,12 +11,8 @@ helpers in `tests/support/construction.py`, not through the module under test.
 from __future__ import annotations
 
 import pytest
-from comfy_opt.construction import (  # type: ignore[import-not-found,import-untyped,unused-ignore]  # lands with task 1
-    Choices,
-    Operation,
-    construct,
-)
 
+from comfy_opt.construction import Choices, Operation, construct
 from comfy_opt.core.assembler import wire_references
 from comfy_opt.core.bindings import IMAGE_LOADER_CLASSES
 from comfy_opt.core.errors import ComfyOptError
