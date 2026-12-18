@@ -1,30 +1,23 @@
 # Project intent
 
-comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows, together with a small `comfy-opt` CLI for workflow-shape operations. It lets optimus run a closed optimization loop on a ComfyUI image or video workflow: propose a change, run it on a live ComfyUI, judge the media against a stated goal, and learn from the result.
+comfy-opt gives Optimus the ComfyUI knowledge to create, change and run image workflows. A practitioner can direct one change at a time or delegate a bounded search. They can inspect what actually changed and which inputs produced an image, then decide what to keep.
 
-## Problem and users
+## What a practitioner can ask for
 
-A ComfyUI practitioner has a workflow whose output they want to improve: sharper, more on-prompt, fewer artifacts, more on-brand. Iterating by hand means editing a node, queuing, watching, judging and repeating for hours per dimension, with no memory across attempts. Optimus provides the closed loop in the abstract but knows nothing about ComfyUI: it cannot translate a visual-quality goal into workflow mutations, evaluate generated media, or diagnose ComfyUI failures. comfy-opt supplies that domain behavior.
+Start with an empty project, an imported UI workflow or a recorded version. Prepare a graph with named inputs and adjustable controls before images are available. Preserve the original on import. Let the operator inspect dependencies, supply or replace images, adjust a control, change the graph or simply render again. Export an explicitly chosen version as an editable UI workflow.
 
-The user does not want to learn optimus internals, write platform glue or fork prompts. They point the tools at a workflow and a description of what good looks like, and later collect a better workflow. Users run their own ComfyUI, a local vision model and an optimus install, driving the steps by hand or from an external orchestrator.
+A request such as “remove Texture but keep the tint” can affect connections, controls and image bindings together. Show the actual changes, missing resources and any decisions still needed before rendering. Protect pinned values and frozen inputs. A repair that changes what the operator approved needs fresh review.
 
-## Outcome
+Every operation available to autonomous search must also be independently usable by a human-directed client under the same domain constraints and authorization boundaries. Directed creation, edits and reruns work without a search objective, scoring fields, a visual analyst or a prior measurement. A successful render remains useful if assessment is absent or fails.
 
-The user supplies a UI-format workflow and a goal spec and receives an exported UI-format workflow that scores better against the goal. The chain history records why each change was made and what it achieved, including negative results and abandoned directions.
+## When measurement helps
 
-## Behavior the product must provide
-
-- **Import and decomposition.** A UI workflow converts to API format without hand-editing. The original is preserved unchanged. Every non-connection parameter is surfaced in human-scannable yaml grouped by node role, so the user can see what is tunable. Decomposition is an onramp: the optimizer may also restructure the graph when surface edits are not enough.
-- **Goal specification.** The user declares task type, weighted evaluation axes (relative ratios, no arithmetic), required, optional and forbidden elements, and pinned inputs. Unknown keys are rejected.
-- **Tuning policy.** Everything surfaced is tunable by default. The user freezes node and key pairs at key granularity. Goal pins override policy freezes. Freezes are recorded now; enforcing them at edit time is intended and not yet built.
-- **Optimization runs.** Each iteration evaluates one surface configuration across several seed replicas so one unlucky seed does not mislead the chain. Scores aggregate by median, with instability visible. Low-quality results commit as ordinary results with a low metric, not as errors. Iteration-level faults route to a failure analysis that decides between repair and revise. Environment failures halt the chain visibly instead of producing repeated abandons.
-- **Evaluation.** Images are scored against the goal. Objective metrics are computed deterministically alongside vision-model critique. The vision analyst is replaceable. Video evaluation is not built.
-- **Export and inspection.** The winning iteration exports to a fresh UI workflow, including graphs whose structure changed. The user can inspect the chain through optimus's own history commands.
+A practitioner can request measurements later against chosen criteria, compare judgments and keep the original evidence. A goal can weight visual axes and specify required, optional and forbidden elements. A search can use several seeds, median scores and visible variation to decide what to try next. A low score is a measurement. Explicit constraints can affect automatic selection. The operator can still inspect and choose a result.
 
 ## Boundaries
 
-- comfy-opt is an adapter. Optimus owns the optimization loop, role wire schemas, routing, scoring, commit format and halt and abandon behavior. comfy-opt does not orchestrate multiple chains, schedule resources or supervise long runs; those belong to whatever drives it.
-- A live ComfyUI is required for the whole system, reached through the `comfyui-mcp` server. comfy-opt duplicates no ComfyUI capability (graph checking, node catalog, model listing).
-- A vision-capable model endpoint is required for the shipped analyst.
-- One linear chain per experiment. No population search, pairwise tournaments, advanced motion metrics, model-compatibility solving, cost tracking or quality threshold gates.
-- Re-decomposing a workflow that already has chain history has undefined behavior.
+Optimus coordinates the editor, enforces scope and budget, records history and publishes approved results. The client conveys the operator's decision. comfy-opt supplies domain operations and evidence. It never ranks candidates for publication, writes Main or runs a second search loop.
+
+Actual rendering requires an operator-provided ComfyUI installation reached through the Artokun MCP server. Visual assessment needs a compatible vision endpoint. Video, population search, tournaments, model compatibility solving and score threshold gates are outside this image milestone. Preserve existing projects and their history when preparing a new version.
+
+See the [roadmap](roadmap.md) for what works today and what is planned.
