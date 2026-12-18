@@ -43,6 +43,14 @@ GUIDANCE = (
 )
 
 _UNSET = object()
+_UNCHECKABLE_PARENT = (
+    "The proposal could not be checked because the measured parent could not be read. Submit it "
+    "again unchanged."
+)
+_UNCHECKABLE_POLICY = (
+    "The proposal could not be checked because the run's policy for frozen inputs is invalid. "
+    "Submit it again unchanged."
+)
 _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
 _WORKFLOW_FILES = (TEMPLATE_FILE, GOAL_FILE, BINDINGS_FILE)
 _Pair = tuple[str, str]
@@ -53,7 +61,7 @@ def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | Non
     try:
         frozen = _frozen(platform_policy)
     except ValidationError:
-        frozen = ()
+        return [_UNCHECKABLE_POLICY]
     try:
         with tempfile.TemporaryDirectory(prefix="comfy-opt-parent-") as scratch:
             parent_dir = Path(scratch)
@@ -61,7 +69,7 @@ def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | Non
             parent_graph = assemble_target(parent_dir)
             bound = _bound_nodes(parent_dir)
     except (ComfyOptError, OSError):
-        return []  # the parent was measured; a fault reading it is not the proposal's
+        return [_UNCHECKABLE_PARENT]
     try:
         graph = assemble_target(worktree)
         bound |= _bound_nodes(worktree)
@@ -137,15 +145,12 @@ def _git(worktree: Path, *arguments: str) -> bytes:
 
 
 def _malformed(error: ComfyOptError) -> str:
-    """The feedback for a workflow that no longer assembles: the file when known, and the reason
-    only when it is plain identifiers. Content never travels."""
-    details = error.details or {}
-    file = details.get("file")
+    """The feedback for a workflow that no longer assembles: the file when it is plain text, and
+    no reason, since a reason can quote node IDs or keys the proposal wrote. Content never
+    travels."""
+    file = (error.details or {}).get("file")
     where = file if isinstance(file, str) and _SAFE_TEXT.fullmatch(file) else "the workflow files"
-    reason = ""
-    if error.code == "invalid_template" and _SAFE_TEXT.fullmatch(error.message):
-        reason = f" ({error.message})"
     return (
-        f"The proposed workflow cannot be assembled: {where} is malformed{reason}. "
+        f"The proposed workflow cannot be assembled: {where} is malformed. "
         "Correct it before resubmitting."
     )

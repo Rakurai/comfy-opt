@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -40,3 +41,44 @@ def test_unparseable_template_text_is_not_echoed(target: Path) -> None:
 
     assert len(found) == 1 and "template.json" in found[0]
     assert SECRET not in found[0]
+
+
+def test_an_unreadable_parent_is_an_objection_not_a_pass(target: Path) -> None:
+    from tests.support.adapter import make_adapter
+    from tests.support.proposals import check_context
+
+    commit_parent(target)
+    shutil.rmtree(target / ".git")
+
+    found = make_adapter().check("diff", check_context(target))
+
+    assert len(found) == 1
+    assert "could not be read" in found[0].message
+
+
+def test_an_invalid_policy_is_an_objection_that_does_not_echo_its_values(target: Path) -> None:
+    commit_parent(target)
+    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"cfg": 9.5}))
+    policy = {"tuning": {"frozen": [{"node_id": "3", "key": SECRET, "extra": SECRET}]}}
+
+    found = objections(target, platform_policy=policy)
+
+    assert len(found) == 1 and "policy" in found[0]
+    assert SECRET not in found[0]
+
+
+def test_untrusted_node_ids_in_a_malformed_surface_are_not_echoed(target: Path) -> None:
+    commit_parent(target)
+    edit_surface(target, "sampler.yaml", lambda doc: doc.update({SECRET: {"cfg": 1}}))
+
+    found = objections(target)
+
+    assert len(found) == 1 and "surfaces/sampler.yaml" in found[0]
+    assert SECRET not in found[0]
+
+
+def test_an_empty_freeze_set_still_permits_an_ordinary_edit(target: Path) -> None:
+    commit_parent(target)
+    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"cfg": 9.5}))
+
+    assert objections(target, platform_policy={"tuning": {"frozen": []}}) == []
