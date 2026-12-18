@@ -365,6 +365,26 @@ def test_a_request_to_restore_the_committed_value_replaces_the_uncommitted_one(
         assert made.candidate.ready
 
 
+def test_a_request_that_agrees_with_a_pin_leaves_the_editable_value_alone_outside_the_scope(
+    project: Path,
+) -> None:
+    write_goal(project, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 7}])
+    commit_parent(project)
+
+    with candidate_checkout(project, recorded_source(), scope=scope(), edits=[CFG_7]) as made:
+        assert made.candidate.ready
+        assert made.candidate.difference.controls == ()
+        assert made.diff == ""
+        assert load_yaml(made.checkout / "surfaces" / "sampler.yaml")["3"]["cfg"] == 8
+
+    conflicting = SetControl(node_id="3", key="cfg", value=8)
+    with candidate_checkout(
+        project, recorded_source(), scope=scope("3"), edits=[conflicting]
+    ) as made:
+        assert made.candidate.objections
+        assert made.diff == ""
+
+
 def test_an_unrequested_change_already_in_the_checkout_is_not_rewritten(project: Path) -> None:
     before = edit_steps("+21")
 

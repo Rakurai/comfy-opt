@@ -37,8 +37,9 @@ def write_change(
     Preparation is `prepare_materialization`, with the same scope, policy, pins and freezes as a
     file proposal. When it objects, or a changed input has no supported scalar entry in a surface
     file, no file is touched and the candidate carries the objection. Only a requested setting that
-    differs from its current file value is written, including one that restores the committed
-    value, where the last surface file naming it wins and replacing only that scalar's text. Other
+    differs from the checkout's effective value, pins included, is written, including one that
+    restores the committed value, where the last surface file naming it wins and replacing only
+    that scalar's text. A request that agrees with a pin leaves the editable value alone. Other
     changes already in the checkout, and everything around the edit, stay as written.
     """
     prepared = prepare_materialization(
@@ -67,9 +68,11 @@ def write_change(
             for node_id, key in missing
         )
         return candidate.model_copy(update={"objections": (*candidate.objections, *notes)})
+    current = assemble_with_pins(checkout, prepared.pins)  # effective now, pins on top
     changed = [
         (node_id, key, value) for (node_id, key), value in requested.items()
-        if (node_id, key) in owners and canonical(owners[(node_id, key)][1]) != canonical(value)
+        if (node_id, key) in owners
+        and canonical(current.get(node_id, {}).get("inputs", {}).get(key)) != canonical(value)
     ]
     by_file: dict[Path, list[tuple[str, str, Any]]] = {}
     for node_id, key, value in changed:
