@@ -21,6 +21,11 @@ def _manifest(name: str) -> dict[str, Any]:
         "id": name,
         "name": name,
         "platform": "comfy-opt",
+        "secrets": {
+            "optional": ["COMFYUI_URL"],
+            "scaffold": ["COMFYUI_URL"],
+            "standalone_run_id": "COMFY_OPT_RUN_ID",
+        },
         "surface": [
             {
                 "id": "surfaces",

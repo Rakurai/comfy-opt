@@ -1,8 +1,9 @@
 """R3 and R4: optimus's scaffold check on an imported target, through the adapter.
 
-`adapter.scaffold_check(plugin_dir, manifest)` is the hook optimus's `clo scaffold-check`
-calls. It probes ComfyUI through the facade first: with ComfyUI unreachable it returns the one
-unreachable error and checks nothing else, so no listing is asked for. Otherwise it reports
+`adapter.scaffold_check(plugin_dir, manifest, env)` is the hook optimus's `clo scaffold-check`
+calls; `env` holds only the declared probe names that are set. It probes ComfyUI through the
+facade first: with ComfyUI unreachable it returns the one unreachable error and checks nothing
+else, so no listing is asked for. Otherwise it reports
 every error finding of the file-only checks plus the declared-model-file check, as optimus's
 `ValidationError` carrying the finding's rule as `category` and its file as `path`.
 Warnings are not scaffold errors. The check never writes to the target.
@@ -36,9 +37,11 @@ def target(tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch) 
     return import_t2i(tmp_path)[0]
 
 
-def check(target: Path, connector: ModelConnector) -> list[Any]:
+def check(
+    target: Path, connector: ModelConnector, env: dict[str, str] | None = None
+) -> list[Any]:
     adapter = make_adapter(connector)
-    return list(adapter.scaffold_check(target, optimus_context(target).manifest))
+    return list(adapter.scaffold_check(target, optimus_context(target).manifest, env or {}))
 
 
 def reachable(models: Any = None) -> ModelConnector:
@@ -93,20 +96,20 @@ def test_an_unreadable_goal_file_is_a_scaffold_error_not_a_crash(target: Path) -
     assert [e.category for e in errors] == ["goal_invalid"]
 
 
-def test_the_check_asks_the_url_from_config_then_environment_then_the_default(
+def test_the_check_asks_the_url_from_config_then_the_supplied_environment_then_the_default(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("COMFYUI_URL", "http://ambient:8188")
     default = reachable()
     check(target, default)
-    monkeypatch.setenv("COMFYUI_URL", "http://env:8188")
     from_env = reachable()
-    check(target, from_env)
+    check(target, from_env, {"COMFYUI_URL": "http://env:8188"})
     path = target / "clo" / "manifest.json"
     manifest = json.loads(path.read_text())
     manifest["platform_config"] = {"comfyui_url": "http://config:8188"}
     path.write_text(json.dumps(manifest))
     from_config = reachable()
-    check(target, from_config)
+    check(target, from_config, {"COMFYUI_URL": "http://env:8188"})
 
     assert default.urls == ["http://localhost:8188"]
     assert from_env.urls == ["http://env:8188"]

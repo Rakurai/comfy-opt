@@ -20,7 +20,7 @@ from comfy_opt.core.analysis import (
     AnalystView,
     ViewItem,
 )
-from comfy_opt.core.platform_schemas import RoleEndpoint
+from comfy_opt.core.platform_schemas import AnalystEndpoint
 from comfy_opt.evaluator import AnalystIdentity
 from comfy_opt.vision_analyst import (
     ChatVisionAnalyst,
@@ -54,7 +54,7 @@ class Harness:
         self.image.write_bytes(png_bytes())
         self.sleeps: list[float] = []
         self.analyst = ChatVisionAnalyst(
-            RoleEndpoint(base_url=URL, model=MODEL, api_key_env=KEY_ENV),
+            AnalystEndpoint(base_url=URL, model=MODEL, api_key_env=KEY_ENV),
             KEY,
             client=endpoint.client(120.0),
             sleep=self.sleeps.append,

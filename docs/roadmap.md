@@ -5,7 +5,7 @@ As of 18 December 2026, the next image milestone is a directed edit that renders
 ## Current work
 
 - **Merged.** [Feasibility](../spike-results/feasibility.md), [UI import and goal setup](stories/import-and-goal/story.md), [standalone execution](stories/walking-skeleton/story.md) and [image evaluation](stories/evaluator-pipeline/story.md) established the imported workflow path, replicas, output checks and rescoring. Previous live checks do not establish acceptance for the SDK pairing.
-- **In review.** [SDK integration #135](https://github.com/Rakurai/comfy-opt/pull/135) uses the released Optimus run history correction. Offline checks cover explicit seed reporting, standalone unjudged output, frozen and bound edit checks, repair and measured ancestry. Its editable scope is template and surfaces. Assembly still loads a goal and evaluation finalizes the results manifest. Keep release held for [evidence retention](https://github.com/Rakurai/comfy-opt/issues/126#issuecomment-7844929738) and separately approved operator checks (#46, #55 and the bounded SDK proof associated with #65). Track ambiguous timeout diagnostics separately.
+- **Verified for release.** [SDK integration #135](https://github.com/Rakurai/comfy-opt/pull/135) uses the released Optimus history and evidence corrections. The [recorded checks](stories/sdk-port/plan.md) cover seed discovery, unjudged evaluation, protected edits, repair, retained output and a measured experiment with a real local analyst and SDK optimizer. Editing still covers the template and surfaces. Assembly still reads a goal and the evaluator finalizes the results manifest. The earlier operator task #65 remains separate. Track ambiguous timeout diagnostics separately.
 
 ## Proposed sequence for MVP2
 

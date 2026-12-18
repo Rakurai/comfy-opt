@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "comfy-opt"
 version = "0.1.0"
 description = "Optimus platform adapter and workflow-shape CLI for ComfyUI workflows"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "clo",
     "typer>=0.16",
@@ -24,7 +24,7 @@ comfy-opt = "comfy_opt.cli:app"
 comfy-opt = "comfy_opt.adapter:ComfyOptPlatformAdapter"
 
 [tool.uv.sources]
-clo = { git = "https://github.com/Rakurai/optimus.git", rev = "3e068cc14efd8db13ba055ae8f325d2498087e5f" }
+clo = { git = "https://github.com/Rakurai/optimus.git", rev = "1a5e41ee5343a60832defc7808204fe97edb515b" }
 
 [dependency-groups]
 dev = [
