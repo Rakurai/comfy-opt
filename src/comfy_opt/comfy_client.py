@@ -641,7 +641,36 @@ def _parse_exact_entry(text: str, node_type: str) -> NodeSpec | None:
             if name not in definitions:
                 raise _unrecognized(node_type, f"input_order names unknown input {name!r}")
             inputs.append(_input_spec(node_type, name, definitions[name]))
-    return NodeSpec(class_type=node_type, inputs=tuple(inputs))
+    return NodeSpec(
+        class_type=node_type,
+        inputs=tuple(inputs),
+        outputs=_output_types(entry.get("output")),
+        description=_text(entry.get("description")),
+    )
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _output_types(declared: Any) -> tuple[str, ...]:
+    """Output port types in slot order; a sparse or malformed `output` declares none."""
+    if isinstance(declared, list) and all(isinstance(t, str) for t in declared):
+        return tuple(declared)
+    return ()
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _choices(kind_type: Any, options: dict[str, Any]) -> tuple[str, ...] | None:
+    declared = kind_type if isinstance(kind_type, list) else options.get("options")
+    if isinstance(declared, list) and all(isinstance(c, str) for c in declared):
+        return tuple(declared)
+    return None
 
 
 def _input_spec(node_type: str, name: str, definition: Any) -> InputSpec:
@@ -654,10 +683,20 @@ def _input_spec(node_type: str, name: str, definition: Any) -> InputSpec:
     is_widget = (isinstance(kind_type, list) or kind_type in _WIDGET_TYPES) and not options.get(
         "forceInput", False
     )
+    port_type = "COMBO" if isinstance(kind_type, list) else kind_type
+    if not isinstance(port_type, str):
+        port_type = None
+    description = _text(options.get("tooltip"))
     if not is_widget:
-        return InputSpec(name=name, kind="link")
+        return InputSpec(name=name, kind="link", type=port_type, description=description)
     return InputSpec(
         name=name,
         kind="widget",
         control_after_generate=bool(options.get("control_after_generate", False)),
+        type=port_type,
+        default=options.get("default"),
+        minimum=_number(options.get("min")),
+        maximum=_number(options.get("max")),
+        choices=_choices(kind_type, options),
+        description=description,
     )

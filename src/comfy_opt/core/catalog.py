@@ -24,6 +24,7 @@ class InputSpec(BaseModel):
     minimum: float | None = None
     maximum: float | None = None
     choices: tuple[str, ...] | None = None
+    description: str | None = None
 
 
 class NodeSpec(BaseModel):
@@ -32,6 +33,7 @@ class NodeSpec(BaseModel):
     class_type: str
     inputs: tuple[InputSpec, ...]
     outputs: tuple[str, ...] = ()
+    description: str | None = None
 
 
 class NodeCatalog(BaseModel):
