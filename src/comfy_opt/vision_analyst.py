@@ -29,7 +29,7 @@ from comfy_opt.core.analysis import (
     parse_critique,
     response_schema,
 )
-from comfy_opt.core.platform_schemas import RoleEndpoint
+from comfy_opt.core.platform_schemas import AnalystEndpoint
 from comfy_opt.evaluator import AnalystIdentity
 
 PROMPT_VERSION = "analyst-1"
@@ -85,7 +85,7 @@ class ChatVisionAnalyst:
 
     def __init__(
         self,
-        endpoint: RoleEndpoint,
+        endpoint: AnalystEndpoint,
         api_key: str,
         *,
         client: httpx.Client,

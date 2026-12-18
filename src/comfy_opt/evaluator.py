@@ -120,7 +120,7 @@ def evaluate_run(
     """
     goal = load_goal(target)
     axes = goal.axes
-    run = RunDirectory.open(Path(evidence.run_dir))
+    run = RunDirectory.open(Path(evidence.run_dir), evidence.execution)
     comparable = evidence.comparable
     skipped = analyst if isinstance(analyst, AnalystSkipped) else None
     identity = NO_ANALYST if isinstance(analyst, AnalystSkipped) else analyst.identity
@@ -189,6 +189,7 @@ def evaluate_run(
         analyst_skipped=skipped,
         checks=_aggregate_checks(specs, replicas),
         source_run=evidence.source_run,
+        execution=evidence.execution,
     )
     run.write_manifest(manifest)
     run.write_status(manifest.state, failure)

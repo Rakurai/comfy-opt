@@ -4,6 +4,7 @@ from typing import Any
 
 ERROR_CODES = frozenset(
     {
+        "analyst_not_configured",
         "api_format_rejected",
         "catalog_unrecognized",
         "catalog_unresolved",
@@ -23,7 +24,6 @@ ERROR_CODES = frozenset(
         "invalid_workflow",
         "not_an_experiment_target",
         "output_not_ignored",
-        "role_endpoints_missing",
         "run_id_reused",
         "run_timeout",
         "source_not_found",

@@ -15,6 +15,7 @@ A user can preserve an original ComfyUI workflow, inspect its editable inputs an
 - **Pins and freezes.** Inputs are tunable by default. A goal pin supplies the value even for a frozen input. Policy records freezes by node and input key.
 - **Reference bindings.** A bindings file maps each declared input slot to a reference image and an operator-supplied purpose. Loading reports a slot with no binding, a binding for an undeclared slot, and a missing image file.
 - **Checks at import.** Report goal, template, surface, primary metric and input reference findings alongside the written target. Drivers inspect findings even on successful exit.
+- **Seed inputs at import.** Report each editable seed input of the converted template as a `node_id` and `key` pair (`seed_inputs`), so a driver can pin them all.
 
 ## Acceptance criteria
 

@@ -27,7 +27,7 @@ from tests.support.checks import add_node
 from tests.support.fakes import Connector
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
-from tests.support.standalone import evaluated, use
+from tests.support.standalone import evaluate, evaluated, use
 
 runner = CliRunner()
 
@@ -96,11 +96,18 @@ def render(
     *,
     run_id: str = "render-1",
     endpoint: FakeAnalystEndpoint | None = None,
+    fails: bool = False,
 ) -> Path:
-    """Run `clo evaluate` once under `run_id` and return the run directory it left."""
+    """Run `clo evaluate` once under `run_id` and return the run directory it left.
+
+    With `fails`, the evaluation is expected to exit 1 (an analyst that broke down) and the run
+    directory is the one under the default output root."""
     monkeypatch.setenv("COMFY_OPT_RUN_ID", run_id)
     use(monkeypatch, source if source is not None else two_images())
     configure_analyst(target, monkeypatch, endpoint if endpoint is not None else source_endpoint())
+    if fails:
+        assert evaluate(target).exit_code == 1
+        return target / "output" / "evaluations" / run_id
     evaluation, _ = evaluated(target)
     return Path(evaluation["details"]["run_dir"])
 

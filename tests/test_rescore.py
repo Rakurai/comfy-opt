@@ -16,6 +16,7 @@ import pytest
 
 from comfy_opt.core.run_files import validate_run_id
 from comfy_opt.core.run_record import ResultsManifest
+from tests.support.analyst_endpoint import ANALYST_KEY_ENV as LOCAL_KEY_ENV
 from tests.support.analyst_endpoint import (
     FakeAnalystEndpoint,
     configure_analyst,
@@ -28,7 +29,6 @@ from tests.support.checks import (
     write_goal,
 )
 from tests.support.goals import axis
-from tests.support.optimize import LOCAL_KEY_ENV
 from tests.support.rescore import (
     edit_manifest,
     manifest_of,
@@ -280,7 +280,7 @@ def test_a_run_whose_analyst_was_down_is_scored_by_a_later_rescore(
 ) -> None:
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
     down = FakeAnalystEndpoint(replies=["unreachable"] * 6)
-    source = render(target, monkeypatch, endpoint=down)
+    source = render(target, monkeypatch, endpoint=down, fails=True)
     assert manifest_of(source)["state"] == "failed"
     before = tree(source)
 
@@ -367,7 +367,7 @@ def test_rescore_needs_the_analyst_endpoint_and_claims_nothing_without_it(
 
     result = rescore(target, source, monkeypatch, run_id="rescored-1")
 
-    refused(result, "role_endpoints_missing")
+    refused(result, "analyst_not_configured")
     assert run_names(target) == ["render-1"]
     assert tree(source) == before
 

@@ -2,9 +2,11 @@
 
 Optimus's `clo evaluate` calls the adapter's `run` and then `evaluate` on the target's current
 state; it passes no output directory and no run identity. comfy-opt therefore mints a run id (or
-takes one the consumer supplies in `COMFY_OPT_RUN_ID`), claims `<output_root>/evaluations/<id>`,
-and reports the id in the evaluation's `details`. The output root is `platform_config.output_root`
-and defaults to the target's gitignored `output/`.
+takes one the consumer supplies in `COMFY_OPT_RUN_ID`, which the manifest declares for the
+standalone runner), claims `<output_root>/evaluations/<id>`, and reports the id in the
+evaluation's `details`. A run that cannot execute ends in optimus's `PLATFORM_FAILED` or
+`RUN_FAILED` error, and the adapter's own message makes the cause clear. The output root is
+`platform_config.output_root` and defaults to the target's gitignored `output/`.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from typing import Any
 import pytest
 
 from comfy_opt.comfy_client import ComfyUnreachableError
-from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
+from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.platform_schemas import PlatformConfig
 from tests.support.adapter import make_adapter, optimus_context
 from tests.support.analyst_endpoint import FakeAnalystEndpoint, configure_analyst
@@ -99,10 +101,10 @@ def test_a_reused_id_is_refused_the_second_time_and_the_first_run_is_untouched(
 
     again = evaluate(target)
 
-    assert again.exit_code != 0
-    assert isinstance(again.exception, ComfyOptError)
-    assert again.exception.code == "run_id_reused"
-    assert "run_id_reused" in ERROR_CODES
+    assert again.exit_code == 1
+    error = json.loads(again.stderr)
+    assert error["code"] == "PLATFORM_FAILED"
+    assert "'once'" in error["message"] and "in use" in error["message"]
     assert {p.name: p.read_bytes() for p in run_dir.iterdir() if p.is_file()} == before
     assert len(source.submitted) == DEFAULT_REPLICAS
 
@@ -116,13 +118,15 @@ def test_a_malformed_supplied_id_is_refused_before_anything_is_written(
 
     result = evaluate(target)
 
-    assert isinstance(result.exception, ComfyOptError)
-    assert result.exception.code == "invalid_run_id"
+    assert result.exit_code == 1
+    error = json.loads(result.stderr)
+    assert error["code"] == "PLATFORM_FAILED"
+    assert "run id" in error["message"].lower() and "../escape" in error["message"]
     assert not (target / "output").exists()
     assert source.calls == []
 
 
-def test_a_graph_comfyui_rejects_ends_failed_with_the_phase_and_no_scores(
+def test_a_graph_comfyui_rejects_ends_failed_with_the_phase_and_retains_no_image(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMFY_OPT_RUN_ID", "rejected")
@@ -131,18 +135,13 @@ def test_a_graph_comfyui_rejects_ends_failed_with_the_phase_and_no_scores(
 
     result = evaluate(target)
 
-    assert result.exit_code == 0, result.output
-    evaluation = json.loads(result.stdout)
-    assert evaluation["aggregate_metrics"] == {}
-    assert evaluation["details"]["failure"]["phase"] == "submit"
+    assert result.exit_code == 1
+    assert json.loads(result.stderr)["code"] == "RUN_FAILED"
     run_dir = target / "output" / "evaluations" / "rejected"
     status = json.loads((run_dir / "status.json").read_text())
     assert status["state"] == "failed"
     assert status["failure"]["phase"] == "submit"
-    manifest = json.loads((run_dir / "manifest.json").read_text())
-    assert manifest["state"] == "failed"
-    [output] = manifest["replicas"][0]["outputs"]
-    assert (output["status"], output["scores"], output["file"]) == ("missing", None, None)
+    assert not list((run_dir / "outputs").rglob("*.png"))
 
 
 def test_an_unreachable_comfyui_fails_the_run_before_submission_with_a_clear_error(
@@ -154,9 +153,10 @@ def test_an_unreachable_comfyui_fails_the_run_before_submission_with_a_clear_err
 
     result = evaluate(target)
 
-    assert result.exit_code != 0
-    assert isinstance(result.exception, ComfyUnreachableError)
-    assert result.exception.code == "comfy_unreachable"
+    assert result.exit_code == 1
+    error = json.loads(result.stderr)
+    assert error["code"] == "PLATFORM_FAILED"
+    assert "unreachable" in error["message"].lower() and "localhost:8188" in error["message"]
     assert source.submitted == []
     status = json.loads((target / "output" / "evaluations" / "down" / "status.json").read_text())
     assert status["state"] == "failed"
