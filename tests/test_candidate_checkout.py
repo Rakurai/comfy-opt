@@ -1,17 +1,19 @@
 """Writing a reviewed control change into a disposable candidate checkout of the project.
 
-The production operation, `write_change`, writes into a checkout its caller supplies. The
-`candidate_checkout` fixture below plays that caller as the engine does: it creates the detached
-checkout with the installed Git lifecycle, issues the actual Git difference and discards the
-checkout. The tests assert what an operator or a scripted search can observe in Git and in the
+The production operation, `write_change`, writes into a checkout its caller supplies, before and
+without any discovery: it judges only what the files and the caller's grant can show, and the
+catalog's judgement comes afterwards from preparing the written checkout. The `candidate_checkout`
+fixture below plays the engine as the caller: it creates the detached checkout with the installed
+Git lifecycle, writes, issues the actual Git difference, prepares the written checkout once and
+discards it. The tests assert what an operator or a scripted search can observe in Git and in the
 files.
 """
 
 from __future__ import annotations
 
 import copy
+import socket
 import subprocess
-import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,13 +21,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.core.git_ops import worktree_context
 
 from comfy_opt.change import Candidate, SetControl, prepare_change
-from comfy_opt.control_files import write_change
 from comfy_opt.core.assembler import assemble_with_pins
 from comfy_opt.directed_run import approve, materialize
 from tests.support.checks import write_goal
+from tests.support.detached import detached, write_literal
 from tests.support.directed import (
     recorded_target,
     source_with_image_loader,
@@ -33,7 +34,7 @@ from tests.support.directed import (
     use_available_checkpoint,
 )
 from tests.support.execution import APPROVED_SEED, SCOPE, TINT, Driver, Ids
-from tests.support.proposals import commit_parent, freeze, set_surface
+from tests.support.proposals import commit_parent, freeze, mentions, set_surface
 from tests.support.recorded import recorded_source
 from tests.support.targets import git, load_yaml
 
@@ -46,7 +47,10 @@ CFG_7 = SetControl(node_id="3", key="cfg", value=7)
 class Made:
     checkout: Path
     diff: str
+    objections: tuple[str, ...]
+    """What the offline write objected to; none means the checkout's files hold the edits."""
     candidate: Candidate
+    """The written checkout as prepared afterwards, with the catalog's judgement."""
 
 
 @contextmanager
@@ -55,16 +59,23 @@ def candidate_checkout(
 ) -> Iterator[Made]:
     """A detached checkout of `target`'s committed version holding `request`'s edits as files.
 
-    `before` first changes the checkout's files, as an engine's earlier edits would.
+    `before` first changes the checkout's files, as an engine's earlier edits would. `source`
+    is asked only after the write, once, to prepare the written checkout.
     """
-    with worktree_context(target, "HEAD", f"candidate-{uuid.uuid4().hex[:8]}") as checkout:
+    with detached(target) as checkout:
         if before is not None:
             before(checkout)
-        candidate = write_change(checkout, source, **request)
+        objections = write_literal(checkout, **request)
         diff = subprocess.run(
             ["git", "-C", str(checkout), "diff", "HEAD"], capture_output=True, text=True, check=True
         ).stdout
-        yield Made(checkout, diff, candidate)
+        candidate = prepare_change(
+            checkout,
+            source,
+            scope=request["scope"],
+            platform_policy=request.get("platform_policy"),
+        )
+        yield Made(checkout, diff, objections, candidate)
 
 
 @pytest.fixture
@@ -257,8 +268,7 @@ def test_a_request_the_preparation_objects_to_writes_nothing(
     before = settled(project)
 
     with candidate_checkout(project, source, **asked) as made:
-        assert made.candidate.objections == objected
-        assert not made.candidate.ready
+        assert made.objections == objected  # the one validation, judged before any discovery
         assert made.diff == ""
         assert git(made.checkout, "status", "--porcelain") == ""  # no file carries any edit
 
@@ -271,9 +281,74 @@ def test_one_invalid_edit_withholds_a_valid_edit_in_the_same_request(project: Pa
     with candidate_checkout(
         project, recorded_source(), scope=scope("3", "8"), edits=[CFG_7, link]
     ) as made:
-        assert made.candidate.objections
+        assert made.objections
         assert made.diff == ""
         assert assemble_with_pins(made.checkout, ()) == assemble_with_pins(project, ())
+
+
+@pytest.mark.parametrize(
+    ("arrange", "conflict", "granted", "named"),
+    [
+        pytest.param(
+            pin_cfg, SetControl(node_id="3", key="cfg", value=2), ("3",), ("3", "cfg", "pinned"),
+            id="pin",
+        ),
+        pytest.param(
+            bind_an_image, SetControl(node_id="10", key="image", value="other.png"), ("3", "10"),
+            ("10", "image", "bound"), id="bound_value",
+        ),
+    ],
+)
+def test_a_conflicting_pin_or_bound_value_names_its_input_and_no_part_of_the_request_is_applied(
+    project: Path,
+    arrange: Callable[[Path], None],
+    conflict: SetControl,
+    granted: tuple[str, ...],
+    named: tuple[str, ...],
+) -> None:
+    arrange(project)
+    steps = SetControl(node_id="3", key="steps", value=30)
+
+    with candidate_checkout(
+        project, source_with_image_loader(), scope=scope(*granted), edits=[steps, conflict]
+    ) as made:
+        assert mentions(made.objections, *named)
+        assert made.diff == ""
+        assert git(made.checkout, "status", "--porcelain") == ""
+        assert load_yaml(made.checkout / "surfaces" / "sampler.yaml")["3"]["steps"] == 20
+
+
+# Before and without discovery
+
+
+def test_a_literal_change_is_written_without_any_discovery_or_service_call(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: Any, **__: Any) -> None:
+        raise AssertionError("writing a literal change reached for a service")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+    with detached(project) as checkout:
+        assert write_literal(checkout, scope=scope("3"), edits=[CFG_7]) == ()
+        assert changed_lines(git(checkout, "diff", "HEAD")) == ["-  cfg: 8", "+  cfg: 7"]
+
+
+def test_a_value_only_the_catalog_can_judge_is_written_and_the_caller_may_decline_it(
+    project: Path,
+) -> None:
+    before = settled(project)
+    below_range = SetControl(node_id="3", key="steps", value=0)
+
+    with candidate_checkout(
+        project, recorded_source(), scope=scope("3"), edits=[below_range]
+    ) as made:
+        assert made.objections == ()
+        assert changed_lines(made.diff) == ["-  steps: 20", "+  steps: 0"]
+        assert mentions(made.candidate.objections, "3", "steps", "range")
+        assert not made.candidate.ready
+
+    assert settled(project) == before
 
 
 # A setting another file overrides
@@ -337,7 +412,7 @@ def test_an_edit_that_cannot_be_made_in_place_is_refused_before_any_file_is_writ
     with candidate_checkout(
         project, recorded_source(), scope=scope("3", "9"), edits=[prefix, CFG_7]
     ) as made:
-        assert made.candidate.objections
+        assert made.objections
         assert made.diff == ""
 
 
@@ -381,7 +456,7 @@ def test_a_request_that_agrees_with_a_pin_leaves_the_editable_value_alone_outsid
     with candidate_checkout(
         project, recorded_source(), scope=scope("3"), edits=[conflicting]
     ) as made:
-        assert made.candidate.objections
+        assert made.objections
         assert made.diff == ""
 
 
