@@ -381,6 +381,12 @@ def _insert(graph: ApiWorkflow, insertion: Insertion, catalog: NodeCatalog) -> l
         return [f"Node {insertion.node_id} already exists; choose an unused node id."]
     if not is_connection(current):
         return [f"Node {consumer} has no connection {key} to insert on; choose an existing one."]
+    for name, value in insertion.values.items():
+        if name == insertion.input or is_connection(value):
+            return [
+                f"Input {name} of new node {insertion.node_id} takes the connection being "
+                "inserted on, not a chosen value; leave connections out of the values."
+            ]
     spec = catalog.nodes.get(insertion.class_type)
     chosen = copy.deepcopy(dict(insertion.values))
     inputs: dict[str, Any] = {insertion.input: list(current), **chosen}

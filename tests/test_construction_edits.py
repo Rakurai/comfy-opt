@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from comfy_opt.construction import Choices, Draft, Operation, construct
+from comfy_opt.construction import (
+    Choices,
+    Draft,
+    Edit,
+    Insertion,
+    Operation,
+    construct,
+    restructure,
+)
+from comfy_opt.core.bindings import Bindings
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from tests.support.construction import image_catalog
 from tests.support.fakes import FakeCatalogSource
@@ -110,3 +119,30 @@ def test_a_float_for_an_unbounded_int_is_objected_to() -> None:
 
     assert [(o.operation, o.input) for o in draft.objections if o.operation] == [("Steps", "count")]
     assert mentions([draft.objections[0].message], "INT")
+
+
+def test_a_value_cannot_clobber_the_connection_an_insertion_reads() -> None:
+    graph = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
+        "2": {"class_type": "LoadImage", "inputs": {"image": "b.png"}},
+        "3": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}},
+    }
+    tint = Insertion(
+        node_id="4",
+        class_type="LayerColor: ColorBalance",
+        on=("3", "images"),
+        input="image",
+        values={"image": ["2", 0]},
+    )
+
+    result = restructure(
+        graph,
+        Edit(insertions=(tint,)),
+        slots=(),
+        bindings=Bindings(entries=()),
+        catalog=image_catalog().node_catalog({"LoadImage", "SaveImage"}),
+        scope={"3", "4"},
+    )
+
+    assert mentions(result.objections, "4")
+    assert result.graph == graph
