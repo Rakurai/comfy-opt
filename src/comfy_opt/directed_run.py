@@ -631,8 +631,7 @@ def _recover(
         outputs, failure, unfinished = collect_outputs(source, run, 0, record.prompt_id, expected)
         if unfinished:
             partial = record.model_copy(update={"outputs": outputs, "failure": failure})
-            run.write_record(RECORD_FILE, partial)
-            return partial
+            return _record_unless_settled(run, partial)
     done = record.model_copy(
         update={
             "phase": "failed" if failure else "completed",
@@ -640,8 +639,17 @@ def _recover(
             "outputs": outputs,
         }
     )
-    run.write_record(RECORD_FILE, done)
-    return done
+    return _record_unless_settled(run, done)
+
+
+def _record_unless_settled(run: RunDirectory, record: _Attempt) -> _Attempt:
+    """Write `record` unless another observer settled the attempt meanwhile; that record stands
+    and is returned, so a slower recovery never replaces a finished one."""
+    current = _read(run, record.operation_id, record.iteration_id, record.attempt_id)
+    if current.phase != "acknowledged":
+        return current
+    run.write_record(RECORD_FILE, record)
+    return record
 
 
 def _result(run: RunDirectory, record: _Attempt, store: Path) -> Result:

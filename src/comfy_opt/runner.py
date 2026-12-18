@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
+import shutil
+import tempfile
 import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -373,8 +376,17 @@ def collect_outputs(
 def _retain(
     source: RunSource, run: RunDirectory, replica: int, ref: OutputRef, index: int
 ) -> OutputEvidence:
-    saved = source.fetch_output(ref, run.output_dir(replica, ref.node_id, index))
-    probe = probe_image(saved)
+    # Each fetch lands in a directory of its own and is inspected there, so a second fetch of the
+    # same output cannot truncate the bytes under inspection; only whole bytes replace the file.
+    directory = run.output_dir(replica, ref.node_id, index)
+    staging = Path(tempfile.mkdtemp(prefix=".fetch-", dir=directory))
+    try:
+        staged = source.fetch_output(ref, staging)
+        probe = probe_image(staged)
+        saved = directory / staged.name
+        os.replace(staged, saved)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return OutputEvidence(
         node_id=ref.node_id,
         output_index=index,

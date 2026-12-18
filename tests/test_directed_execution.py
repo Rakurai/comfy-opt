@@ -9,6 +9,7 @@ place that names them.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -21,13 +22,16 @@ from typing import Any
 import pytest
 
 from comfy_opt.change import SetControl
+from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.assembler import assemble_target, graph_sha256
+from comfy_opt.core.media import probe_image
 from tests.support.execution import (
     REFERENCE_BYTES,
     TINT,
     Driver,
     Enqueue,
     Ids,
+    Interrupted,
     ScriptedComfy,
     product,
 )
@@ -528,3 +532,76 @@ def test_a_goal_free_target_runs_once_with_nothing_to_upload(tmp_path: Path) -> 
     assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
     assert [s.status for s in seen.slots] == ["verified"]
     assert seen.seeds == ({"3.seed": 42},)
+
+
+# Two observers recovering one accepted job
+
+OVERLAP_IDS = Ids()
+
+
+class OverlappingComfy(ScriptedComfy):
+    """A scripted service that lets a second observer act at a scripted point of the first one's
+    recovery, so the overlap needs no threads and no timing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.before_fetch: Callable[[], None] | None = None
+        self.midway = False
+
+    def fetch_output(self, ref: Any, dest_dir: Path) -> Path:
+        if self.midway:  # a writer that has truncated its file and goes no further
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            (dest_dir / ref.filename).write_bytes(b"")
+            raise Interrupted
+        hook, self.before_fetch = self.before_fetch, None
+        if hook is not None:
+            hook()
+        return super().fetch_output(ref, dest_dir)
+
+
+def test_a_second_writer_midway_never_makes_the_first_inspection_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = OverlappingComfy()
+    driver = Driver(tmp_path, service)
+    service.die_on_first_await = True
+    driver.run()  # acknowledged, then the process died
+
+    def competing_writer(path: Path) -> Any:
+        if service.midway is False:
+            service.midway = True
+            with contextlib.suppress(Interrupted):
+                driver.reopen()
+            service.midway = False
+        return probe_image(path)
+
+    monkeypatch.setattr("comfy_opt.runner.probe_image", competing_writer)
+
+    first = driver.reopen()
+    after = driver.reopen(with_service=False)
+
+    assert first.state == after.state == "completed"
+    assert [s.status for s in after.slots] == ["verified"]
+    assert driver.service.enqueue_calls == 1
+
+
+def test_a_recovery_that_falls_behind_a_completed_one_leaves_its_record_alone(
+    tmp_path: Path,
+) -> None:
+    service = OverlappingComfy()
+    driver = Driver(tmp_path, service)
+    service.die_on_first_await = True
+    driver.run()
+
+    def other_observer_finishes() -> None:
+        driver.reopen()
+        raise ComfyUnreachableError("the connection dropped")
+
+    service.before_fetch = other_observer_finishes
+    driver.reopen()
+    after = driver.reopen(with_service=False)
+
+    assert after.state == "completed"
+    assert [s.status for s in after.slots] == ["verified"]
+    assert driver.service.enqueue_calls == 1
+
