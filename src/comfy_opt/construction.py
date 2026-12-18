@@ -47,10 +47,10 @@ class Choices:
 
 @dataclass(frozen=True)
 class Objection:
-    """A choice the catalog cannot honor: the operation (`""` for the draft as a whole) and input
+    """A choice the catalog cannot honor: the operation (`None` for the draft as a whole) and input
     it concerns, if any, and what to change."""
 
-    operation: str
+    operation: str | None
     input: str | None
     message: str
 
@@ -142,6 +142,7 @@ def construct(choices: Choices, source: CatalogSource) -> Draft:
     produces.update({op.name: _first_output(catalog, op.class_type) for op in choices.operations})
     graph: ApiWorkflow = {ids[role]: {"class_type": loader, "inputs": {}} for role in choices.roles}
     objections: list[Objection] = []
+    links: dict[str, dict[str, str]] = {}
     unresolved: list[Unresolved] = []
     for op in choices.operations:
         spec = catalog.nodes.get(op.class_type)
@@ -161,6 +162,7 @@ def construct(choices: Choices, source: CatalogSource) -> Draft:
                 object_to(name, f"{op.class_type!r} has no input {name!r} to connect")
             else:
                 inputs[name] = [ids[reference], 0]
+                links.setdefault(op.name, {})[name] = reference
                 source_type = produces[reference]
                 if fact and fact.type and source_type and fact.type != source_type:
                     object_to(
@@ -186,11 +188,17 @@ def construct(choices: Choices, source: CatalogSource) -> Draft:
                 unresolved.append(Unresolved(op.name, fact.name))
         graph[ids[op.name]] = {"class_type": op.class_type, "inputs": inputs}
 
+    for op_name, op_links in links.items():
+        for name, reference in op_links.items():
+            if op_name in _upstream(links, reference):
+                message = f"{name!r} connects to {reference!r}, which leads back to {op_name!r}"
+                objections.append(Objection(op_name, name, f"{message}; connect an earlier node"))
+
     slots = tuple(InputSlot(name=role, node_id=ids[role]) for role in choices.roles)
     inspection = inspect_graph(graph, _Fetched(catalog), revision="draft")
     if not inspection.outputs:
         objections.append(
-            Objection("", None, "no operation is an image output, so a render retains nothing")
+            Objection(None, None, "no operation is an image output, so a render retains nothing")
         )
     return Draft(
         choices=choices,
@@ -212,18 +220,35 @@ def _first_output(catalog: NodeCatalog, class_type: str) -> str | None:
     return spec.outputs[0] if spec and spec.outputs else None
 
 
+def _upstream(links: Mapping[str, Mapping[str, str]], start: str) -> set[str]:
+    """`start` and every operation it connects to, directly or through others."""
+    found: set[str] = set()
+    pending = [start]
+    while pending:
+        name = pending.pop()
+        if name not in found:
+            found.add(name)
+            pending.extend(links.get(name, {}).values())
+    return found
+
+
+_NUMERIC_TYPES: Mapping[str, tuple[type, ...]] = {"INT": (int,), "FLOAT": (int, float)}
+
+
 def _outside_catalog(fact: InputSpec, value: Any) -> str | None:
-    """What is wrong with `value` for `fact`'s choices or bounds, or `None`."""
+    """What is wrong with `value` for `fact`'s type, choices or bounds, or `None`."""
     if fact.choices is not None and value not in fact.choices:
         return f"= {value!r} is not a choice; use one of {', '.join(fact.choices)}"
+    numeric = fact.type in _NUMERIC_TYPES
+    is_number = isinstance(value, int | float) and not isinstance(value, bool)
+    if numeric and not (is_number and isinstance(value, _NUMERIC_TYPES[fact.type or ""])):
+        return f"= {value!r} is not {'an' if fact.type == 'INT' else 'a'} {fact.type} value"
     if fact.minimum is None and fact.maximum is None:
         return None
-    if not isinstance(value, int | float) or isinstance(value, bool):
-        within = False
-    else:
-        within = (fact.minimum is None or value >= fact.minimum) and (
-            fact.maximum is None or value <= fact.maximum
-        )
+    within = is_number and (
+        (fact.minimum is None or value >= fact.minimum)
+        and (fact.maximum is None or value <= fact.maximum)
+    )
     if within:
         return None
     return f"= {value!r} is outside the allowed {fact.minimum} to {fact.maximum}"
