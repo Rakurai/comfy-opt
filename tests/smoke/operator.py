@@ -83,6 +83,24 @@ def pin_seeds(target: Path, seed_inputs: list[dict[str, str]], value: int = SEED
     update_platform_config(target, seed_replicas=1)
 
 
+PROOF_STOP_CONDITIONS = {
+    "max_iterations": 1,
+    "max_abandoned_iterations": 1,
+    "repair_attempts_cap": 0,
+    "check_retry_cap": 0,
+}
+"""The `stop_conditions` the bounded SDK proof sets in `clo/policy.yaml`. Zero is a real cap for the
+two retry settings, but `max_iterations: 0` means no limit in the installed loop, so it stays 1."""
+
+
+def bound_run(target: Path) -> None:
+    """Set the proof's `stop_conditions` in the policy, keeping every other setting."""
+    path = target / "clo" / "policy.yaml"
+    policy = yaml.safe_load(path.read_text())
+    policy["stop_conditions"] = {**policy.get("stop_conditions", {}), **PROOF_STOP_CONDITIONS}
+    path.write_text(yaml.safe_dump(policy, sort_keys=False))
+
+
 def read_json(path: Path) -> dict[str, Any]:
     document: dict[str, Any] = json.loads(path.read_text())
     return document
