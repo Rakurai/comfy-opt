@@ -18,7 +18,7 @@ import copy
 import hashlib
 import re
 import tempfile
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -274,7 +274,9 @@ def inspect_version(target: Path, source: CatalogSource) -> Inspection:
         frozen=base.freezes,
         pinned={(pin.node_id, pin.key) for pin in base.pins},
     )
-    blockers, inputs, purposes, _ = _images(target, base.slots, base.bindings)
+    blockers, inputs, purposes, _ = _images(
+        base.slots, base.bindings, _committed_finder(target)
+    )
     return inspection.model_copy(
         update={
             "blockers": (*inspection.blockers, *blockers),
@@ -374,15 +376,29 @@ def _describe(
     )
 
 
+_Find = Callable[[str, str], tuple[bytes, str] | None]
+"""The bytes and source path of a slot's bound image (slot name, bound path), or `None`."""
+
+
+def _committed_finder(
+    target: Path, project: Path | None = None, retained: Mapping[str, RetainedImage] | None = None
+) -> _Find:
+    return lambda slot, image: _image(target, image, project, (retained or {}).get(slot))
+
+
+def _working_finder(target: Path) -> _Find:
+    def find(_slot: str, image: str) -> tuple[bytes, str] | None:
+        content = _project_image(target, image)
+        return None if content is None else (content, image)
+
+    return find
+
+
 def _images(
-    target: Path,
-    slots: tuple[InputSlot, ...],
-    bindings: Bindings,
-    project: Path | None = None,
-    retained: Mapping[str, RetainedImage] | None = None,
+    slots: tuple[InputSlot, ...], bindings: Bindings, find: _Find
 ) -> tuple[list[Blocker], dict[str, str], dict[str, str], dict[str, tuple[bytes, str]]]:
     """Blockers for slots without a usable image, and the identity, purpose and bytes with their
-    source path of the others. See `_image` for where each slot's image may come from."""
+    source path of the others. `find` says where each slot's image comes from."""
     declared = {slot.name for slot in slots}
     for binding in bindings.entries:
         if binding.slot not in declared:
@@ -401,7 +417,7 @@ def _images(
         found = None
         if entry:
             purposes[slot.name] = entry.purpose
-            found = _image(target, entry.image, project, (retained or {}).get(slot.name))
+            found = find(slot.name, entry.image)
         if found is None:
             blockers.append(Blocker(kind="missing_image", node_id=slot.node_id, slot=slot.name))
         else:
@@ -479,7 +495,7 @@ def prepare_materialization(
     target: Path,
     source: CatalogSource,
     *,
-    scope: Collection[str],
+    scope: Collection[str] | None,
     platform_policy: Mapping[str, Any] | None = None,
     inputs: Mapping[str, str] | None = None,
     base: str | None = None,
@@ -494,6 +510,7 @@ def prepare_materialization(
     does, so `project`, the original project, supplies a bound image the candidate's base never
     held in Git, and `retained` selects, for a slot, a project-relative copy verified by digest.
     The binding and version are always the candidate's own, and a project file is only read.
+    A `scope` of `None` leaves the node grant to the caller, which compares the difference itself.
     """
     committed = _committed(target)
     found: list[str] = []
@@ -503,7 +520,7 @@ def prepare_materialization(
             "Prepare the change again."
         )
     image_blockers, current, _, contents = _images(
-        target, committed.slots, committed.bindings, project, retained
+        committed.slots, committed.bindings, _committed_finder(target, project, retained)
     )
     if inputs is not None:
         found.extend(
@@ -511,7 +528,9 @@ def prepare_materialization(
             for slot in sorted(inputs.keys() | current.keys())
             if inputs.get(slot) != current.get(slot)
         )
-    judged = _judge(target, committed, set(scope), platform_policy, edits, found)
+    judged = _judge(
+        target, committed, None if scope is None else set(scope), platform_policy, edits, found
+    )
     if not judged.loaded:
         unloaded = Candidate(
             base=committed.revision,
@@ -532,13 +551,53 @@ def prepare_materialization(
         objections=tuple(dict.fromkeys(found)),
         blockers=(*description.blockers, *image_blockers),
     )
-    entries = {entry.slot: entry.image for entry in committed.bindings.entries}
-    references = tuple(
+    references = _references(committed.slots, committed.bindings, contents)
+    return Prepared(candidate, graph, catalog, committed.pins, references, committed.pins_file)
+
+
+def _references(
+    slots: tuple[InputSlot, ...], bindings: Bindings, contents: Mapping[str, tuple[bytes, str]]
+) -> tuple[Reference, ...]:
+    entries = {entry.slot: entry.image for entry in bindings.entries}
+    return tuple(
         Reference(slot.name, slot.node_id, entries[slot.name], *contents[slot.name])
-        for slot in committed.slots
+        for slot in slots
         if slot.name in contents
     )
-    return Prepared(candidate, graph, catalog, committed.pins, references, committed.pins_file)
+
+
+@dataclass(frozen=True)
+class Working:
+    """The files of a directory judged as they stand, when no committed version is selected.
+
+    Nothing changed, so there is no difference. `graph`, `catalog`, `pins` and `references` are as
+    in `Prepared`; `objections` and `blockers` are what stops an execution of the files.
+    """
+
+    graph: ApiWorkflow
+    catalog: NodeCatalog | None
+    pins: tuple[PinnedInput, ...]
+    references: tuple[Reference, ...]
+    objections: tuple[str, ...]
+    blockers: tuple[Blocker, ...]
+
+
+def prepare_working_files(target: Path, source: CatalogSource) -> Working:
+    """Judge `target`'s files as they stand, reading no Git object: a fresh import with no commit
+    is as valid as any version. A bound image is the regular file of `target`'s `input/` directory.
+    A malformed file is an objection. Only `source`'s discovery is contacted, once."""
+    try:
+        declared = read_declarations(target)
+        graph = assemble_with_pins(target, declared.pins)
+        bindings = load_bindings(target)
+    except ComfyOptError as error:
+        return Working({}, None, (), (), (malformed_workflow(error),), ())
+    image_blockers, _, _, contents = _images(declared.slots, bindings, _working_finder(target))
+    catalog = _discover(graph, source)
+    found = [*_dangling(graph), *_negative_slots(graph)]
+    blockers = (*_describe(graph, catalog, "", (), ()).blockers, *image_blockers)
+    references = _references(declared.slots, bindings, contents)
+    return Working(graph, catalog, declared.pins, references, tuple(dict.fromkeys(found)), blockers)
 
 
 @dataclass(frozen=True)

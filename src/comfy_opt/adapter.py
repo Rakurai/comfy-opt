@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
@@ -26,10 +26,12 @@ from clo.adapters.base_adapter import (
     PlatformFailure,
     claim_output_leaf,
 )
+from clo.models.domain import Blocker, DomainPreparation, PreparationContext, Work
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
+from comfy_opt.core.catalog import CatalogSource
 from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
@@ -45,6 +47,7 @@ from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
+from comfy_opt.domain_prepare import Problem, plan_candidate, write_request
 from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.proposal_check import GUIDANCE, proposal_objections
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
@@ -64,6 +67,7 @@ class ComfySource(RunSource, Protocol):
 
 
 Connect = Callable[[str], AbstractContextManager[ComfySource]]
+CatalogConnect = Callable[[str], AbstractContextManager[CatalogSource]]
 
 
 def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
@@ -224,6 +228,61 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         """The failed run as phase, code and failed node with a fixed sentence. The recorded
         message and the log capture stay in the run's local records and are never released."""
         return describe_failure(_evidence(output).failure)
+
+
+class DirectedPreparation:
+    """The engine's preparation operations for a ComfyUI workflow: `apply_request` for a literal
+    change and `prepare` for any candidate. They run nothing. This class is not registered: the
+    platform offers neither until its execution does, so no caller meets a half-enabled platform.
+    `prepare` reads the node catalog once, from the `COMFYUI_URL` the manifest declares for the
+    scaffold probe; no other declared value reaches it."""
+
+    def __init__(self, connect: CatalogConnect | None = None) -> None:
+        self._connect: CatalogConnect = connect if connect is not None else connect_comfy
+
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
+        try:
+            problems = write_request(request, candidate_dir)
+        except ComfyOptError as error:
+            _LOG.warning("applying a request failed (%s)", safe_code(error.code))
+            raise PlatformFailure(
+                f"the request could not be applied ({safe_code(error.code)})"
+            ) from None
+        return _blockers(problems)
+
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
+        platform = PlatformConfig.model_validate(context.manifest.platform_config or {})
+        url = _url(platform, context.env)
+        try:
+            with self._connect(url) as source:
+                plan = plan_candidate(
+                    candidate_dir,
+                    source,
+                    project=context.project_dir,
+                    base=context.base_commit,
+                    platform_policy=context.platform_policy,
+                    configured_replicas=platform.seed_replicas,
+                )
+        except ComfyUnreachableError:
+            raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
+        except ComfyOptError as error:
+            _LOG.warning("preparation failed (%s)", safe_code(error.code))
+            raise PlatformFailure(f"preparation failed ({safe_code(error.code)})") from None
+        return DomainPreparation(
+            blockers=_blockers(plan.problems),
+            inputs=plan.inputs,
+            targets=list(plan.targets),
+            settings=plan.settings,
+            seed=plan.seed,
+            expected_work=Work(
+                submissions=plan.submissions, replicas=plan.replicas, outputs=plan.outputs
+            ),
+            facts=plan.facts,
+        )
+
+
+def _blockers(problems: Iterable[Problem]) -> list[Blocker]:
+    return [Blocker(code=problem.code, message=problem.message) for problem in problems]
 
 
 def _undeclared_analyst_key(config: PlatformConfig, manifest: Manifest) -> list[ValidationError]:
