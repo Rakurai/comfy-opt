@@ -2,6 +2,27 @@
 
 This document owns the meaning of comfy-opt's distinctive computations. Exact field shapes belong to the Pydantic models once they exist.
 
+## Planned execution identity and evidence
+
+An [iteration](../CONTEXT.md#planned-iteration-vocabulary) is independently inspectable even outside a search. Optimus links its actual starting version, request and origin, resulting version and exact difference, ancestry, resolved settings and inputs, execution outcome, media and optional measurements. An optimization run groups iterations with an objective, budget and decisions. When adapting an idea, distinguish the source result from the current version used as the edit base.
+
+| Event | Effect on history |
+| --- | --- |
+| Prepare a candidate or inspect an earlier result | No render. Show missing inputs and changes before authorization. |
+| Apply an edit, replace an input, draw a new seed or deliberately regenerate with identical settings | A new iteration and execution, even for an empty graph diff or identical output bytes. A successful directed Main rerun gets a distinct history entry. |
+| Reconnect to an operation or recover a receipt | Resume the same operation. No extra card, submission or publication. |
+| Request another assessment | Append a measurement or explicit gap to the selected execution. Preserve earlier assessments and the iteration count. |
+
+Optimus assigns durable operation, iteration and attempt identities. Record the operation before dispatch. Within an attempt, correlate each replica and enqueue request with the actual server prompt ID when acknowledged. Count requests separately from accepted jobs, attempts and measurements. A rejected request may have no server ID. A check that rejects before enqueue costs no submission. A lost acknowledgement leaves the submission unresolved. Reconcile it before any retry. Never infer a job from a directory, filename, seed or image hash.
+
+Retain the actual graph identity, resolved controls, input identities and digests, replica seeds, status, available diagnostics, output locations and hashes before requesting measurement. Keep failed attempts distinct from the successful one. A repair retains the experiment's seed plan. A fresh intentional rerun may reuse or redraw seeds. A missing local image after cloning does not erase the history.
+
+Each assessment identifies its execution, exact output, criteria and evaluator. Preserve earlier observations on rescore. Render failure, unscored success, unavailable judgment and a measured zero are distinct. A search needing a finite primary cannot proceed on a missing one. Warnings alone add no eligibility constraints. No evaluation fields are required to represent a runnable workflow.
+
+## Existing computation rules
+
+The sections below describe the existing target and evaluator. References to an iteration in a chain concern that search path.
+
 ## Surface configuration and tunability
 
 A surface configuration is the full set of values in the surface files at one point in the chain. Decomposition applies a link-versus-value rule: an input shaped as a node reference and slot index is a connection and is never surfaced; every other input is a value and is surfaced, so relevance is a user policy decision rather than a decomposition one. Each surfaced node lives in exactly one surface file.

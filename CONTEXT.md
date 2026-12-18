@@ -2,7 +2,13 @@
 
 An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the optimization loop; comfy-opt owns the ComfyUI-specific behavior behind the adapter seams: UI↔API translation, mechanical decomposition into surfaces, the plugin runner and plugin evaluator, and visual evaluation. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
 
+## Planned iteration vocabulary
+
+**Iteration** means one intentional execution recorded with its request, workflow versions and evidence. It can stand alone or belong to an optimization run. A **workflow version** describes reusable editable content. Many iterations can share it. A **measurement** describes an existing result and can be added later. See the [identity rules](docs/model.md#planned-execution-identity-and-evidence).
+
 ## Language
+
+The following chain terminology describes the existing implementation. The broader iteration meaning above applies to the planned operations.
 
 **Optimus chain**:
 A single linear sequence on one git branch, driven by `clo optimize`: a measured baseline, then experiments, each recorded as a measured result or an abandon marker. Optimus owns its vocabulary (experimenter conversation, attempt, check, repair turn, constraint, eligible, measured parent, abandon, halt, evidence reference); comfy-opt uses those terms as optimus's glossary defines them.
