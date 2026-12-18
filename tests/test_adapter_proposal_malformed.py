@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import datetime
 import shutil
 from pathlib import Path
 
 import pytest
 
 from tests.support.checks import edit_surface, fresh_target
-from tests.support.proposals import commit_parent, objections
+from tests.support.proposals import commit_parent, freeze, objections
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -75,6 +76,40 @@ def test_untrusted_node_ids_in_a_malformed_surface_are_not_echoed(target: Path) 
 
     assert len(found) == 1 and "surfaces/sampler.yaml" in found[0]
     assert SECRET not in found[0]
+
+
+def test_a_yaml_date_on_a_frozen_value_is_reported_as_malformed_without_content(
+    target: Path,
+) -> None:
+    freeze(target, ("3", "cfg"))
+    commit_parent(target)
+    proposed = datetime.date(2026, 1, 2)
+    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"cfg": proposed}))
+
+    found = objections(target)
+
+    assert len(found) == 1
+    assert "surfaces/sampler.yaml" in found[0] and "malformed" in found[0]
+    assert "2026" not in found[0]
+
+
+def _cyclic() -> list[object]:
+    loop: list[object] = []
+    loop.append(loop)
+    return loop
+
+
+@pytest.mark.parametrize("proposed", [float("nan"), float("inf"), _cyclic()], ids=str)
+def test_a_surface_value_outside_json_is_reported_as_malformed(
+    target: Path, proposed: object
+) -> None:
+    commit_parent(target)
+    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"cfg": proposed}))
+
+    found = objections(target)
+
+    assert len(found) == 1
+    assert "surfaces/sampler.yaml" in found[0] and "malformed" in found[0]
 
 
 def test_an_empty_freeze_set_still_permits_an_ordinary_edit(target: Path) -> None:
