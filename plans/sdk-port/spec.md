@@ -4,7 +4,7 @@ Requirements for the [image workflow story](../../docs/stories/sdk-port/story.md
 
 ## One optimizer
 
-Optimus owns the SDK conversation configured by `policy.optimizer`, the policy snapshot, allowed edits, execution budget, repair decisions and Git history. Use its platform interface directly. Give the experimenter ComfyUI guidance and deterministic feedback on invalid edits. Check frozen inputs against the parent, including edits through the template. Preserve goal pin precedence. Reject invalid changes before queueing and let Optimus direct correction in the same conversation.
+Optimus owns the SDK conversation configured by `policy.optimizer`, the policy snapshot, allowed edits, execution budget, repair decisions and Git history. Use its platform interface directly. Give the experimenter ComfyUI guidance and deterministic feedback on invalid edits. Check frozen inputs against the parent, including edits through the template. Preserve goal pin precedence. Reject an edit to a bound image input before rendering and explain that upload supplies the image. Keep the binding intact. Other inputs remain subject to their own rules. Reject invalid changes before queueing and let Optimus direct correction in the same conversation.
 
 Use one `goal.yaml`. Replace `platform_config.role_endpoints` with optional `platform_config.analyst` (base URL, model and API key environment variable). Remove the old settings, assumptions and fixtures in the same change. Do not translate earlier configurations or retain an alternate optimizer. Update installation instructions, generated targets and affected architecture and standards together.
 
