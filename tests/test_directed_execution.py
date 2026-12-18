@@ -596,3 +596,36 @@ def test_an_interrupted_recovery_does_not_hold_the_attempt_against_the_next_read
     assert later.state == after.state == "completed"
     assert [s.status for s in after.slots] == ["verified"]
     assert driver.service.enqueue_calls == 1
+
+
+def test_a_stale_reader_resumes_after_another_recovery_settled_and_neither_fetches_nor_overwrites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = FetchingComfy()
+    driver = Driver(tmp_path, service)
+    service.die_on_first_await = True
+    driver.run()
+    module = product()
+    real_recovering = module._recovering
+    settled: list[Seen] = []
+
+    def recovering_after_another_recovery(run: Any) -> Any:
+        # This reader has already read the pending record; another recovery finishes before it
+        # gets the hold, once, and then it proceeds.
+        monkeypatch.setattr(module, "_recovering", real_recovering)
+        settled.append(driver.reopen())
+        return real_recovering(run)
+
+    monkeypatch.setattr(module, "_recovering", recovering_after_another_recovery)
+
+    stale = driver.reopen()
+
+    (first,) = settled
+    (settled_slot,) = first.slots
+    (stale_slot,) = stale.slots
+    assert first.state == stale.state == "completed"
+    assert service.fetches == 1  # the stale reader did not fetch again
+    assert stale_slot.sha256 == settled_slot.sha256
+    assert stale_slot.path is not None and settled_slot.path is not None
+    assert stale_slot.path.read_bytes() == png_bytes(8, 4, (1, 0, 0))  # first fetch's bytes stand
+    assert driver.service.enqueue_calls == 1
