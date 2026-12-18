@@ -36,8 +36,8 @@ from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
-SECOND = Ids("op-1", "iter-2", "attempt-2")
-THIRD = Ids("op-1", "iter-3", "attempt-3")
+SECOND = Ids("op-2", "iter-2", "attempt-2")
+THIRD = Ids("op-3", "iter-3", "attempt-3")
 
 
 def sha256(data: bytes) -> str:
@@ -218,6 +218,7 @@ def test_a_job_the_server_no_longer_knows_is_uncertain_and_not_run_again(
 
 def test_the_evidence_reopens_with_no_checkout_server_or_evaluator(tmp_path: Path) -> None:
     driver = Driver(tmp_path)
+    head = git(driver.target, "rev-parse", "HEAD")
     ran = driver.run()
     job = driver.service.accepted[0]
     rendered = driver.service.rendered(job.prompt_id)
@@ -231,7 +232,8 @@ def test_the_evidence_reopens_with_no_checkout_server_or_evaluator(tmp_path: Pat
     )
     assert seen.prompt_id == job.prompt_id == ran.prompt_id
     assert seen.graph_sha256 == graph_sha256(job.graph)
-    assert seen.controls["20.strength"] == 0.15
+    assert seen.controls == {"20.strength": 0.15}
+    assert seen.base == head and seen.candidate
     assert seen.inputs == {"subject": sha256(REFERENCE_BYTES)}
     assert seen.seeds == ({"3.seed": 42},)
     (slot,) = seen.slots
@@ -262,6 +264,95 @@ def test_missing_or_altered_bytes_are_reported_and_never_replaced(
     assert driver.service.enqueue_calls == 1
 
 
+def test_partial_output_is_kept_and_the_failed_slot_is_a_gap_after_checkout_removal(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(withhold={"12"}), savers=2)
+    ran = driver.run()
+    shutil.rmtree(driver.target)
+
+    seen = driver.reopen(with_service=False)
+
+    assert ran.state == seen.state == "completed"  # one image is a result, the gap is said
+    by_node = {s.node_id: s for s in seen.slots}
+    assert {n: s.status for n, s in by_node.items()} == {"12": "gap", "9": "verified"}
+    gap, kept = by_node["12"], by_node["9"]
+    assert gap.file is None and gap.path is None and gap.sha256 is None
+    assert kept.path is not None and kept.path.read_bytes()
+
+
+@pytest.mark.parametrize("damage", ["missing", "altered"])
+def test_one_damaged_image_of_two_is_named_and_the_other_stays_verified(
+    tmp_path: Path, damage: str
+) -> None:
+    driver = Driver(tmp_path, savers=2)
+    driver.run()
+    shutil.rmtree(driver.target)
+    first, second = sorted(driver.reopen(with_service=False).slots, key=lambda s: s.node_id)
+    assert first.path is not None
+    if damage == "missing":
+        first.path.unlink()
+    else:
+        first.path.write_bytes(b"swapped")
+
+    after = driver.reopen(with_service=False)
+
+    assert after.state == "completed"  # the run succeeded; its bytes are what went wrong
+    hurt, whole = sorted(after.slots, key=lambda s: s.node_id)
+    assert (hurt.node_id, hurt.status, hurt.sha256) == (first.node_id, damage, first.sha256)
+    assert (whole.status, whole.path) == ("verified", second.path)
+
+
+def test_known_failure_unavailable_receipt_and_lost_bytes_are_three_different_answers(
+    tmp_path: Path,
+) -> None:
+    for name in "abc":
+        (tmp_path / name).mkdir()
+    failed = Driver(tmp_path / "a", ScriptedComfy(runtime_error_at={0}))
+    failed.run()
+    lost = Driver(tmp_path / "b", ScriptedComfy(enqueue=("lose_acknowledgement",)))
+    lost.run()
+    damaged = Driver(tmp_path / "c")
+    damaged.run()
+    (slot,) = damaged.reopen(with_service=False).slots
+    assert slot.path is not None
+    slot.path.unlink()
+
+    seen = [d.reopen(with_service=False) for d in (failed, lost, damaged)]
+
+    assert [s.state for s in seen] == ["failed", "uncertain", "completed"]
+    assert seen[0].failure is not None and seen[0].prompt_id is not None
+    assert seen[1].failure is None and seen[1].prompt_id is None
+    assert seen[2].failure is None and [s.status for s in seen[2].slots] == ["missing"]
+
+
+def test_the_same_operation_cannot_be_submitted_again_under_other_iteration_or_attempt_names(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path)
+    driver.run()
+
+    for alias in (Ids("op-1", "iter-2", "attempt-1"), Ids("op-1", "iter-1", "attempt-2")):
+        again = driver.run(alias)
+        assert again.state == "refused" and again.objections
+
+    assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
+    assert [s.status for s in driver.reopen().slots] == ["verified"]
+
+
+def test_a_rerun_never_writes_into_the_earlier_operations_directory(tmp_path: Path) -> None:
+    driver = Driver(tmp_path)
+    first = driver.run()
+    (slot,) = first.slots
+    assert slot.path is not None
+    before = {p: p.read_bytes() for p in (driver.store / "op-1").rglob("*") if p.is_file()}
+
+    second = driver.run(SECOND)
+
+    assert second.state == "completed"
+    assert {p: p.read_bytes() for p in before} == before
+
+
 # An intentional rerun and a retry are new work that leaves earlier evidence readable
 
 
@@ -279,7 +370,7 @@ def test_an_unchanged_rerun_with_new_authority_has_distinct_evidence_and_the_old
     assert first.graph_sha256 == second.graph_sha256
     (one,), (two,) = first.slots, second.slots
     assert one.sha256 == two.sha256  # identical bytes
-    assert one.path != two.path and one.file != two.file  # in distinct slots
+    assert one.path != two.path  # retained at distinct full paths, whatever the basenames
     assert [s.status for s in driver.reopen().slots] == ["verified"]
     assert [s.status for s in driver.reopen(SECOND).slots] == ["verified"]
 

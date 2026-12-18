@@ -84,7 +84,10 @@ class ScriptedComfy:
         runtime_error_at: Collection[int] = (),
         die_on_first_await: bool = False,
         checkpoints: tuple[str, ...] = CHECKPOINT_CHOICES,
+        withhold: Collection[str] = (),
     ) -> None:
+        self.withhold = set(withhold)
+        """Saver nodes whose image the server says it has but never produced."""
         self.enqueue = list(enqueue)
         self.runtime_error_at = set(runtime_error_at)
         self.die_on_first_await = die_on_first_await
@@ -180,12 +183,20 @@ class ScriptedComfy:
         job = self._known(prompt_id)
         if job.error:
             return ()
-        return (OutputRef("9", "images", "", f"{prompt_id}.png", "output"),)
+        savers = sorted(
+            node for node, spec in job.graph.items() if spec["class_type"] == "SaveImage"
+        )
+        return tuple(
+            OutputRef(node, "images", "", f"{prompt_id}{_SPLIT}{node}.png", "output")
+            for node in savers
+            if node not in self.withhold
+        )
 
     def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
         dest_dir.mkdir(parents=True, exist_ok=True)
         path = dest_dir / ref.filename
-        path.write_bytes(_render(self._known(ref.filename.removesuffix(".png")).graph))
+        prompt_id = ref.filename.removesuffix(".png").split(_SPLIT)[0]
+        path.write_bytes(_render(self._known(prompt_id).graph))
         return path
 
     def logs(self, max_lines: int = 2000) -> str | None:
@@ -202,6 +213,9 @@ class ScriptedComfy:
         return job
 
 
+_SPLIT = "__"
+
+
 def _copy(graph: Mapping[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(dict(graph))
 
@@ -211,17 +225,22 @@ def _render(graph: Mapping[str, Any]) -> bytes:
     return png_bytes(8, 4, (digest[0], digest[1], digest[2]))
 
 
-def tint_target(tmp_path: Path, *, reference: bool = True) -> Path:
+def tint_target(tmp_path: Path, *, reference: bool = True, savers: int = 1) -> Path:
     """The recorded text-to-image graph with an available checkpoint, a tint node between the
     decoder and the saver (strength 0, so no tint yet) and, unless `reference` is false, one
-    bound reference image. Without it the target is goal-free: it has no `goal.yaml`."""
+    bound reference image. Without it the target is goal-free: it has no `goal.yaml`. With
+    `savers` of 2 the tinted image is also saved by a second node, "12"."""
     target = recorded_target(tmp_path)
     use_available_checkpoint(target)
     add_node(target, "20", "ImageTint", {"strength": 0.0, "colour": "#ff0000"})
+    if savers == 2:
+        add_node(target, "12", "SaveImage", {"filename_prefix": "b"})
 
     def rewire(template: dict[str, Any]) -> None:
         template["20"]["inputs"]["images"] = ["8", 0]
         template["9"]["inputs"]["images"] = ["20", 0]
+        if savers == 2:
+            template["12"]["inputs"]["images"] = ["20", 0]
 
     edit_template(target, rewire)
     if reference:
@@ -259,6 +278,9 @@ class Seen:
     attempt_id: str | None = None
     prompt_id: str | None = None
     graph_sha256: str | None = None
+    base: str | None = None
+    """The version the change was made against."""
+    candidate: str | None = None
     controls: Mapping[str, Any] = field(default_factory=dict)
     """`"<node>.<key>"` to the value the run used."""
     inputs: Mapping[str, str] = field(default_factory=dict)
@@ -303,6 +325,8 @@ def _seen(raw: Any, approval: Any = None) -> Seen:
         attempt_id=getattr(raw, "attempt_id", None),
         prompt_id=getattr(raw, "prompt_id", None),
         graph_sha256=getattr(raw, "graph_sha256", None),
+        base=getattr(raw, "base", None),
+        candidate=getattr(raw, "candidate", None),
         controls=dict(getattr(raw, "controls", {})),
         inputs=dict(getattr(raw, "inputs", {})),
         seeds=tuple(dict(s) for s in getattr(raw, "seeds", ())),
@@ -333,9 +357,15 @@ class Driver:
     """Reviews, approves and dispatches one change against a scripted service, and reopens it."""
 
     def __init__(
-        self, tmp_path: Path, service: ScriptedComfy | None = None, *, reference: bool = True
+        self,
+        tmp_path: Path,
+        service: ScriptedComfy | None = None,
+        *,
+        reference: bool = True,
+        savers: int = 1,
     ) -> None:
-        self.target = tint_target(tmp_path, reference=reference)
+        self.savers = savers
+        self.target = tint_target(tmp_path, reference=reference, savers=savers)
         self.store = tmp_path / "store"
         self.service = service or ScriptedComfy()
 
@@ -348,7 +378,7 @@ class Driver:
             "inputs": dict(inspect_version(self.target, self.service).inputs),
             "seeds": ({"3.seed": APPROVED_SEED},),
             "replicas": 1,
-            "outputs": 1,
+            "outputs": self.savers,
             "budget": 1,
         }
 

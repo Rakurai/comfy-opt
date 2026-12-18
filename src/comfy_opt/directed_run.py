@@ -17,8 +17,14 @@ prompt ID before the first wait, so a restart knows how far the attempt got. Cal
 the same request, or `reopen`, only reads the record and queries a known job: it never enqueues.
 A job the server cannot vouch for, or an enqueue whose acknowledgement was lost, is `uncertain`,
 never retried; an explicit rejection is a `failed` attempt. New work uses a fresh operation,
-iteration, attempt and grant. Collecting the full evidence record and verifying the retained
-bytes belong to the next step.
+iteration, attempt and grant: one operation is one submission, so the operation's own claim
+refuses the same operation under another iteration or attempt.
+
+The attempt's record is the durable evidence: the version (base commit and reviewed candidate), the
+exact graph, the resolved controls, input digests, seeds, expected outputs and every retained slot
+with its digest and dimensions, or the failure. `reopen` reads it with no checkout, service or
+evaluator and checks each retained file against the recorded digest at the time it is read, so a
+missing or altered file is reported as such and the record is never rewritten from what is found.
 """
 
 from __future__ import annotations
@@ -310,6 +316,9 @@ def _digest(difference: Difference) -> str:
 RECORD_FILE = "dispatch.json"
 """The attempt's record, in its directory `<store>/<operation>/<iteration>/<attempt>`."""
 
+OPERATION_FILE = "operation.json"
+"""The operation's claim, in `<store>/<operation>`: the one iteration and attempt it may run."""
+
 type Phase = Literal["claimed", "submitting", "acknowledged", "completed", "failed"]
 type State = Literal["completed", "failed", "uncertain"]
 
@@ -325,6 +334,12 @@ class _Attempt(BaseModel):
     attempt_id: str
     request_sha256: str
     """Digest of the grant and the reviewed graph: a replay must present the same."""
+    base: str
+    """The version the change was made against."""
+    candidate: str
+    """Digest of the reviewed candidate's difference, as approved."""
+    controls: dict[str, Any]
+    """`"<node>.<key>"` to the value the submitted graph holds for every control the change set."""
     expected: tuple[str, ...]
     inputs: dict[str, str]
     seeds: dict[str, int]
@@ -338,7 +353,11 @@ class _Attempt(BaseModel):
 
 @dataclass(frozen=True)
 class Slot:
-    """One expected output as retained so far. `file` is relative to the store."""
+    """One expected output as retained so far. `file` is relative to the store.
+
+    `verified` is a decoded file whose bytes match the recorded digest; `gap` is an output never
+    retained (or retained undecodable); `missing` and `altered` are retained files whose bytes are
+    gone or no longer match. `sha256` is always the recorded digest, never the file's now."""
 
     node_id: str
     replica: int
@@ -347,7 +366,7 @@ class Slot:
     sha256: str | None
     width: int | None
     height: int | None
-    status: Literal["verified", "gap"]
+    status: Literal["verified", "missing", "altered", "gap"]
 
 
 @dataclass(frozen=True)
@@ -361,6 +380,9 @@ class Result:
     attempt_id: str
     prompt_id: str | None
     graph_sha256: str | None
+    base: str
+    candidate: str
+    controls: Mapping[str, Any]
     inputs: Mapping[str, str]
     seeds: tuple[Mapping[str, int], ...]
     failure: str | None
@@ -410,12 +432,16 @@ def dispatch(
         platform_policy=platform_policy,
     )
     run = _attempt_directory(store, operation_id, iteration_id, attempt_id)
+    _claim_operation(store, operation_id, iteration_id, attempt_id)
     held = _Attempt(
         phase="claimed",
         operation_id=operation_id,
         iteration_id=iteration_id,
         attempt_id=attempt_id,
         request_sha256=_request_digest(materialized),
+        base=materialized.approval.base,
+        candidate=materialized.approval.candidate,
+        controls=_controls(materialized),
         expected=expected_outputs(materialized.graph),
         inputs=dict(materialized.approval.inputs),
         seeds=dict(materialized.approval.seeds[0]),
@@ -483,6 +509,38 @@ def reopen(
 def _attempt_directory(store: Path, operation: str, iteration: str, attempt: str) -> RunDirectory:
     parts = (validate_run_id(part) for part in (operation, iteration, attempt))
     return RunDirectory(store.joinpath(*parts))
+
+
+class _OperationClaim(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    iteration_id: str
+    attempt_id: str
+
+
+def _claim_operation(store: Path, operation: str, iteration: str, attempt: str) -> None:
+    """Hold the operation for this iteration and attempt, or refuse: another iteration or attempt
+    under the same operation is the same submission under a new alias."""
+    home = RunDirectory(store / validate_run_id(operation))
+    home.path.mkdir(parents=True, exist_ok=True)
+    mine = _OperationClaim(iteration_id=iteration, attempt_id=attempt)
+    try:
+        home.write_record(OPERATION_FILE, mine, exclusive=True)
+    except FileExistsError:
+        text = (home.path / OPERATION_FILE).read_text("utf-8")
+        if _OperationClaim.model_validate_json(text) != mine:
+            raise Refusal(
+                f"Operation {operation} already ran as another iteration or attempt: a new "
+                "render needs a fresh operation, iteration, attempt and approval."
+            ) from None
+
+
+def _controls(materialized: Materialized) -> dict[str, Any]:
+    return {
+        f"{c.node_id}.{c.key}": materialized.graph[c.node_id]["inputs"][c.key]
+        for c in materialized.difference.controls
+        if c.key in materialized.graph.get(c.node_id, {}).get("inputs", {})
+    }
 
 
 def _read(run: RunDirectory) -> _Attempt:
@@ -561,19 +619,7 @@ def _result(run: RunDirectory, record: _Attempt, store: Path) -> Result:
     state: State = "uncertain"
     if record.phase == "completed" or record.phase == "failed":
         state = record.phase
-    slots = tuple(
-        Slot(
-            node_id=o.node_id,
-            replica=0,
-            file=None if o.file is None else (run.path / o.file).relative_to(store).as_posix(),
-            path=None if o.file is None else run.path / o.file,
-            sha256=o.sha256,
-            width=o.width,
-            height=o.height,
-            status="verified" if o.file and o.decoded and not o.missing else "gap",
-        )
-        for o in record.outputs
-    )
+    evidence = record.outputs or missing_slots(list(record.expected))
     return Result(
         state=state,
         operation_id=record.operation_id,
@@ -581,8 +627,47 @@ def _result(run: RunDirectory, record: _Attempt, store: Path) -> Result:
         attempt_id=record.attempt_id,
         prompt_id=record.prompt_id,
         graph_sha256=record.graph_sha256,
+        base=record.base,
+        candidate=record.candidate,
+        controls=record.controls,
         inputs=record.inputs,
         seeds=(record.seeds,),
         failure=None if record.failure is None else record.failure.message,
-        slots=slots,
+        slots=tuple(_slot(run, o, store) for o in evidence),
     )
+
+
+def _slot(run: RunDirectory, output: OutputEvidence, store: Path) -> Slot:
+    """The slot as the retained bytes stand now, checked against the recorded digest."""
+    status: Literal["verified", "missing", "altered", "gap"] = "gap"
+    path: Path | None = None
+    file: str | None = None
+    if output.file is not None and not output.missing:
+        path = (run.path / output.file).resolve()
+        if path.is_relative_to(store.resolve()):
+            file = path.relative_to(store.resolve()).as_posix()
+            path = run.path / output.file
+            status = _verify(path, output)
+        else:  # a record that points outside the store is not evidence of a retained file
+            path = None
+            status = "altered"
+    return Slot(
+        node_id=output.node_id,
+        replica=0,
+        file=file,
+        path=path,
+        sha256=output.sha256,
+        width=output.width,
+        height=output.height,
+        status=status,
+    )
+
+
+def _verify(path: Path, output: OutputEvidence) -> Literal["verified", "missing", "altered", "gap"]:
+    try:
+        found = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "missing"
+    if output.sha256 is None or found != output.sha256:
+        return "altered"
+    return "verified" if output.decoded else "gap"
