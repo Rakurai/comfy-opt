@@ -24,7 +24,7 @@ comfy-opt = "comfy_opt.cli:app"
 comfy-opt = "comfy_opt.adapter:ComfyOptPlatformAdapter"
 
 [tool.uv.sources]
-clo = { git = "https://github.com/Rakurai/optimus.git", rev = "07668d9a99321519ed9cb10e7eaba8cde39ef1a6" }
+clo = { git = "https://github.com/Rakurai/optimus.git", rev = "6bb721cfd823f10ee6e8ce618224de6b64356e18" }
 
 [dependency-groups]
 dev = [
