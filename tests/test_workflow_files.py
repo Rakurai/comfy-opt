@@ -351,8 +351,12 @@ def test_removing_a_role_drops_its_declaration_binding_and_values_and_keeps_the_
     assert assemble_target(base) == result.graph
     assert graph_difference(before_graph, assemble_target(base)) == result.difference
     template = read_template(base)
-    for kept in (COMPOSITION, PALETTE, MATCH, GRAIN):
+    for kept in (COMPOSITION, PALETTE, MATCH):
         assert template[kept] == before_template[kept]  # a pin or override is not the template's
+    # The bypass rewires Grain's image from the removed Blend to Blend's own first input, the
+    # Match output. Only that connection changes; the template's other values are kept.
+    rewired = {**before_template[GRAIN]["inputs"], "image": [MATCH, 0]}
+    assert template[GRAIN] == {**before_template[GRAIN], "inputs": rewired}
     assert TEXTURE not in template and BLEND not in template and TINT in template
     declared = read_declarations(base)
     assert [slot.name for slot in declared.slots] == ["Composition", "Palette"]
