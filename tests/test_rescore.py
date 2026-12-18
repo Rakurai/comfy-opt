@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -443,3 +444,20 @@ def test_a_goal_with_a_pin_and_a_reference_renders_offline_and_is_rescored_with_
     assert [r["slot"] for r in first] == ["reference"]
     assert second == first
     assert payload["state"] == "complete"
+
+
+def test_a_manifest_path_outside_the_run_directory_is_refused_before_anything_is_claimed(
+    target: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = render(target, monkeypatch)
+    outside = tmp_path / "elsewhere.png"
+    outside.write_bytes(next((source / "outputs").rglob("*.png")).read_bytes())
+
+    def point_outside(manifest: dict[str, Any]) -> None:
+        output = outputs_of(manifest)[0]
+        output["file"] = str(outside)
+
+    edit_manifest(source, point_outside)
+
+    refused(rescore(target, source, monkeypatch, run_id="rescored-1"), "source_run_unreadable")
+    assert run_names(target) == ["render-1"]

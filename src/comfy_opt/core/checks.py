@@ -24,7 +24,7 @@ from comfy_opt.core.template import SURFACES_DIR, TEMPLATE_FILE, read_template
 from comfy_opt.core.workflow_format import ApiWorkflow
 from comfy_opt.core.yaml_mapping import read_mapping
 
-type Severity = Literal["error", "warning"]
+type Severity = Literal["error"]
 type Rule = Literal[
     "goal_invalid",
     "policy_invalid",
