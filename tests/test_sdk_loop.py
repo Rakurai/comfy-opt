@@ -290,8 +290,9 @@ def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_ap
     assert git(project.path, "branch", "--list", RECORDED) == ""
     (leaf,) = baseline_attempts(project.path)
     assert image_of(leaf) == rendering(0)  # the unmeasured image is retained
+    scripted.assert_clean()
 
-    with scripted_run(monkeypatch, project.path, {}):
+    with scripted_run(monkeypatch, project.path, {}) as repeat_scripted:
         repeated = optimize(project.path)  # the same run id: only a new one can measure again
 
     assert repeated.exit_code != 0
@@ -299,6 +300,7 @@ def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_ap
     assert len(project.comfy.submitted) == 1  # the refused repeat rendered nothing
     assert baseline_attempts(project.path) == [leaf]
     assert image_of(leaf) == rendering(0)
+    repeat_scripted.assert_clean()
 
 
 def test_unavailable_scoring_halts_the_run_without_a_record_or_the_analysts_words(
