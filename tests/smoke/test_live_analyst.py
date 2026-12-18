@@ -16,7 +16,8 @@ from typer.testing import CliRunner
 from comfy_opt import standalone_run
 from comfy_opt.cli import app
 from tests.smoke.live import comfyui_url, smoke_workflow, write_report
-from tests.smoke.test_live_standalone_evaluation import evaluate, read, run_dir
+from tests.smoke.operator import evaluate, read_json
+from tests.smoke.test_live_standalone_evaluation import run_dir
 from tests.support.checks import write_goal
 from tests.support.goals import axis
 
@@ -34,7 +35,7 @@ def configure(target: Path, url: str, model: str) -> None:
         forbidden_elements=["text"],
     )
     path = target / "clo" / "manifest.json"
-    manifest = read(path)
+    manifest = read_json(path)
     manifest["platform_config"] = {
         "comfyui_url": comfyui_url(),
         "analyst": {"base_url": url, "model": model, "api_key_env": "COMFY_OPT_ANALYST_KEY"},
@@ -62,7 +63,7 @@ def check_evidence(directory: Path, outputs: list[dict[str, Any]], public: str) 
     files = list((directory / "analysis").glob("*.json"))
     assert {file.name for file in files} == {f"{group}.json" for group in groups}
     for file in files:
-        critique = read(file)
+        critique = read_json(file)
         prose = [
             *(item["rationale"] for item in critique["axes"].values()),
             *(item["note"] for item in critique["elements"].values()),
@@ -104,8 +105,9 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run_id = f"analyst-{uuid.uuid4().hex[:8]}"
     directory = run_dir(target, run_id)
     start = time.monotonic()
-    done = evaluate(target, run_id, monkeypatch)
-    manifest = read(directory / "manifest.json") if (directory / "manifest.json").exists() else {}
+    done = evaluate(target, run_id)
+    finished = directory / "manifest.json"
+    manifest = read_json(finished) if finished.exists() else {}
     outputs = [o for r in manifest.get("replicas", []) for o in r["outputs"]]
     write_report("analyst", {
         "run_id": run_id,
@@ -116,7 +118,7 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "outputs": outputs,
     })
     assert done.exit_code == 0, done.output
-    assert read(directory / "status.json")["state"] == manifest["state"] == "complete"
+    assert read_json(directory / "status.json")["state"] == manifest["state"] == "complete"
     assert outputs and len(calls) > 0
     components = manifest["evaluator"]["components"]
     assert components["analyst"] == "chat-vision"

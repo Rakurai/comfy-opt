@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Protocol
 
 import httpx
+from clo.adapters.base import CheckContext, CheckObjection
 from clo.adapters.base_adapter import (
     BasePlatformAdapter,
     EvaluatorFailure,
@@ -45,6 +46,7 @@ from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvid
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import MediaCritic, evaluate_run
+from comfy_opt.proposal_check import GUIDANCE, proposal_objections
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
 from comfy_opt.standalone_run import claim_standalone_run, output_root, select_analyst
 
@@ -76,6 +78,15 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
     def __init__(self, connect: Connect | None = None) -> None:
         super().__init__()
         self._connect: Connect = connect if connect is not None else connect_comfy
+
+    def prompt_fragment(self) -> str:
+        return GUIDANCE
+
+    def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
+        """Objections to a proposal that changes a frozen input or one a bound upload supplies,
+        or that no longer assembles. The working policy snapshot decides what is frozen."""
+        messages = proposal_objections(context.worktree_path, context.policy.platform_policy)
+        return [CheckObjection(severity="high", message=message) for message in messages]
 
     def scaffold_check(
         self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
@@ -119,7 +130,13 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 execution = _execution_identity(config)
                 run_dir = RunDirectory.claim(leaf, execution)
                 identity = f"{execution.run_id}/{execution.experiment_id}"
-            return self._run(plugin_dir, platform, run_dir, identity, url)
+            output = self._run(plugin_dir, platform, run_dir, identity, url)
+            failure = _evidence(output).failure
+            if leaf is not None and failure is not None and failure.phase == "unreachable":
+                # Inside an optimization the server lost mid-run is an environment fault, not a
+                # verdict on the candidate: halt without a repair. Standalone keeps its outcome.
+                raise ComfyUnreachableError(failure.message)
+            return output
         except ComfyUnreachableError:
             raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
         except ComfyOptError as error:
