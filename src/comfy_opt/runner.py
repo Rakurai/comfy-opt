@@ -206,6 +206,7 @@ def _evidence(
         logs=logs,
         seed_strategy=None if plan is None else SeedStrategy(**plan.strategy.as_mapping()),
         seed_detection=None if plan is None else plan.detection,
+        execution=run.execution,
     )
 
 

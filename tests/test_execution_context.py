@@ -10,10 +10,12 @@ ComfyUI is a scripted facade.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
-from clo.adapters.base_adapter import OutputClaimError
+from clo.adapters.base_adapter import OutputClaimError, PlatformFailure
 from clo.models.evaluation import ExecutionConfig
 
 from tests.support.adapter import make_adapter, optimus_context, tree_snapshot
@@ -109,3 +111,59 @@ def test_the_execution_does_not_depend_on_the_working_tree_being_clean(
     source = execute(target, context(target, tmp_path, "exp-1", "attempt-001"))
 
     assert len(source.submitted) == 4
+
+
+def retained(config: ExecutionConfig) -> tuple[dict[str, Any], dict[str, Any]]:
+    assert config.output_dir is not None
+    status = json.loads((config.output_dir / "status.json").read_text())
+    manifest = json.loads((config.output_dir / "manifest.json").read_text())
+    return status, manifest
+
+
+def test_retained_evidence_names_the_assigned_run_experiment_and_attempt(
+    target: Path, tmp_path: Path
+) -> None:
+    """Two experiments repeat the first and the repair attempt names. Each leaf's status and
+    manifest, read back from disk after evaluation, name its own experiment and attempt and the
+    optimus run id, whatever the leaf is called, and the evidence reference locates the leaf."""
+    manifest = optimus_context(target).manifest
+    adapter = make_adapter(ModelConnector(FakeRunSource()))
+    executions = [
+        (experiment, attempt)
+        for experiment in ("exp-1", "exp-2")
+        for attempt in ("attempt-001", "attempt-002")
+    ]
+
+    for experiment, attempt in executions:
+        config = context(target, tmp_path, experiment, attempt)
+        output = adapter.run(target, manifest, config)
+        result = adapter.evaluate(output, target, manifest, config)
+
+        assert config.output_dir is not None
+        status, written = retained(config)
+        identity = {"run_id": "run-1", "experiment_id": experiment, "attempt_id": attempt}
+        assert status["run_id"] == written["run_id"] == "run-1"
+        assert status["execution"] == written["execution"] == identity
+        assert status["state"] == written["state"] == "complete"
+        assert result.evidence_ref == f"clo/output/run-1/{experiment}/{attempt}"
+        assert (target / str(result.evidence_ref)).samefile(config.output_dir)
+        files = [
+            config.output_dir / o["file"] for o in written["replicas"][0]["outputs"] if o["file"]
+        ]
+        assert files
+        assert all(f.is_file() and f.is_relative_to(config.output_dir) for f in files)
+        assert {o["identity"]["run_id"] for r in written["replicas"] for o in r["outputs"]} == {
+            "run-1"
+        }
+
+
+def test_an_assigned_leaf_without_a_full_identity_is_a_platform_failure(
+    target: Path, tmp_path: Path
+) -> None:
+    config = context(target, tmp_path, "exp-1", "attempt-001").model_copy(
+        update={"attempt_id": None}
+    )
+    manifest = optimus_context(target).manifest
+
+    with pytest.raises(PlatformFailure):
+        make_adapter(ModelConnector(FakeRunSource())).run(target, manifest, config)

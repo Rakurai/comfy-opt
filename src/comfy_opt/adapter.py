@@ -34,7 +34,7 @@ from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy
 from comfy_opt.core.result_mapping import map_evaluation, replica_count
 from comfy_opt.core.run_files import RunDirectory
-from comfy_opt.core.run_record import AnalystSkipped, RunEvidence
+from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import MediaCritic, evaluate_run
@@ -105,8 +105,9 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 run_dir = claim_standalone_run(plugin_dir, platform, run_id)
                 identity = STANDALONE_RUN_IDENTITY
             else:
-                run_dir = RunDirectory.claim(leaf)
-                identity = f"{config.run_id}/{config.experiment_id}"
+                execution = _execution_identity(config)
+                run_dir = RunDirectory.claim(leaf, execution)
+                identity = f"{execution.run_id}/{execution.experiment_id}"
             return self._run(plugin_dir, platform, run_dir, identity, url)
         except ComfyUnreachableError:
             raise PlatformFailure(f"ComfyUI is unreachable at {url}") from None
@@ -241,6 +242,15 @@ def _evidence_ref(reference: str, config: ExecutionConfig) -> str:
         return Path(reference).resolve().relative_to(config.project_dir.resolve()).as_posix()
     except ValueError:
         return reference
+
+
+def _execution_identity(config: ExecutionConfig) -> ExecutionIdentity:
+    """The run, experiment and attempt optimus assigned this execution."""
+    if config.run_id is None or config.experiment_id is None or config.attempt_id is None:
+        raise PlatformFailure("the assigned output leaf lacks a run, experiment or attempt id")
+    return ExecutionIdentity(
+        run_id=config.run_id, experiment_id=config.experiment_id, attempt_id=config.attempt_id
+    )
 
 
 def _chain_seed(plugin_dir: Path, override: int | None) -> int:

@@ -9,7 +9,15 @@ from __future__ import annotations
 import json
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
+    model_serializer,
+)
 
 from comfy_opt.core.errors import ComfyOptError
 
@@ -32,6 +40,31 @@ type OutputStatus = Literal[
 
 class _Record(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ExecutionIdentity(_Record):
+    """The identifiers optimus assigned to one optimization execution: the run and experiment are
+    stable across repairs and every execution of an experiment is its own attempt. Recorded as
+    given, never read back from a directory name."""
+
+    run_id: str
+    experiment_id: str
+    attempt_id: str
+
+
+class _ExecutionRecord(_Record):
+    """A record that names the optimus execution it belongs to. `execution` is set for an
+    optimization execution, where `run_id` is the optimus run id, and is left out of the written
+    file otherwise so standalone files stay as they were."""
+
+    execution: ExecutionIdentity | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_execution(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("execution") is None:
+            data.pop("execution", None)
+        return data
 
 
 class Failure(_Record):
@@ -101,7 +134,7 @@ class SourceRun(_Record):
     graph_sha256: str | None = None
 
 
-class RunEvidence(_Record):
+class RunEvidence(_ExecutionRecord):
     """Everything the runner observed, uninterpreted. `logs` is `None` when the server gave
     none and `""` when it gave an empty capture."""
 
@@ -157,7 +190,7 @@ class RunEvidence(_Record):
 _REPLICAS: TypeAdapter[tuple[ReplicaEvidence, ...]] = TypeAdapter(tuple[ReplicaEvidence, ...])
 
 
-class RunStatus(_Record):
+class RunStatus(_ExecutionRecord):
     layout_version: int = LAYOUT_VERSION
     run_id: str
     state: RunState
@@ -282,7 +315,7 @@ class ReplicaResult(_Record):
     failure: ManifestFailure | None = None
 
 
-class ResultsManifest(_Record):
+class ResultsManifest(_ExecutionRecord):
     """`manifest.json`. Everything outside `prose` is numbers, identities and statuses; a reader
     that must not see free text reads the rest."""
 

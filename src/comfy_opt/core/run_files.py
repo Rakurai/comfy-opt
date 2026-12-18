@@ -21,7 +21,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.run_record import Failure, ResultsManifest, RunState, RunStatus
+from comfy_opt.core.run_record import (
+    ExecutionIdentity,
+    Failure,
+    ResultsManifest,
+    RunState,
+    RunStatus,
+)
 
 EVALUATIONS_DIR = "evaluations"
 STATUS_FILE = "status.json"
@@ -86,10 +92,14 @@ class RunDirectory:
 
     path: Path
     run_id: str
+    execution: ExecutionIdentity | None
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, execution: ExecutionIdentity | None = None) -> None:
+        """`execution` is the optimus identity of an optimization execution, whose run id then
+        stands for the run; without it the directory name is the run id."""
         self.path = path
-        self.run_id = path.name
+        self.execution = execution
+        self.run_id = path.name if execution is None else execution.run_id
 
     @classmethod
     def create(cls, output_root: Path, run_id: str) -> RunDirectory:
@@ -107,26 +117,33 @@ class RunDirectory:
         return cls.claim(parent / run_id)
 
     @classmethod
-    def claim(cls, path: Path) -> RunDirectory:
+    def claim(cls, path: Path, execution: ExecutionIdentity | None = None) -> RunDirectory:
         """Claim the directory by creating its `running` `status.json` exclusively and whole. The
         directory may already hold other files and is created when absent. A directory whose run
-        was started raises `run_id_reused`; a name that is not a run id raises `invalid_run_id`
-        before anything is written. Nothing is overwritten."""
-        run_id = validate_run_id(path.name)
+        was started raises `run_id_reused`. Without `execution` the directory name is the run id
+        and a name that is not one raises `invalid_run_id` before anything is written; with it
+        the identity is recorded as given and the name is not read. Nothing is overwritten."""
+        run_id = validate_run_id(path.name) if execution is None else execution.run_id
         path.mkdir(parents=True, exist_ok=True)
         now = _now()
-        status = RunStatus(run_id=run_id, state="running", started_at=now, updated_at=now)
+        status = RunStatus(
+            run_id=run_id,
+            state="running",
+            started_at=now,
+            updated_at=now,
+            execution=execution,
+        )
         try:
             _replace_atomically(path / STATUS_FILE, status, exclusive=True)
         except FileExistsError as error:
             raise ComfyOptError(
                 "run_id_reused", f"Run id {run_id!r} is already in use.", {"run_id": run_id}
             ) from error
-        return cls(path)
+        return cls(path, execution)
 
     @classmethod
-    def open(cls, path: Path) -> RunDirectory:
-        return cls(path)
+    def open(cls, path: Path, execution: ExecutionIdentity | None = None) -> RunDirectory:
+        return cls(path, execution)
 
     def write_status(self, state: RunState, failure: Failure | None = None) -> RunStatus:
         """Atomically replace `status.json`, keeping the original `started_at`."""
@@ -136,6 +153,7 @@ class RunDirectory:
             started_at=self.read_status().started_at,
             updated_at=_now(),
             failure=failure,
+            execution=self.execution,
         )
         _replace_atomically(self.path / STATUS_FILE, status)
         return status

@@ -198,7 +198,40 @@ def test_the_children_of_an_evaluation_receive_no_optimizer_or_analyst_credentia
     servers = recorded(records, "npx")
     assert servers, result.output
     assert {env["COMFYUI_URL"] for env in servers} == {DECLARED_URL}
-    assert_no_credential([*servers, *recorded(records, "git")])
+    seed_derivations = recorded(records, "git")
+    assert seed_derivations, "the chain seed's git subprocess did not run through the recorder"
+    assert_no_credential([*servers, *seed_derivations])
+
+
+def test_the_seed_derivation_of_an_optimization_execution_receives_no_credential(
+    target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from clo.models.evaluation import ExecutionConfig
+
+    from tests.support.adapter import make_adapter, optimus_context
+    from tests.support.models import ModelConnector
+
+    plant_credentials(monkeypatch, target)
+    records = install_recording_programs(tmp_path / "children", monkeypatch, CREDENTIALS)
+    experiment_dir = target / "clo" / "output" / "run-1" / "exp-1"
+    config = ExecutionConfig(
+        policy_path=tmp_path / "policy.yaml",
+        trace_dir=tmp_path / "traces",
+        project_dir=target,
+        run_id="run-1",
+        experiment_id="exp-1",
+        attempt_id="attempt-001",
+        experiment_dir=experiment_dir,
+        output_dir=experiment_dir / "attempt-001",
+    )
+
+    make_adapter(ModelConnector(FakeRunSource())).run(
+        target, optimus_context(target).manifest, config
+    )
+
+    launches = recorded(records, "git")
+    assert launches
+    assert_no_credential(launches)
 
 
 def test_the_children_of_an_import_receive_no_optimizer_credential(
