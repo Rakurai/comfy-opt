@@ -1,36 +1,50 @@
 """Inspect an accepted workflow version and prepare a proposed change to it, before any render.
 
 A version is a target's committed files; a proposal is its uncommitted edit, as the Check hook
-receives it. Inspection reads only the committed files and bytes, so an uncommitted edit is never
-attributed to the version. `inspect_graph` describes any assembled graph against a catalog source
-and is the helper preparation reuses for the candidate; `inspect_version` adds what only the
-committed files know (pins, freezes, image bindings). Both return blockers instead of raising:
-unavailable resources, missing images and failed discovery leave the version inspectable and never
-alter it. `prepare_change` is specified by `tests/test_prepare_change.py` and not yet implemented.
+receives it, or an exact setting change given as data. Inspection reads only the committed files
+and bytes, so an uncommitted edit is never attributed to the version. `inspect_graph` describes
+any assembled graph against a catalog source and is the helper preparation reuses for the
+candidate; `inspect_version` adds what only the committed files know (pins, freezes, image
+bindings). Both return blockers instead of raising: unavailable resources, missing images and
+failed discovery leave the version inspectable and never alter it. `prepare_change` returns the
+candidate's complete difference from its base, with the objections a driver can act on. The edit
+scope is the caller's grant, never read from the proposal's files, so a proposal cannot widen it.
 `catalog` facts reach `InputSpec` and `NodeSpec` through the facade's single `node_info` parser.
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import tempfile
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from comfy_opt.core.assembler import assemble_with_pins, expected_outputs
-from comfy_opt.core.bindings import Bindings, image_exists, load_bindings
+from comfy_opt.core.assembler import assemble_with_pins, expected_outputs, is_json_value
+from comfy_opt.core.bindings import BINDINGS_FILE, Bindings, image_exists, load_bindings
 from comfy_opt.core.catalog import CatalogSource, InputSpec, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import InputSlot
+from comfy_opt.core.goal import InputSlot, PinnedInput
 from comfy_opt.core.goal_files import load_optional_goal
-from comfy_opt.core.policy import load_freezes
+from comfy_opt.core.policy import POLICY_FILE, load_freezes
 from comfy_opt.core.seeds import detect_seed_identities
 from comfy_opt.core.workflow_format import ApiWorkflow
-from comfy_opt.proposal_check import committed_bytes, export_parent, head_revision
+from comfy_opt.proposal_check import (
+    UNCHECKABLE_POLICY,
+    bound_nodes,
+    canonical,
+    committed_bytes,
+    export_parent,
+    frozen_inputs,
+    graph_objections,
+    head_revision,
+    malformed_workflow,
+)
 
 type BlockerKind = Literal["missing_image", "missing_resource", "discovery_failed"]
 type ChangeKind = Literal["added", "removed", "changed"]
@@ -137,6 +151,14 @@ class Difference(_Value):
     preserved_links: tuple[Edge, ...]
 
 
+class SetControl(_Value):
+    """An exact change: `key` of node `node_id` takes `value`. It needs no file edit."""
+
+    node_id: str
+    key: str
+    value: Any
+
+
 class Candidate(_Value):
     base: str
     difference: Difference
@@ -145,11 +167,40 @@ class Candidate(_Value):
 
     @property
     def ready(self) -> bool:
-        raise NotImplementedError
+        """Nothing objected and nothing blocks execution."""
+        return not self.objections and not self.blockers
 
 
 _NO_FACTS = InputSpec(name="", kind="widget")
 _Pair = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class _Committed:
+    revision: str
+    graph: ApiWorkflow
+    pins: tuple[PinnedInput, ...]
+    freezes: frozenset[_Pair]
+    slots: tuple[InputSlot, ...]
+    bindings: Bindings
+
+
+def _committed(target: Path) -> _Committed:
+    """The files of `target` at `HEAD`. No `goal.yaml` means no pins and no image slots."""
+    revision = head_revision(target)
+    with tempfile.TemporaryDirectory(prefix="comfy-opt-version-") as scratch:
+        base = Path(scratch)
+        export_parent(target, base)
+        goal = load_optional_goal(base)
+        pins = goal.pinned_inputs if goal else ()
+        return _Committed(
+            revision=revision,
+            graph=assemble_with_pins(base, pins),
+            pins=pins,
+            freezes=frozenset((entry.node_id, entry.key) for entry in load_freezes(base)),
+            slots=goal.input_slots if goal else (),
+            bindings=load_bindings(base),
+        )
 
 
 def inspect_version(target: Path, source: CatalogSource) -> Inspection:
@@ -157,23 +208,15 @@ def inspect_version(target: Path, source: CatalogSource) -> Inspection:
 
     No `goal.yaml` means no pins and no image slots. A malformed committed file raises.
     """
-    revision = head_revision(target)
-    with tempfile.TemporaryDirectory(prefix="comfy-opt-version-") as scratch:
-        base = Path(scratch)
-        export_parent(target, base)
-        goal = load_optional_goal(base)
-        pins = goal.pinned_inputs if goal else ()
-        graph = assemble_with_pins(base, pins)
-        frozen = {(entry.node_id, entry.key) for entry in load_freezes(base)}
-        bindings = load_bindings(base)
+    base = _committed(target)
     inspection = inspect_graph(
-        graph,
+        base.graph,
         source,
-        revision=revision,
-        frozen=frozen,
-        pinned={(pin.node_id, pin.key) for pin in pins},
+        revision=base.revision,
+        frozen=base.freezes,
+        pinned={(pin.node_id, pin.key) for pin in base.pins},
     )
-    blockers, inputs, purposes = _images(target, goal.input_slots if goal else (), bindings)
+    blockers, inputs, purposes = _images(target, base.slots, base.bindings)
     return inspection.model_copy(
         update={
             "blockers": (*inspection.blockers, *blockers),
@@ -196,12 +239,26 @@ def inspect_graph(
     A failed discovery is the blocker `discovery_failed`, and no resource is then judged. Image
     inputs are the caller's: the result has none and no image blockers.
     """
-    blockers: list[Blocker] = []
-    catalog: NodeCatalog | None = None
+    return _describe(graph, _discover(graph, source), revision, frozen, pinned)
+
+
+def _discover(graph: ApiWorkflow, source: CatalogSource) -> NodeCatalog | None:
+    """`source`'s node definitions for `graph`; `None` when discovery failed, which says nothing
+    about whether any type exists."""
     try:
-        catalog = source.node_catalog({node["class_type"] for node in graph.values()})
+        return source.node_catalog({node["class_type"] for node in graph.values()})
     except ComfyOptError:
-        blockers.append(Blocker(kind="discovery_failed"))
+        return None
+
+
+def _describe(
+    graph: ApiWorkflow,
+    catalog: NodeCatalog | None,
+    revision: str,
+    frozen: Collection[_Pair],
+    pinned: Collection[_Pair],
+) -> Inspection:
+    blockers: list[Blocker] = [] if catalog else [Blocker(kind="discovery_failed")]
     seeds = set(detect_seed_identities(graph, catalog)[0])
     nodes: list[InspectedNode] = []
     for node_id, node in graph.items():
@@ -303,7 +360,298 @@ def prepare_change(
     target: Path,
     source: CatalogSource,
     *,
+    scope: Collection[str],
     platform_policy: Mapping[str, Any] | None = None,
     inputs: Mapping[str, str] | None = None,
+    base: str | None = None,
+    edits: Sequence[SetControl] = (),
 ) -> Candidate:
-    raise NotImplementedError
+    """The candidate formed by `target`'s uncommitted files and `edits`, against its `HEAD`.
+
+    `scope` is the node ids the caller grants for edit, `platform_policy` carries the run's
+    freezes, `inputs` the identities a review saw (see `Inspection.inputs`) and `base` the
+    revision it reviewed. All come from the caller and are never read from the proposal, so no
+    proposal widens its own permission. Both ways to propose, files or `edits`, yield the same
+    difference and objections for the same change. A malformed proposal or policy is an
+    objection; a malformed committed version raises. Unavailable resources and failed discovery
+    are blockers: they leave the candidate reviewable. Only `source`'s discovery is contacted.
+    """
+    committed = _committed(target)
+    found: list[str] = []
+    if base is not None and base != committed.revision:
+        found.append(
+            f"The base {base} is stale: the committed version is now {committed.revision}. "
+            "Prepare the change again."
+        )
+    image_blockers, current, _ = _images(target, committed.slots, committed.bindings)
+    if inputs is not None:
+        found.extend(
+            f"The input image of slot {slot} is stale: it changed since it was reviewed."
+            for slot in sorted(inputs.keys() | current.keys())
+            if inputs.get(slot) != current.get(slot)
+        )
+    found.extend(_changed_permission_files(target))
+    try:
+        frozen = frozen_inputs(platform_policy)
+    except ValidationError:
+        frozen = ()
+        found.append(UNCHECKABLE_POLICY)
+    try:
+        graph, pins = _proposed(target)
+    except ComfyOptError as error:
+        found.append(malformed_workflow(error))
+        return Candidate(
+            base=committed.revision,
+            difference=Difference(nodes=(), controls=(), links=(), preserved_links=()),
+            objections=tuple(found),
+            blockers=tuple(image_blockers),
+        )
+    found.extend(_apply_edits(graph, edits, {(pin.node_id, pin.key) for pin in pins}))
+    difference = _difference(committed.graph, graph)
+    catalog = _discover(graph, source)
+    found.extend(_scope_objections(difference, set(scope)))
+    found.extend(
+        graph_objections(
+            committed.graph,
+            graph,
+            frozen=frozen,
+            bound=bound_nodes(committed.slots, committed.bindings),
+        )
+    )
+    found.extend(_dangling(graph))
+    if catalog:
+        found.extend(_unfit(graph, catalog, difference))
+    description = _describe(graph, catalog, committed.revision, (), ())
+    return Candidate(
+        base=committed.revision,
+        difference=difference,
+        objections=tuple(dict.fromkeys(found)),
+        blockers=(*description.blockers, *image_blockers),
+    )
+
+
+def _proposed(target: Path) -> tuple[ApiWorkflow, tuple[PinnedInput, ...]]:
+    goal = load_optional_goal(target)
+    pins = goal.pinned_inputs if goal else ()
+    return assemble_with_pins(target, pins), pins
+
+
+def _changed_permission_files(target: Path) -> list[str]:
+    """Objections to an edit of the files that bind images and freeze inputs."""
+    found: list[str] = []
+    for name in (BINDINGS_FILE, POLICY_FILE):
+        try:
+            committed: bytes | None = committed_bytes(target, name)
+        except ComfyOptError:
+            committed = None
+        path = target / name
+        current = path.read_bytes() if path.is_file() else None
+        if committed != current:
+            found.append(
+                f"{name} states what a run may change and is not part of a proposal; "
+                "restore it."
+            )
+    return found
+
+
+def _apply_edits(
+    graph: ApiWorkflow, edits: Sequence[SetControl], pinned: Collection[_Pair]
+) -> list[str]:
+    """Set each edit on `graph` as a surface value would be: a pin still has the last word."""
+    found: list[str] = []
+    for edit in edits:
+        node = graph.get(edit.node_id)
+        if node is None:
+            found.append(
+                f"The edit of input {edit.key} of node {edit.node_id} names a missing node."
+            )
+        elif edit.key not in node["inputs"] or is_connection(node["inputs"][edit.key]):
+            found.append(
+                f"Input {edit.key} of node {edit.node_id} is not a value input the node has."
+            )
+        elif not is_json_value(edit.value):
+            found.append(
+                f"The edit of input {edit.key} of node {edit.node_id} holds a value that "
+                "is not json data."
+            )
+        elif (edit.node_id, edit.key) not in pinned:
+            node["inputs"][edit.key] = copy.deepcopy(edit.value)
+    return found
+
+
+_ABSENT = object()
+
+
+def _difference(before: ApiWorkflow, after: ApiWorkflow) -> Difference:
+    nodes: list[NodeChange] = []
+    controls: list[ControlChange] = []
+    links: list[LinkChange] = []
+    preserved: list[Edge] = []
+    for node_id in dict.fromkeys((*before, *after)):
+        old, new = before.get(node_id), after.get(node_id)
+        old_class = old["class_type"] if old else None
+        new_class = new["class_type"] if new else None
+        if old_class != new_class:
+            kind: ChangeKind = "added" if old is None else "removed" if new is None else "changed"
+            nodes.append(NodeChange(node_id=node_id, kind=kind, before=old_class, after=new_class))
+        old_inputs = old["inputs"] if old else {}
+        new_inputs = new["inputs"] if new else {}
+        for key in dict.fromkeys((*old_inputs, *new_inputs)):
+            old_value = _value(old_inputs.get(key, _ABSENT))
+            new_value = _value(new_inputs.get(key, _ABSENT))
+            if _differs(old_value, new_value):
+                controls.append(
+                    ControlChange(
+                        node_id=node_id,
+                        key=key,
+                        kind=_kind(old_value is _ABSENT, new_value is _ABSENT),
+                        before=None if old_value is _ABSENT else old_value,
+                        after=None if new_value is _ABSENT else new_value,
+                    )
+                )
+            old_edge = _edge(node_id, key, old_inputs.get(key))
+            new_edge = _edge(node_id, key, new_inputs.get(key))
+            if old_edge and old_edge == new_edge:
+                preserved.append(old_edge)
+            elif old_edge or new_edge:
+                links.append(
+                    LinkChange(
+                        node_id=node_id,
+                        key=key,
+                        kind=_kind(old_edge is None, new_edge is None),
+                        before=old_edge,
+                        after=new_edge,
+                    )
+                )
+    return Difference(
+        nodes=tuple(nodes),
+        controls=tuple(controls),
+        links=tuple(links),
+        preserved_links=tuple(preserved),
+    )
+
+
+def _differs(old: Any, new: Any) -> bool:
+    if old is _ABSENT or new is _ABSENT:
+        return old is not new
+    return canonical(old) != canonical(new)
+
+
+def _value(raw: Any) -> Any:
+    """`raw` when it is a value input, `_ABSENT` when it is absent or a connection."""
+    return _ABSENT if raw is _ABSENT or is_connection(raw) else raw
+
+
+def _edge(node_id: str, key: str, raw: Any) -> Edge | None:
+    if not is_connection(raw):
+        return None
+    return Edge(node_id=node_id, key=key, source_node=raw[0], source_slot=raw[1])
+
+
+def _kind(was_absent: bool, is_absent: bool) -> ChangeKind:
+    return "added" if was_absent else "removed" if is_absent else "changed"
+
+
+def _scope_objections(difference: Difference, scope: Collection[str]) -> list[str]:
+    """One objection per out-of-scope node edit, and per input of a node not already named."""
+    found: list[str] = []
+    named: set[str] = set()
+    for node in difference.nodes:
+        if node.node_id not in scope and node.node_id not in named:
+            named.add(node.node_id)
+            found.append(
+                f"Node {node.node_id} is outside the granted edit scope, so it cannot be "
+                "added, removed or given another class."
+            )
+    inputs: tuple[ControlChange | LinkChange, ...] = (*difference.controls, *difference.links)
+    for change in inputs:
+        if change.node_id not in scope and change.node_id not in named:
+            found.append(
+                f"Input {change.key} of node {change.node_id} is outside the granted edit scope."
+            )
+    return found
+
+
+def _dangling(graph: ApiWorkflow) -> list[str]:
+    return [
+        f"Input {key} of node {node_id} reads missing node {value[0]}."
+        for node_id, node in graph.items()
+        for key, value in node["inputs"].items()
+        if is_connection(value) and value[0] not in graph
+    ]
+
+
+def _unfit(graph: ApiWorkflow, catalog: NodeCatalog, difference: Difference) -> list[str]:
+    """Objections the catalog supports to the changed part of `graph`: classes it lacks, inputs
+    its class does not declare, values outside their range and links of the wrong port type."""
+    found: list[str] = []
+    touched = {change.node_id for change in difference.nodes}
+    for change in difference.nodes:
+        if change.after is not None and change.after not in catalog.nodes:
+            found.append(
+                f"Node {change.node_id} has class {change.after}, which is not installed."
+            )
+    changed_links = {(change.node_id, change.key) for change in difference.links}
+    for node_id, node in graph.items():
+        spec = catalog.nodes.get(node["class_type"])
+        if spec is None:
+            continue
+        facts = {fact.name: fact for fact in spec.inputs}
+        changed = {
+            c.key for c in difference.controls if c.node_id == node_id and c.after is not None
+        }
+        for key, value in node["inputs"].items():
+            link = is_connection(value)
+            if not link and key not in changed:
+                continue
+            if link and (node_id, key) not in changed_links and not (
+                node_id in touched or value[0] in touched
+            ):
+                continue
+            fact = facts.get(key)
+            if fact is None:
+                found.append(
+                    f"Input {key} of node {node_id}: class {node['class_type']} declares "
+                    "no such input."
+                )
+            elif link:
+                found.extend(_port(graph, catalog, node_id, key, value, fact.type))
+            elif _outside(value, fact):
+                found.append(
+                    f"Input {key} of node {node_id} is outside the range ComfyUI declares for it."
+                )
+    return found
+
+
+def _outside(value: Any, fact: InputSpec) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    below = fact.minimum is not None and value < fact.minimum
+    above = fact.maximum is not None and value > fact.maximum
+    return below or above
+
+
+def _port(
+    graph: ApiWorkflow,
+    catalog: NodeCatalog,
+    node_id: str,
+    key: str,
+    value: list[Any],
+    expected: str | None,
+) -> list[str]:
+    producer = graph.get(value[0])
+    spec = catalog.nodes.get(producer["class_type"]) if producer else None
+    if spec is None:
+        return []
+    if value[1] >= len(spec.outputs):
+        return [
+            f"Input {key} of node {node_id} reads output {value[1]} of node {value[0]}, "
+            f"which class {spec.class_type} lacks."
+        ]
+    actual = spec.outputs[value[1]]
+    if expected is None or expected == actual:
+        return []
+    return [
+        f"Input {key} of node {node_id} takes {expected} but node {value[0]} "
+        f"outputs {actual} there."
+    ]

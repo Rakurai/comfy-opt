@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from comfy_opt.change import inspect_version, prepare_change
+from comfy_opt.change import SetControl, inspect_version, prepare_change
+from comfy_opt.core.errors import ComfyOptError
 from tests.support.checks import edit_surface, write_bindings, write_goal
 from tests.support.directed import (
     TILED_DEFAULTS,
@@ -22,6 +23,7 @@ from tests.support.directed import (
     two_image_slots_one_bound,
     use_available_checkpoint,
 )
+from tests.support.fakes import UnreachableSource
 from tests.support.proposals import (
     commit_parent,
     edit_template,
@@ -47,8 +49,9 @@ def target(tmp_path: Path) -> Path:
     return recorded_target(tmp_path)
 
 
-def scope(*nodes: str) -> dict[str, Any]:
-    return {"tuning": {"scope": {"nodes": list(nodes)}}}
+def scope(*nodes: str) -> list[str]:
+    """The nodes a caller grants for edit; it is the caller's, not a field of the policy."""
+    return list(nodes)
 
 
 # The recorded structural example
@@ -59,7 +62,7 @@ def test_the_tiled_decoder_shows_its_class_its_four_new_controls_and_nine_kept_l
 ) -> None:
     replace_decoder_with_tiled(target)
 
-    candidate = prepare_change(target, recorded_source(), platform_policy=scope("8"))
+    candidate = prepare_change(target, recorded_source(), scope=scope("8"))
 
     difference = candidate.difference
     assert candidate.base == git(target, "rev-parse", "HEAD")
@@ -79,7 +82,7 @@ def test_the_unavailable_checkpoint_blocks_execution_but_not_review_and_is_never
 ) -> None:
     replace_decoder_with_tiled(target)
 
-    candidate = prepare_change(target, recorded_source(), platform_policy=scope("8"))
+    candidate = prepare_change(target, recorded_source(), scope=scope("8"))
 
     (blocker,) = candidate.blockers
     assert (blocker.kind, blocker.node_id, blocker.alternatives) == (
@@ -93,7 +96,7 @@ def test_the_same_change_on_an_available_checkpoint_is_ready(target: Path) -> No
     use_available_checkpoint(target)
     replace_decoder_with_tiled(target)
 
-    candidate = prepare_change(target, recorded_source(), platform_policy=scope("8"))
+    candidate = prepare_change(target, recorded_source(), scope=scope("8"))
 
     assert candidate.blockers == () and candidate.objections == ()
     assert candidate.ready is True
@@ -102,7 +105,7 @@ def test_the_same_change_on_an_available_checkpoint_is_ready(target: Path) -> No
 def test_a_direct_setting_change_is_the_only_difference(target: Path) -> None:
     set_surface(target, "sampler.yaml", "3", cfg=6.5)
 
-    candidate = prepare_change(target, recorded_source(), platform_policy=scope("3"))
+    candidate = prepare_change(target, recorded_source(), scope=scope("3"))
 
     changes = candidate.difference.controls
     assert [(c.node_id, c.key, c.kind, c.before, c.after) for c in changes] == [
@@ -116,24 +119,128 @@ def test_a_direct_setting_change_is_the_only_difference(target: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "propose",
+    ("change", "propose"),
     [
-        pytest.param(lambda t: set_surface(t, "sampler.yaml", "3", steps=30), id="out_of_scope"),
-        pytest.param(lambda t: edit_template(t, lambda g: g.pop("8")), id="removed_decoder"),
-        pytest.param(lambda t: set_surface(t, "sampler.yaml", "3", cfg=5), id="frozen"),
+        pytest.param(
+            SetControl(node_id="3", key="steps", value=30),
+            lambda t: set_surface(t, "sampler.yaml", "3", steps=30),
+            id="out_of_scope",
+        ),
+        pytest.param(
+            SetControl(node_id="3", key="cfg", value=5),
+            lambda t: set_surface(t, "sampler.yaml", "3", cfg=5),
+            id="frozen",
+        ),
+        pytest.param(
+            SetControl(node_id="9", key="filename_prefix", value="tint"),
+            lambda t: set_surface(t, "misc.yaml", "9", filename_prefix="tint"),
+            id="granted",
+        ),
     ],
 )
-def test_a_person_and_a_scripted_search_get_the_same_objections(target: Path, propose: Any) -> None:
+def test_an_exact_edit_and_the_same_edit_in_files_get_the_same_difference_and_objections(
+    target: Path, change: SetControl, propose: Any
+) -> None:
     freeze(target, ("3", "cfg"))
     commit_parent(target)
+    policy = {"tuning": {"frozen": [{"node_id": "3", "key": "cfg"}]}}
+    grant = scope("8", "9")
+
+    direct = prepare_change(
+        target, recorded_source(), scope=grant, platform_policy=policy, edits=[change]
+    )
+    assert git(target, "status", "--porcelain") == ""  # the exact edit touched no file
     propose(target)
-    policy = {"tuning": {**scope("8", "9")["tuning"], "frozen": [{"node_id": "3", "key": "cfg"}]}}
+    scripted = prepare_change(target, recorded_source(), scope=grant, platform_policy=policy)
 
-    directed = prepare_change(target, recorded_source(), platform_policy=policy).objections
-    searched = tuple(objections(target, platform_policy=policy))
+    assert direct.difference == scripted.difference
+    assert direct.objections == scripted.objections
+    assert direct.difference.controls  # the edit really reached the difference
 
-    assert directed == searched
-    assert directed
+
+def test_the_scripted_check_and_the_candidate_agree_on_a_frozen_edit(target: Path) -> None:
+    freeze(target, ("3", "cfg"))
+    commit_parent(target)
+    set_surface(target, "sampler.yaml", "3", cfg=5)
+    policy = {"tuning": {"frozen": [{"node_id": "3", "key": "cfg"}]}}
+
+    candidate = prepare_change(
+        target, recorded_source(), scope=scope("3"), platform_policy=policy
+    )
+
+    (frozen_objection,) = objections(target, platform_policy=policy)
+    assert candidate.objections == (frozen_objection,)
+
+
+def test_a_removed_node_gets_the_same_objections_from_the_candidate_as_from_the_check(
+    target: Path,
+) -> None:
+    freeze(target, ("8", "samples"))
+    commit_parent(target)
+    edit_template(target, lambda graph: graph.pop("8"))
+    policy = {"tuning": {"frozen": [{"node_id": "8", "key": "samples"}]}}
+
+    candidate = prepare_change(
+        target, recorded_source(), scope=scope("8", "9"), platform_policy=policy
+    )
+
+    assert set(objections(target, platform_policy=policy)) <= set(candidate.objections)
+
+
+def test_an_exact_edit_is_one_control_change_with_no_goal_and_no_file_touched(
+    target: Path,
+) -> None:
+    (target / "goal.yaml").unlink()
+    commit_parent(target)
+
+    candidate = prepare_change(
+        target,
+        recorded_source(),
+        scope=scope("3"),
+        edits=[SetControl(node_id="3", key="cfg", value=6.5)],
+    )
+
+    changes = candidate.difference.controls
+    assert [(c.node_id, c.key, c.kind, c.before, c.after) for c in changes] == [
+        ("3", "cfg", "changed", 8, 6.5)
+    ]
+    assert candidate.objections == ()
+    assert git(target, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize(
+    ("change", "needles"),
+    [
+        (SetControl(node_id="99", key="cfg", value=1), ("99", "cfg", "missing node")),
+        (SetControl(node_id="3", key="no_such", value=1), ("3", "no_such", "not a value input")),
+        (SetControl(node_id="8", key="samples", value=1), ("8", "samples", "not a value input")),
+        (SetControl(node_id="3", key="steps", value=0), ("3", "steps", "range")),
+    ],
+)
+def test_an_exact_edit_that_names_nothing_real_or_leaves_the_range_is_refused(
+    target: Path, change: SetControl, needles: tuple[str, ...]
+) -> None:
+    found = prepare_change(
+        target, recorded_source(), scope=scope("3", "8", "99"), edits=[change]
+    ).objections
+
+    assert mentions(found, *needles)
+
+
+def test_an_exact_edit_to_a_pinned_input_keeps_the_pin_and_changes_nothing(
+    target: Path,
+) -> None:
+    write_goal(target, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 8}])
+    commit_parent(target)
+
+    candidate = prepare_change(
+        target,
+        recorded_source(),
+        scope=scope("3"),
+        edits=[SetControl(node_id="3", key="cfg", value=2)],
+    )
+
+    assert candidate.difference.controls == () and candidate.objections == ()
 
 
 # Objections
@@ -144,7 +251,7 @@ def test_an_edit_outside_the_granted_scope_is_refused_by_node_and_key_without_it
 ) -> None:
     set_surface(target, "sampler.yaml", "3", steps=31)
 
-    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+    found = prepare_change(target, recorded_source(), scope=scope("8")).objections
 
     (message,) = mentions(found, "3", "steps", "scope")
     assert "31" not in message
@@ -153,7 +260,7 @@ def test_an_edit_outside_the_granted_scope_is_refused_by_node_and_key_without_it
 def test_a_proposal_cannot_widen_its_scope_by_pinning_an_input_in_the_goal(target: Path) -> None:
     write_goal(target, pinned_inputs=[{"node_id": "3", "key": "cfg", "value": 3}])
 
-    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+    found = prepare_change(target, recorded_source(), scope=scope("8")).objections
 
     assert mentions(found, "3", "cfg", "scope")
 
@@ -161,7 +268,7 @@ def test_a_proposal_cannot_widen_its_scope_by_pinning_an_input_in_the_goal(targe
 def test_removing_a_node_that_another_still_reads_is_a_dangling_edge(target: Path) -> None:
     edit_template(target, lambda graph: graph.pop("8"))
 
-    found = prepare_change(target, recorded_source(), platform_policy=scope("8", "9")).objections
+    found = prepare_change(target, recorded_source(), scope=scope("8", "9")).objections
 
     assert mentions(found, "9", "images", "missing node")
 
@@ -169,7 +276,7 @@ def test_removing_a_node_that_another_still_reads_is_a_dangling_edge(target: Pat
 def test_a_link_to_the_wrong_port_type_is_refused_with_both_types(target: Path) -> None:
     edit_template(target, lambda graph: graph["8"]["inputs"].update(samples=["4", 0]))
 
-    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+    found = prepare_change(target, recorded_source(), scope=scope("8")).objections
 
     assert mentions(found, "8", "samples", "LATENT", "MODEL")
 
@@ -177,7 +284,7 @@ def test_a_link_to_the_wrong_port_type_is_refused_with_both_types(target: Path) 
 def test_a_node_class_the_catalog_lacks_is_refused(target: Path) -> None:
     edit_template(target, lambda graph: graph["8"].update(class_type="VAEDecodeNoSuch"))
 
-    found = prepare_change(target, recorded_source(), platform_policy=scope("8")).objections
+    found = prepare_change(target, recorded_source(), scope=scope("8")).objections
 
     assert mentions(found, "8", "VAEDecodeNoSuch")
 
@@ -190,7 +297,7 @@ def test_a_bound_input_changed_after_review_is_stale(target: Path) -> None:
     edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update(cfg=6))
 
     found = prepare_change(
-        target, source_with_image_loader(), platform_policy=scope("3"), inputs=reviewed
+        target, source_with_image_loader(), scope=scope("3"), inputs=reviewed
     ).objections
 
     (message,) = mentions(found, "subject", "stale")
@@ -205,7 +312,81 @@ def test_a_proposal_cannot_rewrite_its_own_bindings_or_permissions(target: Path)
     (target / "clo" / "policy.yaml").write_text("objective:\n  primary_metric: score\n")
 
     found = prepare_change(
-        target, source_with_image_loader(), platform_policy=scope("8")
+        target, source_with_image_loader(), scope=scope("8")
     ).objections
 
     assert mentions(found, "bindings.yaml") and mentions(found, "clo/policy.yaml")
+
+
+def test_a_link_to_a_missing_output_or_an_undeclared_input_is_refused(target: Path) -> None:
+    edit_template(target, lambda graph: graph["8"]["inputs"].update(samples=["3", 5]))
+
+    found = prepare_change(target, recorded_source(), scope=scope("8")).objections
+
+    assert mentions(found, "8", "samples", "output 5")
+
+
+def test_a_failed_discovery_is_a_blocker_and_never_a_missing_class(target: Path) -> None:
+    replace_decoder_with_tiled(target)
+
+    candidate = prepare_change(
+        target,
+        UnreachableSource(ComfyOptError("comfy_unreachable", "x")),
+        scope=scope("8"),
+    )
+
+    assert [b.kind for b in candidate.blockers] == ["discovery_failed"]
+    assert candidate.objections == ()
+    assert candidate.ready is False
+    assert [c.after for c in candidate.difference.nodes] == ["VAEDecodeTiled"]
+
+
+def test_a_candidate_prepared_on_a_stale_base_is_refused(target: Path) -> None:
+    reviewed = git(target, "rev-parse", "HEAD")
+    set_surface(target, "sampler.yaml", "3", steps=25)
+    commit_parent(target)
+
+    found = prepare_change(
+        target, recorded_source(), scope=scope("3"), base=reviewed
+    ).objections
+
+    (message,) = mentions(found, "stale", reviewed)
+    assert git(target, "rev-parse", "HEAD") in message
+
+
+def test_the_current_base_and_unchanged_inputs_are_not_stale(target: Path) -> None:
+    use_available_checkpoint(target)
+    two_image_slots_one_bound(target)
+    reviewed = inspect_version(target, source_with_image_loader())
+    set_surface(target, "sampler.yaml", "3", cfg=6)
+
+    candidate = prepare_change(
+        target,
+        source_with_image_loader(),
+        scope=scope("3"),
+        inputs=reviewed.inputs,
+        base=reviewed.revision,
+    )
+
+    assert candidate.objections == ()
+    assert [b.kind for b in candidate.blockers] == ["missing_image"]  # the unbound texture slot
+
+
+def test_an_unreadable_proposal_is_an_objection_that_names_no_content(target: Path) -> None:
+    (target / "template.json").write_text("{not json")
+
+    candidate = prepare_change(target, recorded_source(), scope=scope("3"))
+
+    (message,) = candidate.objections
+    assert "template.json" in message and "not json" not in message
+    assert candidate.difference.controls == ()
+
+
+def test_a_scope_beyond_the_edited_nodes_does_not_hide_an_unrelated_objection(
+    target: Path,
+) -> None:
+    edit_template(target, lambda graph: graph["8"].update(class_type="VAEDecodeNoSuch"))
+
+    found = prepare_change(target, recorded_source(), scope=scope("3")).objections
+
+    assert mentions(found, "8", "scope") and mentions(found, "8", "VAEDecodeNoSuch")
