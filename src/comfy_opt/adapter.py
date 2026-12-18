@@ -11,6 +11,7 @@ from the manifest's declarations.
 
 from __future__ import annotations
 
+import logging
 import subprocess
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -32,6 +33,12 @@ from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
 from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy
+from comfy_opt.core.released_feedback import (
+    describe_failure,
+    redact_address,
+    released_run_failure,
+    safe_code,
+)
 from comfy_opt.core.result_mapping import map_evaluation, replica_count
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
@@ -40,6 +47,8 @@ from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
 from comfy_opt.standalone_run import claim_standalone_run, output_root, select_analyst
+
+_LOG = logging.getLogger(__name__)
 
 URL_ENV = "COMFYUI_URL"
 
@@ -79,10 +88,12 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 source.check_reachable()
                 installed = source.installed_models()
         except ComfyOptError as error:
+            _LOG.warning("scaffold probe of ComfyUI failed (%s)", safe_code(error.code))
+            address = redact_address(url)
             message = (
-                f"ComfyUI is unreachable at {url}: {error.message}"
+                f"ComfyUI is unreachable at {address}"
                 if error.code == "comfy_unreachable"
-                else f"ComfyUI at {url}: {error.message}"
+                else f"ComfyUI at {address} gave an unusable answer ({safe_code(error.code)})"
             )
             return [*undeclared, ValidationError(message=message, category=error.code)]
         return [
@@ -110,9 +121,10 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 identity = f"{execution.run_id}/{execution.experiment_id}"
             return self._run(plugin_dir, platform, run_dir, identity, url)
         except ComfyUnreachableError:
-            raise PlatformFailure(f"ComfyUI is unreachable at {url}") from None
+            raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
         except ComfyOptError as error:
-            raise PlatformFailure(f"{error.code}: {error.message}") from None
+            _LOG.warning("run failed (%s)", safe_code(error.code))
+            raise PlatformFailure(released_run_failure(error.code, error.message)) from None
 
     def _run(
         self,
@@ -192,20 +204,9 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         )
 
     def describe_runner_output(self, output: RunnerOutput) -> str:
-        """The failed run as phase, code, message and failed node, then the log capture."""
-        evidence = _evidence(output)
-        failure = evidence.failure
-        lines = ["  failure: none recorded"]
-        if failure is not None:
-            lines = [
-                f"  phase: {failure.phase or '(none: a local fault)'}",
-                f"  code: {failure.code or '(none)'}",
-                f"  message: {failure.message}",
-                f"  failed node: {failure.node_id or '(none)'}",
-            ]
-        logs = evidence.logs
-        lines.append(f"  logs:\n{logs}" if logs else "  logs: none captured for this run")
-        return "\n".join(lines)
+        """The failed run as phase, code and failed node with a fixed sentence. The recorded
+        message and the log capture stay in the run's local records and are never released."""
+        return describe_failure(_evidence(output).failure)
 
 
 def _undeclared_analyst_key(config: PlatformConfig, manifest: Manifest) -> list[ValidationError]:
@@ -265,7 +266,8 @@ def _chain_seed(plugin_dir: Path, override: int | None) -> int:
     except OSError as error:
         raise ComfyOptError("git_failed", f"git rev-list failed: {error}") from error
     if done.returncode != 0:
-        raise ComfyOptError("git_failed", f"git rev-list failed: {done.stderr.strip()}")
+        _LOG.warning("git rev-list failed with status %d", done.returncode)
+        raise ComfyOptError("git_failed", f"git rev-list failed with status {done.returncode}")
     roots = done.stdout.split()
     if not roots:
         raise ComfyOptError("git_failed", "git rev-list found no first commit")
