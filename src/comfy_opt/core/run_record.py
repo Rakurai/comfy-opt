@@ -158,13 +158,40 @@ class RunEvidence(_ExecutionRecord):
     seed_strategy: SeedStrategy | None = None
     seed_detection: SeedDetection | None = None
     source_run: SourceRun | None = None
+    planned: int | None = None
+    """How many replicas the execution planned; `None` when the record does not say."""
 
     @property
     def comparable(self) -> bool:
-        """No failure was recorded and at least one output decoded cleanly."""
-        if self.failure is not None:
+        """At least one output decoded cleanly, and either no failure was recorded or the run is
+        a settled partial: every planned replica was tried and the last one's rejection is the
+        only failure."""
+        if not any(o.decoded and not o.missing for r in self.replicas for o in r.outputs):
             return False
-        return any(o.decoded for r in self.replicas for o in r.outputs)
+        return self.failure is None or self.settled_partial
+
+    @property
+    def settled_partial(self) -> bool:
+        """Whether the run-level failure is the rejection of the last planned replica, every
+        earlier replica was accepted, and each output without a retained file has a terminal
+        reason (a runtime error, a final listing without the saver, or that rejection). A
+        rejection that stopped later replicas, or any gap nothing explains, is not partial."""
+        failure = self.failure
+        if failure is None or (failure.phase, failure.code) != ("submit", "comfy_rejected"):
+            return False
+        ordered = sorted(self.replicas, key=lambda r: r.index)
+        if self.planned is None or [r.index for r in ordered] != list(range(self.planned)):
+            return False
+        *accepted, rejected = ordered
+        if rejected.prompt_id is not None or any(r.prompt_id is None for r in accepted):
+            return False
+        return all(
+            o.file is not None and not o.missing
+            or (r.failure is not None and r.failure.phase == "runtime")
+            or o.unlisted
+            for r in accepted
+            for o in r.outputs
+        )
 
     def to_artifacts(self) -> dict[str, str]:
         """The string-valued artifact bag of optimus's `RunnerOutput`, one JSON value per key:

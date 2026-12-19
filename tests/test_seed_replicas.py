@@ -367,6 +367,43 @@ def test_a_submission_rejected_part_way_is_a_run_level_failure_and_stops_the_run
     )
 
 
+def test_a_last_replica_rejected_after_the_others_settled_is_measured_as_a_partial_run(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_platform_config(target, seed_replicas=2)
+    rejection = ComfyOptError("comfy_rejected", "ComfyUI rejected the workflow")
+    source = FakeRunSource(fault_at={"submit": (2, rejection)})
+    use(monkeypatch, source)
+    endpoint = configure_analyst(target, monkeypatch)
+
+    evaluation, manifest = evaluated(target)
+
+    assert source.count("submit") == 2
+    assert len(endpoint.requests) == 1  # the one verified image is measured when asked
+    assert (manifest["state"], manifest["failure"]) == ("complete", None)
+    assert state_of(target)["state"] == "failed"  # the runner's terminal status is not rewritten
+    accepted, rejected = manifest["replicas"]
+    assert [o["status"] for o in accepted["outputs"]] == ["scored"]
+    assert [o["status"] for o in rejected["outputs"]] == ["missing"]  # the gap stays a gap
+    assert rejected["outputs"][0]["missing_evidence"]
+    assert "weighted_blend" in evaluation["aggregate_metrics"]
+
+
+def test_a_rejection_that_stopped_later_replicas_is_not_measured_even_with_one_image(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rejection = ComfyOptError("comfy_rejected", "ComfyUI rejected the workflow")
+    source = FakeRunSource(fault_at={"submit": (2, rejection)})  # two attempts of four
+    use(monkeypatch, source)
+    endpoint = configure_analyst(target, monkeypatch)
+
+    result = evaluate(target)
+
+    assert result.exit_code == 1
+    assert endpoint.requests == []
+    assert state_of(target)["state"] == "failed"
+
+
 def test_identical_outputs_share_a_dedupe_group_and_every_output_carries_scores(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

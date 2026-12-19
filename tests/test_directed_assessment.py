@@ -141,6 +141,42 @@ def test_a_slot_that_never_produced_an_image_is_a_gap_beside_a_scored_one(
     assert observations(driver) == {"assess-a": seen}
 
 
+def test_a_settled_partial_with_a_rejected_replica_is_measured_on_request_only(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(enqueue=("accept", "reject")), seed=None, replicas=2)
+    ran = driver.run()
+    assert ran.state == "partial"
+    rendered = driver.service.rendered(ran.prompt_id or "")
+    assert driver.service.enqueue_calls == 2
+    receipts = driver.reopen().receipts
+    critic = RecordingCritic({"quality": 0.6})
+
+    seen = assess(driver, "assess-a", QUALITY, critic)
+
+    assert critic.bytes_seen == [rendered]  # the one verified image, shown once, on request
+    assert seen.state == "measured" and seen.aggregates[PRIMARY] == pytest.approx(0.6)
+    kept, rejected = seen.media
+    assert kept.scores == {"quality": 0.6} and kept.gaps == ()
+    assert rejected.sha256 is None and rejected.scores is None and rejected.gaps
+    reopened = driver.reopen()
+    assert reopened.state == "partial" and reopened.receipts == receipts
+    assert driver.service.enqueue_calls == 2
+    assert observations(driver) == {"assess-a": seen}
+
+
+def test_a_stopped_batch_is_not_scored_even_with_one_image(tmp_path: Path) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(enqueue=("accept", "reject")), seed=None, replicas=4)
+    ran = driver.run()
+    assert ran.state != "partial"
+    critic = RecordingCritic({"quality": 0.6})
+
+    seen = assess(driver, "assess-a", QUALITY, critic)
+
+    assert seen.state in ("gap", "refused") and seen.aggregates == {}
+    assert critic.seen == []
+
+
 # Retained evidence survives damage, an analyst that gives up, and an attempted overwrite
 
 
