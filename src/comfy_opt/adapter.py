@@ -133,6 +133,10 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         ]
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        if config.domain is None:
+            # The engine's own execution always supplies what was approved; without it nothing
+            # authorizes this run, so there is no claim, upload or submission to make.
+            raise PlatformFailure("the execution carries no approval from the engine")
         platform = PlatformConfig.model_validate(manifest.platform_config or {})
         url = _url(platform, config.env)
         leaf = claim_output_leaf(config)
@@ -145,7 +149,9 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 execution = _execution_identity(config)
                 run_dir = RunDirectory.claim(leaf, execution)
                 identity = f"{execution.run_id}/{execution.experiment_id}"
-            return self._run(plugin_dir, platform, run_dir, identity, url, config, leaf is None)
+            return self._run(
+                plugin_dir, platform, run_dir, identity, url, config, config.domain, leaf is None
+            )
         except ComfyUnreachableError:
             raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
         except ComfyOptError as error:
@@ -160,12 +166,13 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         run_identity: str,
         url: str,
         config: ExecutionConfig,
+        context: DomainContext,
         standalone: bool,
     ) -> RunnerOutput:
         """Judge the checkout once, check it against what was approved, submit the staged
         execution once per replica and report each receipt. Nothing is read from the files, the
         images or the catalog again after the judgement."""
-        approved = None if config.domain is None else _approved(config.domain)
+        approved = _approved(context)
         project = config.project_dir or plugin_dir
         settings = ReplicaSettings(
             count=platform.seed_replicas,
@@ -177,7 +184,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 plugin_dir,
                 source,
                 project=project,
-                base=None if config.domain is None else config.domain.base_commit,
+                base=context.base_commit,
                 platform_policy=None,
                 configured_replicas=platform.seed_replicas,
             )
@@ -196,6 +203,10 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             raise ComfyUnreachableError(failure.message)  # nothing was submitted: halt, no verdict
         root = run_dir.path if standalone else project
         account = report(plan, evidence, executed.receipts, run_dir=run_dir.path, root=root)
+        if account.outcome == "succeeded":
+            # Settled before the engine digests the directory: a later measurement must not
+            # rewrite a file the execution already advertised as its evidence.
+            run_dir.write_status("complete")
         if failure is not None and failure.code == REFUSED:
             _LOG.warning("run refused before submission")
         return RunnerOutput(

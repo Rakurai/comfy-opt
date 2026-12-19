@@ -35,6 +35,7 @@ from tests.support.children import (
     install_recording_programs,
     recorded,
 )
+from tests.support.engine import approved
 from tests.support.fakes import Connector, FakeCatalogSource
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, use
@@ -225,9 +226,9 @@ def test_the_seed_derivation_of_an_optimization_execution_receives_no_credential
         output_dir=experiment_dir / "attempt-001",
     )
 
-    make_adapter(ModelConnector(FakeRunSource())).run(
-        target, optimus_context(target).manifest, config
-    )
+    manifest = optimus_context(target).manifest
+    adapter = make_adapter(ModelConnector(FakeRunSource()))
+    adapter.run(target, manifest, approved(adapter, target, manifest, config))
 
     launches = recorded(records, "git")
     assert launches

@@ -21,6 +21,7 @@ from comfy_opt.comfy_client import ComfyUnreachableError, ExecutionError, RunOut
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.adapter import make_adapter, optimus_context
 from tests.support.checks import fresh_target
+from tests.support.engine import approved
 from tests.support.models import FakeModelSource, ModelConnector, sd15_installed
 from tests.support.run_source import FakeRunSource
 
@@ -50,8 +51,10 @@ def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def context(
     target: Path, tmp_path: Path, env: dict[str, str] | None = None
 ) -> ExecutionConfig:
+    """The execution the engine would hand the platform for `target`, approved as it stands now by
+    a service that answers, whatever fault the test then scripts for the run itself."""
     experiment_dir = target / "clo" / "output" / "run-1" / "exp-1"
-    return ExecutionConfig(
+    config = ExecutionConfig(
         policy_path=tmp_path / "policy.yaml",
         trace_dir=tmp_path / "traces",
         project_dir=target,
@@ -62,6 +65,9 @@ def context(
         output_dir=experiment_dir / "attempt-001",
         env=env or {},
     )
+    manifest = optimus_context(target).manifest
+    preparer = make_adapter(ModelConnector(FakeRunSource()))
+    return approved(preparer, target, manifest, config)
 
 
 def execute(
@@ -167,11 +173,12 @@ def test_another_comfyui_error_is_released_as_its_code_alone(
 
 
 def test_a_failed_git_probe_does_not_release_its_stderr(target: Path, tmp_path: Path) -> None:
+    config = context(target, tmp_path)
     (target / ".git").rename(target / "moved-git")  # no repository: `git rev-list` fails
     adapter = make_adapter(ModelConnector(FakeRunSource()))
 
     with pytest.raises(PlatformFailure) as raised:
-        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
+        adapter.run(target, optimus_context(target).manifest, config)
 
     message = str(raised.value)
     assert "git_failed" in message
@@ -268,12 +275,13 @@ def test_a_failed_git_probe_is_logged_without_its_stderr_or_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     caplog.set_level("DEBUG")
+    config = context(target, tmp_path)
     failed = subprocess.CompletedProcess([], 128, stdout="", stderr=GIT_STDERR)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: failed)
     adapter = make_adapter(ModelConnector(FakeRunSource()))
 
     with pytest.raises(PlatformFailure):
-        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
+        adapter.run(target, optimus_context(target).manifest, config)
 
     assert_log_clean(caplog)
     assert str(target) not in caplog.text

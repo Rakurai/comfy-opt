@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,15 @@ from clo.core.directed import DirectedError, review
 
 from comfy_opt.core.assembler import assemble_target, graph_sha256
 from comfy_opt.retained import RetainedError, read
+from tests.support.assessment import RecordingCritic, assess, criteria, files, survivors
+from tests.support.attempts import drifted
 from tests.support.execution import (
     REFERENCE_BYTES,
     TINT_REQUEST,
     Driver,
     Ids,
     ScriptedComfy,
+    Seen,
 )
 from tests.support.proposals import commit_parent, set_surface
 from tests.support.targets import git
@@ -276,6 +280,47 @@ def test_the_evidence_reopens_with_no_checkout_server_or_evaluator(tmp_path: Pat
     [reference] = found.evidence.references
     assert (reference.slot, reference.sha256) == ("subject", sha256(REFERENCE_BYTES))
     assert found.evidence.replicas[0].graph_sha256 == graph_sha256(job.graph)
+
+
+def advertised_by_engine(seen: Seen) -> dict[str, str | None]:
+    """The digest the engine recorded for each retained file of the attempt, by project path."""
+    assert seen.iteration is not None
+    return {f.path: f.sha256 for f in seen.iteration.attempts[-1].files}
+
+
+def leaf_of(digests: dict[str, str | None], project: Path) -> Path:
+    status = next(path for path in digests if path.endswith("/status.json"))
+    return project / status.rsplit("/", 1)[0]
+
+
+def test_a_succeeded_execution_is_terminal_and_its_digests_hold_with_no_assessment(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path)
+
+    ran = driver.run()
+
+    digests = advertised_by_engine(ran)
+    status = json.loads((leaf_of(digests, driver.target) / "status.json").read_text())
+    assert ran.state == "completed" and status["state"] == "complete"
+    assert drifted(driver.target, digests) == {}
+    assert driver.reopen().state == "completed"
+
+
+def test_a_real_assessment_leaves_every_advertised_file_as_digested(tmp_path: Path) -> None:
+    driver = Driver(tmp_path)
+    digests = advertised_by_engine(driver.run())
+    leaf = leaf_of(digests, driver.target)
+    before = files(leaf)
+
+    measured = assess(
+        driver, "assess-a", criteria(("quality", 1)), RecordingCritic({"quality": 0.8})
+    )
+
+    assert measured.state == "measured"
+    assert drifted(driver.target, digests) == {}
+    assert {p: b for p, b in survivors(before).items() if b != before[p]} == {}
+    assert set(files(leaf)) > set(before)  # the measurement is new files beside them
 
 
 @pytest.mark.parametrize("damage", ["missing", "altered"])

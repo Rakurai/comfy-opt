@@ -23,6 +23,7 @@ from comfy_opt.core.platform_schemas import PlatformConfig
 from tests.support.adapter import make_adapter, optimus_context
 from tests.support.analyst_endpoint import FakeAnalystEndpoint, configure_analyst
 from tests.support.checks import fresh_target
+from tests.support.engine import approved
 from tests.support.models import ModelConnector
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, set_platform_config, use
@@ -254,7 +255,8 @@ def test_the_runner_output_is_strings_with_the_logs_on_stdout_and_exit_code_by_f
     outputs = []
     for source in (ok_source, bad_source):
         adapter = make_adapter(ModelConnector(source))
-        outputs.append(adapter.run(target, manifest, config))
+        approval = approved(make_adapter(ModelConnector(FakeRunSource())), target, manifest, config)
+        outputs.append(adapter.run(target, manifest, approval))
     ok, bad = outputs
 
     assert (ok.exit_code, ok.stdout, ok.stderr) == (0, "\n".join(["line one"] * 4), None)
@@ -271,6 +273,7 @@ def test_comparable_output_is_the_runner_evidence_and_nothing_else(
 
     config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
     manifest = optimus_context(target).manifest
+    config = approved(make_adapter(ModelConnector(FakeRunSource())), target, manifest, config)
     good = make_adapter(ModelConnector(FakeRunSource())).run(target, manifest, config)
     rejected = make_adapter(
         ModelConnector(FakeRunSource(faults={"submit": ComfyOptError("comfy_rejected", "x")}))

@@ -32,7 +32,6 @@ from tests.support.analyst_endpoint import (
 from tests.support.checks import fresh_target, write_goal
 from tests.support.evidence import DECODED, build_replicas
 from tests.support.goals import axis
-from tests.support.pending import SETTLED_PARTIAL
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluated, use
@@ -141,7 +140,6 @@ def test_with_no_analyst_every_constraint_is_unverified_and_nothing_was_scored(
     assert (manifest["state"], manifest["aggregates"]) == ("complete", {})
 
 
-@SETTLED_PARTIAL
 def test_a_replica_that_failed_leaves_its_checks_unverified_and_is_counted_in_replica_count(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

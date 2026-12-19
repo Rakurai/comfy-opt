@@ -210,7 +210,11 @@ def evaluate_goal(
         execution=evidence.execution,
     )
     run.write_manifest(manifest)
-    run.write_status(manifest.state, failure)
+    if run.read_status().state == "running":
+        # Progress is settled once. A run its execution already settled (the platform's own
+        # `complete`, or the runner's `failed`) keeps the file as digested; the manifest alone
+        # says how the measurement went.
+        run.write_status(manifest.state, failure)
 
     details: dict[str, Any] = {
         "run_id": evidence.run_id,

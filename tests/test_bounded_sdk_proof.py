@@ -18,6 +18,7 @@ from clo.models.policy import StopConditions
 from typer.testing import CliRunner, Result
 
 from tests.smoke.operator import PROOF_STOP_CONDITIONS, SEED_VALUE, bound_run, pin_seeds
+from tests.support.attempts import advertised, drifted, records
 from tests.support.scripted_sdk import Step, scripted_run
 from tests.support.sdk_project import Judgment, Project, build_project, manifest_of
 from tests.support.targets import commit_all, load_yaml
@@ -94,6 +95,10 @@ def test_one_measured_submission_after_the_baseline_completes_at_the_limit_with_
     assert replica["seeds"] == {"3.seed": SEED_VALUE}
     [output] = replica["outputs"]
     assert (project.path / record.evidence_ref / output["file"]).is_file()
+    # The baseline and the measured proposal were both measured after their execution settled:
+    # every file each attempt record advertised still holds the digest it recorded.
+    assert len(records(project.path)) == 2
+    assert advertised(project.path) and drifted(project.path) == {}
 
 
 def test_a_rejected_proposal_gets_no_correction_and_no_render_and_ends_the_run_unmeasured(

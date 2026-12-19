@@ -29,7 +29,6 @@ from tests.support.checks import (
     write_goal,
 )
 from tests.support.goals import axis
-from tests.support.pending import SETTLED_PARTIAL
 from tests.support.rescore import (
     edit_manifest,
     manifest_of,
@@ -315,7 +314,6 @@ def test_an_analyst_that_gives_up_leaves_a_failed_new_run_and_the_result_says_so
 # Partial evidence and older runs
 
 
-@SETTLED_PARTIAL
 def test_expected_slots_survive_a_partial_source_and_only_decoded_images_are_scored(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

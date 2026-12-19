@@ -22,7 +22,6 @@ from tests.support.analyst_endpoint import configure_analyst
 from tests.support.catalogs import catalog, node_spec, widget
 from tests.support.checks import add_node, edit_surface, fresh_target, write_goal
 from tests.support.goals import axis
-from tests.support.pending import SETTLED_PARTIAL
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, evaluated, set_platform_config, use
@@ -306,7 +305,6 @@ def test_a_catalog_that_cannot_be_read_falls_back_to_names_and_the_manifest_says
 # E5, E6: partial batches, run-level faults, dedupe groups
 
 
-@SETTLED_PARTIAL
 def test_one_replica_failing_at_runtime_leaves_a_comparable_run_with_three_scored(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,8 +359,7 @@ def test_a_submission_rejected_part_way_is_a_run_level_failure_and_stops_the_run
     result = evaluate(target)
 
     assert result.exit_code == 1
-    # Some jobs acknowledged and one rejected is a mixed answer: the engine settles it as uncertain.
-    assert json.loads(result.stderr)["code"] == "PLATFORM_FAILED"
+    assert json.loads(result.stderr)["code"] == "RUN_FAILED"
     assert source.count("submit") == 2
     assert (state_of(target)["state"], state_of(target)["failure"]["phase"]) == (
         "failed",

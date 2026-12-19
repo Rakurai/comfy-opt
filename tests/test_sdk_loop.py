@@ -25,6 +25,7 @@ from typer.testing import CliRunner, Result
 
 from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef
 from tests.support.analyst_endpoint import ANALYST_KEY
+from tests.support.attempts import advertised, drifted
 from tests.support.models import SD15
 from tests.support.scripted_sdk import Files, Step, scripted_run
 from tests.support.sdk_project import (
@@ -290,6 +291,10 @@ def test_an_unjudged_baseline_aborts_at_exit_zero_and_a_completed_run_is_told_ap
     assert git(project.path, "branch", "--list", RECORDED) == ""
     (leaf,) = baseline_attempts(project.path)
     assert image_of(leaf) == rendering(0)  # the unmeasured image is retained
+    # The execution settled before any measurement, so the unscored attempt is terminal and
+    # verifiable: its status is final and every digest the engine recorded still holds.
+    assert json.loads((leaf / "status.json").read_text())["state"] == "complete"
+    assert advertised(project.path) and drifted(project.path) == {}
     scripted.assert_clean()
 
     with scripted_run(monkeypatch, project.path, {}) as repeat_scripted:

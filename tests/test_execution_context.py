@@ -20,6 +20,7 @@ from clo.models.evaluation import ExecutionConfig
 
 from tests.support.adapter import make_adapter, optimus_context, tree_snapshot
 from tests.support.checks import fresh_target
+from tests.support.engine import approved
 from tests.support.models import ModelConnector
 from tests.support.run_source import FakeRunSource
 
@@ -50,7 +51,8 @@ def context(target: Path, tmp_path: Path, experiment: str, attempt: str) -> Exec
 def execute(target: Path, config: ExecutionConfig) -> FakeRunSource:
     source = FakeRunSource()
     manifest = optimus_context(target).manifest
-    output = make_adapter(ModelConnector(source)).run(target, manifest, config)
+    adapter = make_adapter(ModelConnector(source))
+    output = adapter.run(target, manifest, approved(adapter, target, manifest, config))
     assert output.exit_code == 0
     return source
 
@@ -81,9 +83,12 @@ def test_a_leaf_that_already_exists_is_refused_and_nothing_in_it_changes(
     before = tree_snapshot(config.output_dir)
     source = FakeRunSource()
     manifest = optimus_context(target).manifest
+    adapter = make_adapter(ModelConnector(source))
+    config = approved(adapter, target, manifest, config)
+    assert config.output_dir is not None
 
     with pytest.raises(OutputClaimError):
-        make_adapter(ModelConnector(source)).run(target, manifest, config)
+        adapter.run(target, manifest, config)
 
     assert tree_snapshot(config.output_dir) == before
     assert source.submitted == []
@@ -135,7 +140,7 @@ def test_retained_evidence_names_the_assigned_run_experiment_and_attempt(
     ]
 
     for experiment, attempt in executions:
-        config = context(target, tmp_path, experiment, attempt)
+        config = approved(adapter, target, manifest, context(target, tmp_path, experiment, attempt))
         output = adapter.run(target, manifest, config)
         result = adapter.evaluate(output, target, manifest, config)
 
@@ -160,10 +165,27 @@ def test_retained_evidence_names_the_assigned_run_experiment_and_attempt(
 def test_an_assigned_leaf_without_a_full_identity_is_a_platform_failure(
     target: Path, tmp_path: Path
 ) -> None:
-    config = context(target, tmp_path, "exp-1", "attempt-001").model_copy(
-        update={"attempt_id": None}
-    )
     manifest = optimus_context(target).manifest
+    adapter = make_adapter(ModelConnector(FakeRunSource()))
+    config = approved(
+        adapter, target, manifest, context(target, tmp_path, "exp-1", "attempt-001")
+    ).model_copy(update={"attempt_id": None})
 
-    with pytest.raises(PlatformFailure):
-        make_adapter(ModelConnector(FakeRunSource())).run(target, manifest, config)
+    with pytest.raises(PlatformFailure, match="lacks a run, experiment or attempt id"):
+        adapter.run(target, manifest, config)
+
+
+def test_an_execution_without_the_engines_context_claims_uploads_and_calls_nothing(
+    target: Path, tmp_path: Path
+) -> None:
+    """A registered run is always the engine's: with no approval there is no alternate path."""
+    source = FakeRunSource()
+    connector = ModelConnector(source)
+    config = context(target, tmp_path, "exp-1", "attempt-001")
+    assert config.domain is None and config.output_dir is not None
+
+    with pytest.raises(PlatformFailure, match="no approval"):
+        make_adapter(connector).run(target, optimus_context(target).manifest, config)
+
+    assert not config.output_dir.exists()
+    assert connector.urls == [] and source.calls == [] and source.uploads == []

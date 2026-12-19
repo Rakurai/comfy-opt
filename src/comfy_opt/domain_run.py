@@ -87,13 +87,11 @@ def _differing(
     }
 
 
-def refusal(plan: Plan, approved: Approved | None) -> str | None:
-    """Why this execution must not start, or `None`. Without an approval only the plan's own
-    problems refuse: they are what the platform could not run past."""
+def refusal(plan: Plan, approved: Approved) -> str | None:
+    """Why this execution must not start, or `None`. The plan's own problems refuse first: they
+    are what the platform could not run past."""
     if plan.problems:
         return " ".join(problem.message for problem in plan.problems)
-    if approved is None:
-        return None
     if plan.facts != approved.facts:
         return "The graph to submit is not the one that was prepared and approved."
     held = {reference.slot: reference.sha256 for reference in plan.staged.references}
@@ -115,11 +113,9 @@ def refusal(plan: Plan, approved: Approved | None) -> str | None:
     return None
 
 
-def seed_refusal(plan: SeedPlan, approved: Approved | None) -> str | None:
+def seed_refusal(plan: SeedPlan, approved: Approved) -> str | None:
     """Why the seeds this execution would submit are not the approved policy, or `None`. A literal
     (zero included) must be realized exactly; a draw is any integer."""
-    if approved is None:
-        return None
     policy: SeedPolicy = {
         name: "draw" if resolution == "random" else plan.replicas[0][name]
         for name, resolution in plan.resolutions.items()
