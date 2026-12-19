@@ -1,4 +1,4 @@
-"""A proposal that cannot be read gets feedback before submission, without its content."""
+"""A proposal that cannot be read gets feedback before submission that says what is wrong."""
 
 from __future__ import annotations
 
@@ -20,24 +20,24 @@ def target(tmp_path: Path) -> Path:
     return fresh_target(tmp_path)
 
 
-def test_unparseable_workflow_text_is_not_echoed(target: Path) -> None:
+def test_unparseable_workflow_text_is_reported_by_position_and_not_echoed(target: Path) -> None:
     commit_parent(target)
     (target / "workflow.json").write_text(f'{{"3": {SECRET}')
 
     found = objections(target)
 
-    assert len(found) == 1 and "workflow.json" in found[0] and "malformed" in found[0]
+    assert len(found) == 1 and "workflow.json" in found[0] and "line 1 column 7" in found[0]
     assert SECRET not in found[0]
 
 
-def test_a_node_without_an_inputs_mapping_is_reported_without_its_content(target: Path) -> None:
+def test_a_node_without_an_inputs_mapping_is_named(target: Path) -> None:
     commit_parent(target)
-    (target / "workflow.json").write_text(f'{{"{SECRET}": {{"class_type": "X"}}}}')
+    (target / "workflow.json").write_text('{"17": {"class_type": "X"}}')
 
     found = objections(target)
 
     assert len(found) == 1 and "workflow.json" in found[0]
-    assert SECRET not in found[0]
+    assert "node '17' has no inputs mapping" in found[0]
 
 
 def test_an_unreadable_parent_is_an_objection_not_a_pass(target: Path) -> None:

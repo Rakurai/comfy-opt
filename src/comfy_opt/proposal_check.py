@@ -4,13 +4,12 @@ A proposal is the worktree's `workflow.json`; the parent is the same file at `HE
 input is compared by value between the two. When the parent has no workflow there is nothing to
 compare, so the freeze rule is skipped. Objections name the node and key, never a value, except
 a catalog objection, which names the class or model file to correct. A malformed file is reported
-by name with a fixed sentence. Pure of optimus: the adapter wraps the messages.
+by name with what is wrong in it. Pure of optimus: the adapter wraps the messages.
 """
 
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 from collections.abc import Callable, Mapping
 from importlib import resources
@@ -46,7 +45,6 @@ _UI_FORMAT = (
     f"The proposed {WORKFLOW_FILE} is a UI-format export, not an API-format graph. Replace it "
     "with an API-format graph, or have the operator convert the export with `comfy-opt import`."
 )
-_SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
 _Pair = tuple[str, str]
 
 
@@ -131,12 +129,5 @@ def _git(worktree: Path, *arguments: str) -> bytes:
 
 
 def _malformed(error: ComfyOptError) -> str:
-    """The feedback for a workflow that cannot be read: the file when it is plain text, and no
-    reason, since a reason can quote node IDs or keys the proposal wrote. Content never
-    travels."""
-    file = (error.details or {}).get("file")
-    where = file if isinstance(file, str) and _SAFE_TEXT.fullmatch(file) else "the workflow file"
-    return (
-        f"The proposed workflow cannot be read: {where} is malformed. "
-        "Correct it before resubmitting."
-    )
+    """The feedback for a workflow that cannot be read: the file and what is wrong with it."""
+    return f"The proposed workflow cannot be read. {error.message}. Correct it before resubmitting."

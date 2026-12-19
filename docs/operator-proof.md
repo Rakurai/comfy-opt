@@ -78,7 +78,7 @@ clo optimize --branch main --instruction "Make it a lighthouse at dusk" \
   --file clo/policy.yaml=../lighthouse-settings/policy.yaml
 ```
 
-A file in the request such as `--file input/photo.png=~/pictures/photo.png` becomes a project image the workflow can name.
+A file in the request such as `--file input/photo.png=$HOME/pictures/photo.png` becomes a project image the workflow can name.
 
 ## Read the result
 
@@ -99,7 +99,16 @@ clo optimize --branch main --instruction "Make the sky stormier, keep the lighth
 
 The workflow's seeds are the seeds used, so this renders the same seeds as the first try and the difference comes from the edit. To get a different image from the same workflow, ask for it: `--instruction "Same workflow, a different seed"` edits the seed and the commit records it.
 
-Omit `--instruction` to run an experiment: tries chained under the policy's stop conditions, each shown the previous try's scores and the judge's notes on every image. When you are done, `clo integrate --branch main --into <target> --message "..."` or ordinary Git carries the result forward.
+An experiment chains tries under the policy's stop conditions. Each try is shown the previous scores and the judge's notes on the images. Run it on a branch of its own and begin by scoring the workflow as it is:
+
+```
+git branch try/stormier main
+clo optimize --branch try/stormier --experiment --instruction "Render the workflow unchanged." \
+  --file goal.yaml=../lighthouse-settings/goal.yaml \
+  --file clo/policy.yaml=../lighthouse-settings/policy.yaml
+```
+
+`clo integrate --branch try/stormier --into main --message "Stormier sky"` then adds the finished branch to `main` as one commit and deletes the branch.
 
 ## When something is wrong
 

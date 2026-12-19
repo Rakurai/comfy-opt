@@ -45,6 +45,10 @@ def parse_workflow(content: bytes) -> ApiWorkflow:
     export raises `ui_format_workflow`."""
     try:
         document = json.loads(content)
+    except json.JSONDecodeError as error:
+        raise invalid_workflow(
+            f"is not valid json: {error.msg} at line {error.lineno} column {error.colno}"
+        ) from None
     except ValueError:
         raise invalid_workflow("is not valid json") from None
     if not isinstance(document, dict):

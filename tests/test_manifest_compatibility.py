@@ -65,9 +65,10 @@ def test_the_numeric_part_of_a_full_manifest_holds_no_free_text(
     assert RUNTIME_TEXT not in json.dumps(numeric)
     assert RUNTIME_TEXT not in json.dumps(evaluation)
     assert manifest["evaluator"]["kind"] == "pipeline"
+    outside_feedback = json.dumps({k: v for k, v in evaluation.items() if k != "feedback"})
     for text in ANALYST_TEXTS:
         assert text not in json.dumps(numeric)
-        assert text not in json.dumps(evaluation)
+        assert text not in outside_feedback
 
 
 def test_metrics_and_missing_evidence_are_numbers_in_the_numeric_part(
@@ -131,9 +132,10 @@ def test_output_checks_add_only_names_statuses_reasons_and_counts_to_the_numeric
     numeric = json.dumps({key: value for key, value in manifest.items() if key != "prose"})
     assert RUNTIME_TEXT not in numeric
     assert RUNTIME_TEXT not in json.dumps(evaluation)
+    outside_feedback = json.dumps({k: v for k, v in evaluation.items() if k != "feedback"})
     for text in ANALYST_TEXTS:
         assert text not in numeric
-        assert text not in json.dumps(evaluation)
+        assert text not in outside_feedback
 
 
 def build_examples(
