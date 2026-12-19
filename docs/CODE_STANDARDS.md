@@ -28,7 +28,7 @@ Distinguish two failure classes by what is broken, not by convenience. A broken 
 
 ## Configuration
 
-Validate process and manifest configuration at startup through the declared Pydantic schemas, and name the missing or malformed setting. Keep operator-tunable defaults (seed replicas, timeouts) in `platform_config` or `platform_policy`, and name any other constant once at module level, not in call sites. Do not add placeholder successes or demo paths to ordinary behavior.
+Validate process and manifest configuration at startup through the declared Pydantic schemas, and name the missing or malformed setting. Keep operator-tunable defaults (seed replicas, timeouts) in `platform_config` or `platform_policy`, not in call sites. Do not add placeholder successes or demo paths to ordinary behavior.
 
 ## Prompts and model calls
 

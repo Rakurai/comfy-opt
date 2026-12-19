@@ -32,6 +32,6 @@ The analyst's prompt prose is validated through the smoke test and design iterat
 
 ## Running and reporting
 
-Tests run offline and need no secrets. Run no full test suite, locally or in GitHub checks. Run lint and type checks and only the named tests a change touches; after a failure rerun only what failed. A documentation-only change runs no tests. A `smoke` test runs only with the engineer's authorization and within the live-run limits the repository primer sets. When a test fails, diagnose across code, expectation and environment before touching it; skipping, quarantining or loosening a failing test can hide an unmet requirement. When an expectation was wrong, say why and how the requirement stays protected. Report which checks ran and which evidence was unavailable, separating "not run" from "failed".
+Tests run offline and need no secrets. A `smoke` test runs only within the live-run limits the repository primer sets. When a test fails, diagnose across code, expectation and environment before touching it; skipping, quarantining or loosening a failing test can hide an unmet requirement. When an expectation was wrong, say why and how the requirement stays protected. Report which checks ran and which evidence was unavailable, separating "not run" from "failed".
 
 A worker who disputes a designer's expectation preserves the failing test rather than editing it.

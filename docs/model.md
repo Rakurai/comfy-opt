@@ -46,7 +46,7 @@ Without a goal, an endpoint or a key no analyst runs: the result is `judgment: u
 
 ## Output checks and evidence
 
-A required element yields check `required.<name>` (wanted: `present`) and a forbidden element `forbidden.<name>` (wanted: `absent`). A check is `passed`, `failed` or `unverified` with a reason; the manifest aggregates each across every expected slot, so a partial batch never reads `passed`. Checks are evidence, not gates: they change no score, comparability or run state (ADR-0019). Optimus alone decides what a constraint excludes.
+A required element yields check `required.<name>` (wanted: `present`) and a forbidden element `forbidden.<name>` (wanted: `absent`). A check is `passed`, `failed` or `unverified` with a reason; the manifest aggregates each across every expected slot, so a partial batch never reads `passed`. Checks are evidence, not gates: they change no score, comparability or run state. Optimus alone decides what a constraint excludes.
 
 Objective metrics are five deterministic Pillow measures (sharpness, luminance mean and spread, clipped dark and clipped bright), taken on every decodable output and versioned. They never enter the blend. Missing evidence is a per-output list of `{kind, target}` over a closed set of kinds that says why evidence is absent: a replica failed, the analyst was not configured, unavailable or malformed, or an element was not judged.
 
