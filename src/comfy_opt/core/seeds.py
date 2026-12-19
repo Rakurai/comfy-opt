@@ -19,9 +19,6 @@ from comfy_opt.core.workflow_format import ApiWorkflow
 SEED_NAMES = frozenset({"seed", "noise_seed", "rand_seed"})
 """Input keys that are seed inputs by name, compared case-insensitively."""
 
-SEED_LIMIT = 2**64
-"""Derived seeds are integers in `0 .. SEED_LIMIT - 1`."""
-
 SeedDetection = Literal["catalog", "names_only"]
 
 

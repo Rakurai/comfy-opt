@@ -33,7 +33,7 @@ A started project therefore needs no manifest edit. It scores once the operator 
 - a frozen input changed from the parent. When the parent has no `workflow.json` the comparison is skipped.
 - a project image path under `input/` that is no file.
 - a UI-format `workflow.json`, with the instruction to run `comfy-opt import`.
-- with ComfyUI reachable: a `class_type` not installed, an input the class lacks (naming the class's inputs) and a model-file input naming a file that is not installed (naming up to 12 that are). With ComfyUI unreachable these objections are skipped with a warning, and the run halts as a platform failure.
+- with ComfyUI reachable: a `class_type` not installed, and a common loader naming a model file that is not installed (naming up to 12 that are). With ComfyUI unreachable these objections are skipped with a warning, and the run halts as a platform failure.
 
 Optimus runs an unchanged tree without calling Check.
 

@@ -130,7 +130,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
 
     def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         """Objections to a proposal that changes a frozen input, names a project image that does
-        not exist or cannot be read, or names a class, input or model file ComfyUI lacks. The
+        not exist or cannot be read, or names a class or model file ComfyUI lacks. The
         working policy snapshot decides what is frozen."""
         messages = proposal_objections(
             context.worktree_path, context.policy.platform_policy, self._catalog_objections

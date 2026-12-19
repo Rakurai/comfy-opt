@@ -7,7 +7,7 @@ not its formula.
 
 from __future__ import annotations
 
-from comfy_opt.core.seeds import SEED_LIMIT, SeedPlan, derive_seed, detect_seed_inputs, plan_seeds
+from comfy_opt.core.seeds import SeedPlan, derive_seed, detect_seed_inputs, plan_seeds
 from comfy_opt.core.workflow_format import ApiWorkflow
 from tests.support.catalogs import catalog, node_spec, widget
 
@@ -75,7 +75,7 @@ def test_derived_seeds_are_deterministic_in_range_and_distinct_across_replicas_a
     assert first.replicas == second.replicas
     values = [v for replica in first.replicas[1:] for v in replica.values()]
     assert len(values) == len(set(values)) == 10
-    assert all(0 <= v < SEED_LIMIT for v in values)
+    assert all(0 <= v < 2**64 for v in values)
     assert max(values) > 2**32  # the 64-bit range, not a 32-bit one
 
 

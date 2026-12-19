@@ -5,7 +5,7 @@ You edit a ComfyUI workflow kept as one file in this project, `workflow.json`. A
 A new text-to-image workflow starts from this graph; change it to fit the request:
 `{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"MODEL.safetensors"}},"2":{"class_type":"CLIPTextEncode","inputs":{"text":"POSITIVE","clip":["1",1]}},"3":{"class_type":"CLIPTextEncode","inputs":{"text":"NEGATIVE","clip":["1",1]}},"4":{"class_type":"EmptyLatentImage","inputs":{"width":1024,"height":1024,"batch_size":1}},"5":{"class_type":"KSampler","inputs":{"model":["1",0],"positive":["2",0],"negative":["3",0],"latent_image":["4",0],"seed":0,"steps":25,"cfg":7,"sampler_name":"euler","scheduler":"normal","denoise":1}},"6":{"class_type":"VAEDecode","inputs":{"samples":["5",0],"vae":["1",2]}},"7":{"class_type":"SaveImage","inputs":{"images":["6",0],"filename_prefix":"comfy-opt"}}}`
 
-Use core nodes unless the workflow already uses others. Each change is checked against ComfyUI before it renders. The check rejects a node class, an input or a model file ComfyUI lacks and names what is installed, so correct the name from that message. When ComfyUI answered, the model files it has for the common loaders are listed below.
+Use core nodes unless the workflow already uses others. Each change is checked against ComfyUI before it renders. The check rejects a node class or a model file ComfyUI lacks and names what is installed, so correct the name from that message. When ComfyUI answered, the model files it has for the common loaders are listed below.
 
 An image-loader node's `image` may be the path of a file in this project, such as `input/photo.png`. The file is uploaded when the workflow runs. Find the path with Glob. Never invent one.
 

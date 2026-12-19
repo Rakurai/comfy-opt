@@ -9,7 +9,7 @@ An operator can start an empty directory, describe a workflow in words and see i
 - **Start.** `clo start --platform comfy-opt` commits only the manifest the adapter supplies, with no ComfyUI contact. The project needs no manifest edit afterward.
 - **Request.** `clo optimize --branch main --instruction ... --file ...` makes one try. The builder creates or edits `workflow.json`, in ComfyUI API format. The request may supply the operator's own workflow, a goal, a policy and project images.
 - **Seeds.** The seed in the workflow is the seed used. A changed prompt renders with the same seeds, a repeated request reproduces the same images, and another image is an edit of the seed, recorded in the commit.
-- **Guidance and Check.** The builder is told which model files ComfyUI lists for common loaders. Before rendering, Check objects to a frozen input changed, a project image that does not exist, a UI-format workflow, and a class, input or model file ComfyUI lacks, naming what is installed.
+- **Guidance and Check.** The builder is told which model files ComfyUI lists for common loaders. Before rendering, Check objects to a frozen input changed, a project image that does not exist, a UI-format workflow, and a class or model file ComfyUI lacks, naming what is installed.
 - **Scoring.** With a goal, an analyst endpoint in the policy and `COMFY_OPT_ANALYST_API_KEY`, each try is scored and the next try in an experiment is shown the per-image notes. Without any of them the try is committed unscored with its images.
 - **Import.** `comfy-opt import UI.json --output FILE` writes one API-format file and nothing else. It refuses an existing FILE.
 

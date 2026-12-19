@@ -37,7 +37,6 @@ def messages(target: Path, connector: ModelConnector | None) -> list[str]:
 def break_the_workflow(target: Path) -> None:
     commit_parent(target)
     set_input(target, "4", ckpt_name="missing.safetensors")
-    set_input(target, "3", bogus=1)
     add_node(target, "20", "NoSuchNode", {"x": 1})
 
 
@@ -47,11 +46,9 @@ def test_check_names_uninstalled_models_and_classes(target: Path) -> None:
 
     found = messages(target, comfy(checkpoints=names))
 
-    assert len(found) == 3
+    assert len(found) == 2
     [model] = mentions(found, "Node 4", "ckpt_name", "missing.safetensors")
     assert "model11.safetensors" in model and "model12.safetensors" not in model
-    [unknown_input] = mentions(found, "Node 3", "bogus")
-    assert "seed" in unknown_input and "steps" in unknown_input
     assert mentions(found, "Node 20", "NoSuchNode", "not installed")
 
 
@@ -63,6 +60,7 @@ def test_check_skips_the_catalog_when_comfyui_is_unreachable(target: Path) -> No
 
 def test_check_passes_a_workflow_ComfyUI_knows(target: Path) -> None:
     commit_parent(target)
+    set_input(target, "3", grown_input_2=1)  # a class can accept inputs it does not list
     set_input(target, "6", text="a lighthouse")
 
     assert messages(target, comfy(checkpoints=(SD15,))) == []
