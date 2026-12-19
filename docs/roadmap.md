@@ -4,12 +4,15 @@ As of 19 December 2026. The image milestone is one operation: start an empty pro
 
 ## Current work
 
-- **Merged.** [Feasibility](../spike-results/feasibility.md), [workflow conversion and goal](stories/import-and-goal/story.md), [standalone execution](stories/walking-skeleton/story.md), [image evaluation](stories/evaluator-pipeline/story.md) and [SDK integration](stories/sdk-port/story.md) established rendering, replicas, output checks and the Optimus pairing.
-- **In progress.** [One operation](stories/one-operation/story.md): one workflow file, seeds taken from the workflow, settings in the policy, a builder told what is installed, and adoption of the Optimus release that provides `clo start`, `--branch` runs and `--file`. The [operator guide](operator-proof.md) is the live check.
+No feature is active.
 
-## Later
+- **Merged.** [Feasibility](../spike-results/feasibility.md), [workflow conversion and goal](stories/import-and-goal/story.md), [standalone execution](stories/walking-skeleton/story.md), [image evaluation](stories/evaluator-pipeline/story.md), [SDK integration](stories/sdk-port/story.md) and [one operation](stories/one-operation/story.md) established rendering, replicas, output checks, the Optimus pairing and the single workflow file with one request. The [operator guide](operator-proof.md) is the live check.
+- **Maintenance issues.** [#206](https://github.com/Rakurai/comfy-opt/issues/206) moves the Optimus pin to main. [#207](https://github.com/Rakurai/comfy-opt/issues/207) records the real reason an image is unscored. [#208](https://github.com/Rakurai/comfy-opt/issues/208) corrects two docstring citations.
 
-- **Export.** Build a fresh UI workflow from a chosen version, reusing layout where possible and verifying that it reopens with an equivalent graph.
+## Unscheduled candidates
+
+Neither is planned. Reopen one when an operator's failure or need names it.
+
 - **Further graph checks.** Unsupported graph constructs on a real import, video when a suitable workflow exists, and more checks as failures warrant.
 - **Calibration.** Score calibration and performance tuning.
 
