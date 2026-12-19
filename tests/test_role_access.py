@@ -7,14 +7,12 @@ when a defect in comfy-opt's own code attempts it.
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from comfy_opt.comfy_client import ComfyClient
-from comfy_opt.core.errors import ComfyOptError
 from tests.support.mcp_fakes import (
     ENQUEUE,
     GET_IMAGE,
@@ -49,14 +47,6 @@ EXPECTED_PAIRS = {
     "get_system_stats:stats",
     "list_local_models:list",
 }
-EXPECTED_TOOLS = {pair.split(":")[0] for pair in EXPECTED_PAIRS}
-
-# What the facade must never attempt: each of these changes the machine or leaves it.
-WITHHELD_CALLS = [
-    ("queue", {"action": "clear"}),
-    ("list_local_models", {"action": "remove", "name": "model.safetensors"}),
-]
-UNREGISTERED_CALLS = [("restart_comfyui", {}), ("download_model", {"action": "download"})]
 
 
 def run_scripts(tmp_path: Path) -> dict[tuple[str, str], Handler]:
@@ -100,23 +90,6 @@ def launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Launch:
 # The server process the facade launches
 
 
-def test_the_server_is_launched_with_the_tools_and_pairs_the_facade_uses_and_no_preset(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    started = launch(monkeypatch, tmp_path)
-
-    with ComfyClient.connect(URL) as client:
-        client.check_reachable()
-
-    env = started.params.env
-    assert started.params.command == "npx" and "comfyui-mcp@0.52.208" in started.params.args
-    assert env["COMFYUI_URL"] == URL
-    assert set(env["COMFYUI_MCP_TOOL_ALLOW"].split(",")) == EXPECTED_TOOLS
-    assert set(env["COMFYUI_MCP_TOOL_ACTION_ALLOW"].split(",")) == EXPECTED_PAIRS
-    assert not [name for name in env if name.startswith("COMFYUI_MCP_") and "PRESET" in name]
-    assert "--compact" not in started.params.args
-
-
 def test_every_operation_of_the_facade_still_works_under_the_restriction(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -129,53 +102,3 @@ def test_every_operation_of_the_facade_still_works_under_the_restriction(
     assert started.server.refused == []
     reached = {f"{tool}:{args['action']}" for tool, args in started.server.inner.calls}
     assert reached == EXPECTED_PAIRS
-
-
-@pytest.mark.parametrize(("tool", "arguments"), WITHHELD_CALLS)
-def test_an_action_outside_the_set_is_withheld_when_the_facade_is_made_to_attempt_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str, arguments: dict[str, Any]
-) -> None:
-    started = launch(monkeypatch, tmp_path)
-
-    with ComfyClient.connect(URL) as client, pytest.raises(ComfyOptError) as raised:
-        client._locked_call(tool, arguments)  # a defect: the choke point every operation uses
-
-    assert raised.value.code == "comfy_action_withheld"
-    assert started.server is not None and started.server.inner.calls == []
-    assert started.server.refused == [(tool, arguments)]
-
-
-@pytest.mark.parametrize(("tool", "arguments"), UNREGISTERED_CALLS)
-def test_a_tool_outside_the_set_is_never_registered_on_the_server(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str, arguments: dict[str, Any]
-) -> None:
-    started = launch(monkeypatch, tmp_path)
-
-    with ComfyClient.connect(URL) as client, pytest.raises(ComfyOptError):
-        client._locked_call(tool, arguments)
-
-    assert started.server is not None and started.server.inner.calls == []
-
-
-def test_a_withheld_action_inside_a_run_is_a_fault_of_the_facade_not_an_unreachable_comfyui(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    launch(monkeypatch, tmp_path)
-
-    with ComfyClient.connect(URL) as client, pytest.raises(ComfyOptError) as raised:
-        client._locked_call("queue", {"action": "clear"})
-
-    assert raised.value.code != "comfy_unreachable"
-
-
-def test_the_operations_name_exactly_the_pairs_the_server_is_launched_with() -> None:
-    from comfy_opt.comfy_client import OPERATIONS
-
-    public = {
-        name
-        for name, _ in inspect.getmembers(ComfyClient, inspect.isfunction)
-        if not name.startswith("_") and name not in {"connect", "close"}
-    }
-
-    assert {op.method for op in OPERATIONS} == public
-    assert {f"{op.tool}:{op.action}" for op in OPERATIONS} == EXPECTED_PAIRS

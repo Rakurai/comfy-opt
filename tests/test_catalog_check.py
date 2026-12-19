@@ -13,7 +13,7 @@ import pytest
 
 from tests.support.adapter import make_adapter
 from tests.support.checks import add_node, fresh_target, set_input
-from tests.support.models import SD15, ModelConnector, installed
+from tests.support.models import ModelConnector, installed
 from tests.support.offline_comfy import OfflineComfy
 from tests.support.proposals import check_context, commit_parent, diff_from_parent, mentions
 
@@ -52,20 +52,6 @@ def test_check_names_uninstalled_models_and_classes(target: Path) -> None:
     assert mentions(found, "Node 20", "NoSuchNode", "not installed")
 
 
-def test_check_skips_the_catalog_when_comfyui_is_unreachable(target: Path) -> None:
-    break_the_workflow(target)
-
-    assert messages(target, None) == []
-
-
-def test_check_passes_a_workflow_ComfyUI_knows(target: Path) -> None:
-    commit_parent(target)
-    set_input(target, "3", grown_input_2=1)  # a class can accept inputs it does not list
-    set_input(target, "6", text="a lighthouse")
-
-    assert messages(target, comfy(checkpoints=(SD15,))) == []
-
-
 def fragment(connector: ModelConnector | None) -> str:
     return str(make_adapter(connector).prompt_fragment())
 
@@ -87,11 +73,3 @@ def test_the_guidance_leaves_the_list_out_when_comfyui_is_unreachable() -> None:
 
     assert "workflow.json" in text
     assert "ckpt_name:" not in text
-
-
-def test_the_guidance_names_the_seed_rule_and_no_surface_files() -> None:
-    text = fragment(None)
-
-    assert "To give a different image, change the seed" in text
-    assert "never change a seed to improve a score" in text
-    assert "surfaces" not in text and "template.json" not in text

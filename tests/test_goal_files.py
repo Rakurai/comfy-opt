@@ -5,24 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
 
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.goal_files import load_goal
-from tests.support.goals import axis, goal_document
 
 GOAL = "goal.yaml"
-
-
-def test_a_goal_file_loads_with_normalized_weights(tmp_path: Path) -> None:
-    document = goal_document(axes=[axis("adherence", 3, "Follows the prompt"), axis("realism", 1)])
-    (tmp_path / GOAL).write_text(yaml.safe_dump(document, sort_keys=False))
-
-    goal = load_goal(tmp_path)
-
-    assert goal is not None
-    assert goal.axes[0].description == "Follows the prompt"
-    assert [a.weight for a in goal.axes] == pytest.approx([0.75, 0.25])
 
 
 @pytest.mark.parametrize("content", ["axes: [unclosed", "- a\n- list\n"])

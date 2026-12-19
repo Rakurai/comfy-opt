@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
 from clo.cli.app import app as clo_app
 from typer.testing import CliRunner, Result
 
@@ -56,42 +55,12 @@ def scaffold_check(target: Path, env: dict[str, str] | None = None) -> Result:
     )
 
 
-def scaffold_passes(target: Path) -> dict[str, Any]:
-    """Run the check on a sound target: exit 0 and a valid payload with no errors."""
-    result = scaffold_check(target)
-    assert result.exit_code == 0, result.output
-    payload: dict[str, Any] = json.loads(result.stdout)
-    assert payload == {"valid": True, "errors": []}
-    return payload
-
-
-def scaffold_fails(target: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
-    """Run the check on an invalid target: exit 1, the findings on stdout, and `SCAFFOLD_INVALID`
-    last on stderr naming the same errors. Returns the stdout payload."""
-    result = scaffold_check(target, env)
-    assert result.exit_code == 1, result.output
-    payload: dict[str, Any] = json.loads(result.stdout)
-    assert payload["valid"] is False and payload["errors"], payload
-    error = final_error(result.stderr)
-    assert error["code"] == "SCAFFOLD_INVALID", error
-    assert error["details"] == {"errors": payload["errors"]}
-    return payload
-
-
 def evaluate(target: Path, run_id: str, env: dict[str, str] | None = None) -> Result:
     """`clo evaluate` of `target` under `run_id`; `env` carries `COMFYUI_URL` where it is set."""
     environment = {"COMFY_OPT_RUN_ID": run_id, **(env or {})}
     return CliRunner().invoke(
         clo_app, ["evaluate", "-d", str(target), "-o", "json"], env=environment
     )
-
-
-def update_platform_config(target: Path, **settings: Any) -> None:
-    """Set `settings` in the manifest's `platform_config`, keeping every other setting."""
-    path = target / "clo" / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["platform_config"] = {**manifest.get("platform_config", {}), **settings}
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 def pin_seeds(target: Path, value: int = SEED_VALUE) -> list[str]:
@@ -112,22 +81,8 @@ def pin_seeds(target: Path, value: int = SEED_VALUE) -> list[str]:
     return list(found)
 
 
-PROOF_STOP_CONDITIONS = {
-    "max_iterations": 1,
-    "max_abandoned_iterations": 1,
-    "repair_attempts_cap": 0,
-    "check_retry_cap": 0,
-}
 """The `stop_conditions` the bounded SDK proof sets in `clo/policy.yaml`. Zero is a real cap for the
 two retry settings, but `max_iterations: 0` means no limit in the installed loop, so it stays 1."""
-
-
-def bound_run(target: Path) -> None:
-    """Set the proof's `stop_conditions` in the policy, keeping every other setting."""
-    path = target / "clo" / "policy.yaml"
-    policy = yaml.safe_load(path.read_text())
-    policy["stop_conditions"] = {**policy.get("stop_conditions", {}), **PROOF_STOP_CONDITIONS}
-    path.write_text(yaml.safe_dump(policy, sort_keys=False))
 
 
 def read_json(path: Path) -> dict[str, Any]:

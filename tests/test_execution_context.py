@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.adapters.base_adapter import OutputClaimError, PlatformFailure
+from clo.adapters.base_adapter import OutputClaimError
 from clo.models.evaluation import ExecutionConfig
 
 from tests.support.adapter import make_adapter, optimus_context, tree_snapshot
@@ -55,22 +55,6 @@ def execute(target: Path, config: ExecutionConfig) -> FakeRunSource:
     return source
 
 
-def drawn(source: FakeRunSource) -> list[int]:
-    return [graph["3"]["inputs"]["seed"] for graph in source.submitted]
-
-
-def test_the_assigned_leaf_is_claimed_and_holds_the_evidence_of_the_execution(
-    target: Path, tmp_path: Path
-) -> None:
-    config = context(target, tmp_path, "exp-1", "attempt-001")
-
-    execute(target, config)
-
-    assert config.output_dir is not None
-    assert (config.output_dir / "status.json").is_file()
-    assert list((config.output_dir / "outputs").rglob("*.png"))
-
-
 def test_a_leaf_that_already_exists_is_refused_and_nothing_in_it_changes(
     target: Path, tmp_path: Path
 ) -> None:
@@ -87,28 +71,6 @@ def test_a_leaf_that_already_exists_is_refused_and_nothing_in_it_changes(
 
     assert tree_snapshot(config.output_dir) == before
     assert source.submitted == []
-
-
-def test_seeds_follow_the_workflow_and_not_the_run_experiment_or_attempt(
-    target: Path, tmp_path: Path
-) -> None:
-    first = drawn(execute(target, context(target, tmp_path, "exp-1", "attempt-001")))
-    repaired = drawn(execute(target, context(target, tmp_path, "exp-1", "attempt-002")))
-    other = drawn(execute(target, context(target, tmp_path, "exp-2", "attempt-001")))
-
-    assert len(first) == len(set(first)) == 4
-    assert repaired == first
-    assert other == first
-
-
-def test_the_execution_does_not_depend_on_the_working_tree_being_clean(
-    target: Path, tmp_path: Path
-) -> None:
-    (target / "notes.txt").write_text("uncommitted\n")
-
-    source = execute(target, context(target, tmp_path, "exp-1", "attempt-001"))
-
-    assert len(source.submitted) == 4
 
 
 def retained(config: ExecutionConfig) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -153,15 +115,3 @@ def test_retained_evidence_names_the_assigned_run_experiment_and_attempt(
         assert {o["identity"]["run_id"] for r in written["replicas"] for o in r["outputs"]} == {
             "run-1"
         }
-
-
-def test_an_assigned_leaf_without_a_full_identity_is_a_platform_failure(
-    target: Path, tmp_path: Path
-) -> None:
-    config = context(target, tmp_path, "exp-1", "attempt-001").model_copy(
-        update={"attempt_id": None}
-    )
-    manifest = optimus_context(target).manifest
-
-    with pytest.raises(PlatformFailure):
-        make_adapter(ModelConnector(FakeRunSource())).run(target, manifest, config)

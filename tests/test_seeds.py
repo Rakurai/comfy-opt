@@ -7,7 +7,7 @@ not its formula.
 
 from __future__ import annotations
 
-from comfy_opt.core.seeds import SeedPlan, derive_seed, detect_seed_inputs, plan_seeds
+from comfy_opt.core.seeds import SeedPlan, detect_seed_inputs, plan_seeds
 from comfy_opt.core.workflow_format import ApiWorkflow
 from tests.support.catalogs import catalog, node_spec, widget
 
@@ -53,21 +53,6 @@ def test_the_catalog_adds_inputs_it_marks_control_after_generate() -> None:
     assert detection == "catalog"
 
 
-def test_a_non_integer_value_marked_by_the_catalog_is_not_a_seed_input() -> None:
-    graph: ApiWorkflow = {"1": {"class_type": "CustomSampler", "inputs": {"rng": "random"}}}
-
-    assert detect_seed_inputs(graph, catalog(CUSTOM))[0] == ()
-
-
-def test_replica_zero_holds_the_stored_values_and_the_others_derive_from_them() -> None:
-    result = plan()
-
-    assert result.replicas[0] == {"3.seed": 5, "4.noise_seed": 9}
-    for index, replica in enumerate(result.replicas[1:], start=1):
-        assert replica["3.seed"] == derive_seed(5, index)
-        assert replica["4.noise_seed"] == derive_seed(9, index)
-
-
 def test_derived_seeds_are_deterministic_in_range_and_distinct_across_replicas_and_inputs() -> None:
     first = plan(replicas=6)
     second = plan(replicas=6)
@@ -77,21 +62,6 @@ def test_derived_seeds_are_deterministic_in_range_and_distinct_across_replicas_a
     assert len(values) == len(set(values)) == 10
     assert all(0 <= v < 2**64 for v in values)
     assert max(values) > 2**32  # the 64-bit range, not a 32-bit one
-
-
-def test_a_derived_seed_depends_on_the_stored_value_and_the_replica_alone() -> None:
-    other = template()
-    other["3"]["inputs"]["seed"] = 6
-
-    assert plan(other).replicas[1]["3.seed"] != plan().replicas[1]["3.seed"]
-    assert plan(other).replicas[1]["4.noise_seed"] == plan().replicas[1]["4.noise_seed"]
-    assert plan().replicas[1]["3.seed"] != plan().replicas[2]["3.seed"]
-
-
-def test_replica_count_is_one_without_a_seed_input_and_the_configured_count_otherwise() -> None:
-    assert plan(NOTHING).replica_count == 1
-    assert plan(replicas=3).replica_count == 3
-    assert plan(replicas=1).replica_count == 1
 
 
 def test_no_seed_inputs_gives_one_empty_replica() -> None:

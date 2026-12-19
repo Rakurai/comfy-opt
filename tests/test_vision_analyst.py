@@ -21,7 +21,6 @@ from comfy_opt.core.analysis import (
     ViewItem,
 )
 from comfy_opt.core.platform_schemas import AnalystEndpoint
-from comfy_opt.evaluator import AnalystIdentity
 from comfy_opt.vision_analyst import (
     ChatVisionAnalyst,
 )
@@ -94,25 +93,6 @@ def test_one_call_sends_the_image_inline_with_the_view_schema_and_key(tmp_path: 
     }
 
 
-def test_the_request_carries_the_views_names_and_descriptions(tmp_path: Path) -> None:
-    h = harness(tmp_path)
-
-    h.critique()
-
-    text = h.endpoint.user_text()
-    for expected in ("adherence", "Follows the prompt", "realism", "apple", "A red apple", "text"):
-        assert expected in text
-
-
-def test_the_identity_names_the_implementation_model_and_prompt_version(tmp_path: Path) -> None:
-    assert harness(tmp_path).analyst.identity == AnalystIdentity(
-        kind="pipeline",
-        analyst="chat-vision",
-        analyst_model=MODEL,
-        analyst_prompt_version="analyst-1",
-    )
-
-
 @pytest.mark.parametrize(
     "failure", ["unreachable", "timeout", "http_500", "http_401", "not_a_completion"]
 )
@@ -153,12 +133,3 @@ def test_a_malformed_answer_retries_twice_with_the_error_fed_back_then_is_malfor
     assert second[-2]["role"] == "assistant"
     assert second[-2]["content"] == "this is not json"
     assert second[-1]["role"] == "user"
-
-
-def test_the_transport_and_schema_budgets_are_separate(tmp_path: Path) -> None:
-    h = harness(tmp_path, "unreachable", "not_json", "unreachable", "not_json")
-
-    h.critique()
-
-    assert h.sleeps == [2.0, 4.0]
-

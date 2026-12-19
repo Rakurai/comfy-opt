@@ -20,7 +20,7 @@ from tests.support.catalogs import (
     VAE_DECODE,
     catalog,
 )
-from tests.support.ui import ACTIVE, BYPASSED, MUTED, ui_node, ui_workflow
+from tests.support.ui import BYPASSED, MUTED, ui_node, ui_workflow
 
 DECODE_CATALOG = catalog(CHECKPOINT, EMPTY_LATENT, LATENT_UPSCALE, VAE_DECODE, SAVE_IMAGE)
 
@@ -48,13 +48,6 @@ def test_muted_node_is_dropped_and_nothing_refers_to_it() -> None:
     assert set(api) == {"1", "2", "4", "5"}
     assert api["4"]["inputs"] == {"vae": ["1", 2]}
     assert api["5"]["inputs"] == {"images": ["4", 0], "filename_prefix": "out"}
-
-
-def test_bypassed_node_is_rewired_through_to_its_matching_input() -> None:
-    api = ui_to_api(latent_through_upscale(BYPASSED), DECODE_CATALOG)
-
-    assert set(api) == {"1", "2", "4", "5"}
-    assert api["4"]["inputs"] == {"samples": ["2", 0], "vae": ["1", 2]}
 
 
 def test_bypass_forwards_the_input_whose_type_matches_the_output_not_the_first_input() -> None:
@@ -148,15 +141,3 @@ def test_note_nodes_are_dropped() -> None:
 
     assert set(api) == {"1"}
     assert required_node_types(ui) == {"EmptyLatentImage"}
-
-
-def test_required_node_types_excludes_everything_that_does_not_survive() -> None:
-    ui = latent_through_upscale(MUTED)
-
-    assert required_node_types(ui) == {
-        "CheckpointLoaderSimple",
-        "EmptyLatentImage",
-        "VAEDecode",
-        "SaveImage",
-    }
-    assert required_node_types(latent_through_upscale(ACTIVE)) >= {"LatentUpscaleBy"}

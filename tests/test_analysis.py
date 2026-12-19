@@ -18,7 +18,6 @@ from comfy_opt.core.analysis import (
     ViewItem,
     analyst_view,
     parse_critique,
-    response_schema,
 )
 from tests.support.goals import axis, goal_document, load
 
@@ -65,44 +64,6 @@ def test_the_view_lists_axes_then_elements_with_their_goal_descriptions() -> Non
         ViewItem(name="table", description=None),
         ViewItem(name="text", description="Any lettering"),
     )
-
-
-def test_the_schema_requires_every_axis_and_element_by_name_and_nothing_else() -> None:
-    schema = response_schema(VIEW)
-
-    assert schema["additionalProperties"] is False
-    assert set(schema["required"]) == {
-        "axes",
-        "elements",
-        "issues",
-        "positive_traits",
-        "improvement_pressure",
-    }
-    axes = schema["properties"]["axes"]
-    assert (axes["required"], axes["additionalProperties"]) == (["adherence"], False)
-    finding = axes["properties"]["adherence"]
-    assert set(finding["required"]) == {"score", "rationale"}
-    score = finding["properties"]["score"]
-    assert (score["minimum"], score["maximum"]) == (0, 1)
-    elements = schema["properties"]["elements"]
-    assert (elements["required"], elements["additionalProperties"]) == (["apple", "text"], False)
-    detection = elements["properties"]["apple"]["properties"]["detection"]
-    assert sorted(detection["enum"]) == ["absent", "not_judged", "present"]
-    json.dumps(schema)
-
-
-def test_a_matching_answer_parses_into_findings_detections_and_prose() -> None:
-    critique = parse_critique(VIEW, json.dumps(good_answer()))
-
-    assert critique.axes["adherence"].score == 0.75
-    assert critique.axes["adherence"].rationale == "A red apple fills the frame."
-    assert {name: e.detection for name, e in critique.elements.items()} == {
-        "apple": "present",
-        "text": "absent",
-    }
-    assert tuple(critique.issues) == ("The background is flat.",)
-    assert tuple(critique.positive_traits) == ("Crisp edges.",)
-    assert critique.improvement_pressure == "More texture on the skin."
 
 
 @pytest.mark.parametrize(

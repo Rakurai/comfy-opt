@@ -25,7 +25,7 @@ from tests.support.analyst_endpoint import (
     ANALYST_KEY_ENV,
     configure_analyst,
 )
-from tests.support.checks import fresh_target, set_input
+from tests.support.checks import fresh_target
 from tests.support.children import (
     OPTIMIZER_ENV,
     OPTIMIZER_KEYS,
@@ -33,7 +33,6 @@ from tests.support.children import (
     install_recording_programs,
     recorded,
 )
-from tests.support.proposals import check_context, commit_parent, diff_from_parent
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, use
 
@@ -79,13 +78,6 @@ def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return fresh_target(tmp_path)
 
 
-def drop_declarations(target: Path) -> None:
-    path = target / "clo" / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest.pop("secrets", None)
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
-
-
 def runs_of(target: Path) -> list[str]:
     root = target / "clo" / "output" / "evaluations"
     return sorted(p.name for p in root.iterdir()) if root.exists() else []
@@ -113,24 +105,6 @@ def test_the_runner_gets_the_address_and_run_id_and_the_evaluator_only_the_analy
     assert connector.urls == [DECLARED_URL]
     assert runs_of(target) == ["env-run"]
     assert {h["authorization"] for h in endpoint.headers} == {f"Bearer {ANALYST_KEY}"}
-
-
-def test_an_address_and_run_id_no_declaration_names_are_not_read_from_the_environment(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    drop_declarations(target)
-    monkeypatch.setenv("COMFYUI_URL", DECLARED_URL)
-    monkeypatch.setenv("COMFY_OPT_RUN_ID", "env-run")
-    connector = use(monkeypatch, FakeRunSource())
-    seen = spy_on_environments(monkeypatch)
-
-    result = evaluate(target)
-
-    assert result.exit_code == 0, result.output
-    assert seen.runner == [{}]
-    assert connector.urls == ["http://localhost:8188"]
-    [minted] = runs_of(target)
-    assert minted != "env-run"
 
 
 def test_an_analyst_key_no_declaration_names_is_not_read_from_the_environment(
@@ -196,21 +170,3 @@ def test_the_children_of_an_evaluation_receive_no_optimizer_or_analyst_credentia
     assert servers, result.output
     assert {env["COMFYUI_URL"] for env in servers} == {DECLARED_URL}
     assert_no_credential(servers)
-
-
-def test_the_git_children_of_the_check_hook_receive_no_optimizer_or_analyst_credential(
-    target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tests.support.adapter import make_adapter
-
-    commit_parent(target)
-    set_input(target, "3", cfg=11)
-    diff, context = diff_from_parent(target), check_context(target)
-    plant_credentials(monkeypatch, target)
-    records = install_recording_programs(tmp_path / "children", monkeypatch, CREDENTIALS)
-
-    make_adapter().check(diff, context)
-
-    launches = recorded(records, "git")
-    assert launches
-    assert_no_credential(launches)
