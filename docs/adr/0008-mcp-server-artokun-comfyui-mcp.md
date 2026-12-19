@@ -1,5 +1,7 @@
 # MCP server: the `comfyui-mcp` server, pinned and reached through one facade
 
+Status: accepted. The facade calls no graph-shape check, though the Access paragraph lists one.
+
 comfy-opt's adapter reaches **Live ComfyUI** through artokun's `comfyui-mcp` server (npm, MIT), launched on demand by the MCP client with `npx`. We do not fork it and do not bundle it. The user's install story stays single-source on the Python side.
 
 **Pin.** The server is pinned to an exact version, `comfyui-mcp@0.52.208`, in one constant owned by the facade. Upstream's tool surface has changed incompatibly between releases (tools were folded into action-parameterized ones, and retired names return an error naming their replacement), so an unpinned or loosely pinned server is a hidden dependency. A bump is a facade change: re-verify each tool and action the facade names against `docs/primer-comfyui-mcp.md`, update the primer, then move the constant. The `comfy` Claude Code plugin ignores any pin and runs the latest server, so what a plugin session shows is not evidence of what the pin does.

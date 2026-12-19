@@ -1,6 +1,6 @@
 # comfy-opt
 
-An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the loop; comfy-opt owns what is specific to ComfyUI: rendering a workflow, scoring its images and telling the builder what is installed. Its `core/` code is kept free of optimus imports for testability, not as a separate product surface.
+An optimus [[PlatformAdapter]] for ComfyUI workflows. Optimus owns the loop; comfy-opt owns what is specific to ComfyUI: rendering a workflow, scoring its images and telling the builder what is installed.
 
 ## Language
 
@@ -22,10 +22,10 @@ LiteGraph JSON saved by ComfyUI's web UI. Never edited; `comfy-opt import` conve
 A `{node_id, key}` pair listed in the policy's `tuning.frozen`. Frozen means only that the builder may not change it.
 
 **Seed input**:
-An integer workflow input named `seed`, `noise_seed` or `rand_seed` (case-insensitive) or marked `control_after_generate` by the node catalog.
+An integer workflow input that is a random seed, found by its name or by the node catalog's `control_after_generate` mark.
 
 **Seed replica**:
-One render of the workflow. Replica 1 submits the workflow's values; replicas 2 to N change only the seed inputs, each derived from the stored value and the replica index. Replicas are not distinct candidates.
+One render of the workflow. Replicas after the first change only the seed inputs. Replicas are not distinct candidates.
 _Avoid_: candidate, generation, individual.
 
 **Batch**:
@@ -45,7 +45,7 @@ An operator-declared evaluation dimension: name, description and weight. Weights
 _Avoid_: dimension, metric.
 
 **Visual analyst**:
-The model-backed image critic inside the plugin evaluator. It scores each axis and detects each element, in observable-image language only. Configured by `platform_policy.analyst`, keyed by `COMFY_OPT_ANALYST_API_KEY`. Not an optimus role.
+The model-backed image critic inside the plugin evaluator. It scores each axis and detects each element, in observable-image language only. Not an optimus role.
 _Avoid_: "analyst" as a role name.
 
 **Analyst skipped**:
@@ -56,29 +56,29 @@ The two stages the adapter runs for every execution, as modules `comfy_opt.runne
 _Avoid_: "evaluator" alone.
 
 **Output check**:
-A required element's `present` verdict or a forbidden element's `absent` verdict, named `required.<element>` or `forbidden.<element>`, aggregated over a batch as `passed`, `failed` or `unverified`. Evidence, not a gate (ADR-0019). Optimus decides what a constraint excludes.
+A required element's `present` verdict or a forbidden element's `absent` verdict, named `required.<element>` or `forbidden.<element>`, aggregated over a batch as `passed`, `failed` or `unverified`. Evidence, not a gate. Optimus decides what a constraint excludes.
 _Avoid_: bare "check", gate, threshold.
 
 **Check**:
-Optimus's stage that inspects a proposed edit before it renders. comfy-opt's objections name a frozen input changed, a missing project image, a UI-format workflow, or something ComfyUI lacks.
+Optimus's stage that inspects a proposed edit before it renders. comfy-opt supplies its objections.
 
 **Feedback**:
-Text in the evaluation result that optimus shows the next try: per image the blend, each weak axis with its rationale, each failed element, then the improvement pressure.
+Text in the evaluation result that optimus shows the next try: the analyst's notes on each distinct image, in observable-image language.
 
 **Results manifest**:
-`manifest.json` in a run directory: every expected output with identity, file, scores, metrics, missing evidence and checks, plus aggregates and the evaluator identity. Numbers and statuses are kept apart from prose. Additive-only after first release.
+`manifest.json` in a run directory: every expected output with its identity, file, scores, metrics, missing evidence and checks, plus aggregates and the evaluator identity. Numbers and statuses are kept apart from prose.
 
 **Status file**:
-`status.json` in a run directory: `running`, `complete` or `failed`, replaced atomically.
+`status.json` in a run directory: whether the run is `running`, `complete` or `failed`.
 
 **Run directory**:
-Where one run's status, manifest and outputs live: optimus's assigned leaf under `clo/output/` in an optimization, or `clo/output/evaluations/<run id>` for `clo evaluate`.
+Where one run's status, manifest and outputs live.
 
 **Objective metrics**:
-Five deterministic Pillow measures of each decoded output: `sharpness`, `luminance_mean`, `luminance_std`, `clipped_dark`, `clipped_bright` (`metrics-1`). Evidence beside the scores, never in the blend.
+Deterministic Pillow measures of each decoded output. Evidence beside the scores, never in the blend.
 
 **Missing evidence**:
-A per-output list of `{kind, target}` naming evidence an output lacks. Kinds: `replica_failed`, `analyst_not_configured`, `analyst_unavailable`, `analyst_malformed`, `not_judged`.
+A per-output list of `{kind, target}` naming evidence an output lacks.
 
 **Evaluator identity**:
 The manifest's `{version, kind, components}`: identifiers only, never a URL, key or free text.
@@ -93,16 +93,13 @@ The analyst's forward-looking hint in observable-image language: what direction 
 The adapter's answer to whether a run can be scored: true when no run-level fault was recorded and at least one replica decoded.
 
 **Scaffold check**:
-Optimus's `clo scaffold-check` calling the adapter's probe: ComfyUI reachable, the workflow coherent, freeze references real, declared model files installed. Read-only; never at the start of a run.
-
-**ComfyUI graph-shape check**:
-The MCP server's structural check of an API workflow against ComfyUI's node catalog. Not ours; always called by that name, never "validation".
+Optimus's `clo scaffold-check` calling the adapter's probe of ComfyUI and the project. Read-only; never at the start of a run.
 
 **Live ComfyUI**:
 A running ComfyUI reachable over HTTP at `COMFYUI_URL`. Required throughout; comfy-opt duplicates nothing ComfyUI exposes.
 
 **MCP server**:
-The `comfyui-mcp` npm package, pinned by ADR-0008 and reached only through the facade. Upstream facts are in `docs/primer-comfyui-mcp.md`.
+The `comfyui-mcp` npm package, reached only through the facade.
 
 **PlatformAdapter**:
 The optimus Protocol that bundles platform components. `ComfyOptPlatformAdapter` subclasses [[BasePlatformAdapter]].
@@ -119,4 +116,4 @@ The optimus Protocol that bundles platform components. `ComfyOptPlatformAdapter`
 - "candidate", "generation", "population", "template", "surface": do not use. Optimus is a single linear chain; the workflow is one file.
 - "evaluator" is the **Plugin evaluator**; optimus has no evaluator role.
 - "passed" is not about comparability; that is `has_comparable_output`.
-- Bare "validate" is banned unless qualified: **Scaffold check**, a schema parse (`model_validate` at load), or the **ComfyUI graph-shape check**.
+- Bare "validate" is banned unless qualified: **Scaffold check** or a schema parse (`model_validate` at load).

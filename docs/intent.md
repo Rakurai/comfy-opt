@@ -14,6 +14,4 @@ The seed in the workflow is the seed used. Changing a prompt re-renders with the
 
 Optimus coordinates the builder, enforces scope and budget, records history and integrates results. comfy-opt supplies the ComfyUI knowledge, the render and the evidence. It never ranks candidates for publication and runs no second search loop.
 
-Rendering needs an operator-provided ComfyUI. Scoring needs a vision endpoint compatible with the OpenAI chat API. Video, population search, model-compatibility solving, score-threshold gates and exporting back to a UI workflow are outside this milestone.
-
-See the [roadmap](roadmap.md) for what is planned.
+Rendering needs an operator-provided ComfyUI, and scoring an operator-provided vision endpoint. Video, population search, model-compatibility solving, score-threshold gates and exporting back to a UI workflow are outside the product as it stands.

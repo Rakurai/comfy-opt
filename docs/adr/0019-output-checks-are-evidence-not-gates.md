@@ -1,5 +1,7 @@
 # Output checks are evidence, not gates
 
+Status: superseded in part. The second paragraph of Decision is replaced: checks travel as the evaluation result's constraints, and the evidence reference is its own field.
+
 ## Context
 
 ADR-0006 rejects quality-threshold hard gates and treats forbidden-element and required-element presence as signals inside the evaluation. An operator who needs to know whether a batch showed every required element and none of the forbidden ones had no direct answer. Optimus's SDK-native loop publishes an evaluation result with named constraints that read `passed`, `failed` or `unverified`, so the question can be answered in a shape the loop understands.

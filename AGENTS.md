@@ -10,9 +10,10 @@ At assignment start, apply published and local-only entries in `docs/agents/over
 
 - `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
 - `docs/architecture.md` owns approved engineering structure and architectural constraints, including the optimus contract comfy-opt targets.
-- `docs/model.md`, when present, owns distinctive computational semantics (seeds, run evidence, scoring and the results manifest).
-- `docs/primer-comfyui-mcp.md` owns upstream facts about the `comfyui-mcp` server and plugin: the tool surface, the facade's tool mapping and verified behavior. It records no comfy-opt decisions.
+- `docs/model.md` owns distinctive computational semantics (seeds, run evidence, scoring and the results manifest).
+- `docs/primer-comfyui-mcp.md` owns upstream facts about the `comfyui-mcp` server: the tool surface, the facade's tool mapping and verified behavior. It records no comfy-opt decisions.
 - `CONTEXT.md` owns the glossary. Use its canonical terms.
+- `docs/operator-proof.md` owns the operator walkthrough from an empty directory to a second change.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
 - `docs/roadmap.md` owns the project roadmap: candidate and active features, and open items that span features.
 - `docs/stories/<slug>/story.md` owns the feature's outcome, behavior and acceptance criteria. It outlives the feature.
@@ -26,11 +27,11 @@ The slice issue selects an increment and its acceptance criteria against the fea
 
 Put temporary documents in the checkout's gitignored `.scratch/<scope>/<purpose>/`. Use the feature, issue, PR or sprint as the scope and name files for their contents. Reserve a meaningfully named purpose directory exclusively (`mkdir` without `-p`); add a random suffix when it already exists or concurrent writers are expected.
 
-The session that settles a durable decision updates its owner. Approved intent may lead code on development branches; actual implementation and verification establish progress. Completed work merged into the default branch supports its documentation claims.
+Approved intent may lead code on development branches; actual implementation and verification establish progress. Completed work merged into the default branch supports its documentation claims.
 
 Feature completion preserves only still-relevant durable meaning and removes that feature's spent `plans/<feature>/` directory; `story.md` stays. Slice completion retains the directory. Keep one home per fact and use Git history for obsolete material.
 
-Outcomes and tests provide evidence, not authority to redefine requirements. The repository primer records branch, tracker and validation choices. The implementor supplies workers with their assignment and applicable workflow guidance.
+Outcomes and tests provide evidence, not authority to redefine requirements. The repository primer records branch, tracker and validation command choices. The implementor supplies workers with their assignment and applicable workflow guidance.
 
 ## Planning surfaces and authorization
 
