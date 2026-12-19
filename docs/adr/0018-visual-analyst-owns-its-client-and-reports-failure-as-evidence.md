@@ -1,6 +1,6 @@
 # The visual analyst owns its model client and reports failure as evidence
 
-**Configuration update.** The SDK integration supersedes the endpoint setting below. Use `platform_config.analyst` and the [current declaration rules](../operator-proof.md). The decision to give the analyst its own client still applies. Optimus requires a usable primary metric to record a measurement. A missing assessment can therefore halt optimization even when standalone evaluation retains its image.
+Status: superseded in part. The endpoint setting under Decision is replaced by `platform_policy.analyst`; the decision to give the analyst its own client stands.
 
 ## Context
 
