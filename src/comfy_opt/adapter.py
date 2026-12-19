@@ -89,9 +89,9 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         It carries no policy, workflow, images or Main, and reads or writes nothing."""
         return Manifest.model_validate(manifest_document(project_name))
 
-    def structural_paths(self) -> tuple[str, ...]:
+    def structural_paths(self) -> list[str]:
         """The declaration files beyond the manifest's editable surface."""
-        return ("workflow-inputs.yaml", "bindings.yaml")
+        return ["workflow-inputs.yaml", "bindings.yaml"]
 
     def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         """Objections to a proposal that changes a frozen input or one a bound upload supplies,
