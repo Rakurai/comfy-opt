@@ -46,6 +46,7 @@ from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvid
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import MediaCritic, evaluate_run
+from comfy_opt.optimus_files import manifest_document
 from comfy_opt.proposal_check import GUIDANCE, proposal_objections
 from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
 from comfy_opt.standalone_run import claim_standalone_run, output_root, select_analyst
@@ -81,6 +82,16 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
 
     def prompt_fragment(self) -> str:
         return GUIDANCE
+
+    def bootstrap(self, project_name: str) -> Manifest:
+        """The manifest of an empty project: the importer's identity, surface and declarations.
+
+        It carries no policy, workflow, images or Main, and reads or writes nothing."""
+        return Manifest.model_validate(manifest_document(project_name))
+
+    def structural_paths(self) -> tuple[str, ...]:
+        """The declaration files beyond the manifest's editable surface."""
+        return ("workflow-inputs.yaml", "bindings.yaml")
 
     def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
         """Objections to a proposal that changes a frozen input or one a bound upload supplies,
