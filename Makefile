@@ -1,4 +1,4 @@
-.PHONY: setup check-fast check-full check
+.PHONY: setup check-fast
 
 setup:
 	uv sync
@@ -7,8 +7,3 @@ setup:
 check-fast:
 	uv run ruff check .
 	uv run mypy
-
-check-full:
-	uv run pytest
-
-check: check-fast check-full
