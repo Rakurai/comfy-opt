@@ -285,3 +285,43 @@ def test_comparable_output_is_the_runner_evidence_and_nothing_else(
     with pytest.raises(ComfyOptError) as raised:
         adapter.has_comparable_output(RunnerOutput())
     assert raised.value.code == "internal_error"
+
+
+def test_a_standalone_run_is_complete_only_once_its_manifest_is_readable(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer polling `status.json` keeps waiting while it reads `running`; it must find
+    `manifest.json` the moment the status says `complete`, images unjudged included."""
+    from comfy_opt.core.run_files import RunDirectory
+
+    seen: list[tuple[str, bool]] = []
+    write_status = RunDirectory.write_status
+
+    def recording(self: RunDirectory, state: Any, failure: Any = None) -> Any:
+        seen.append((state, (self.path / "manifest.json").is_file()))
+        return write_status(self, state, failure)
+
+    monkeypatch.setattr(RunDirectory, "write_status", recording)
+    use(monkeypatch, FakeRunSource())
+
+    result = evaluate(target)  # no analyst configured: the images stay unjudged
+
+    assert result.exit_code == 0, result.output
+    assert [state for state, _ in seen] == ["complete"]
+    assert all(published for _, published in seen)
+
+
+def test_a_standalone_execution_claims_no_file_the_evaluation_rewrites(
+    target: Path, tmp_path: Path
+) -> None:
+    from clo.models.evaluation import ExecutionConfig
+
+    config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
+    manifest = optimus_context(target).manifest
+    config = approved(make_adapter(ModelConnector(FakeRunSource())), target, manifest, config)
+
+    output = make_adapter(ModelConnector(FakeRunSource())).run(target, manifest, config)
+
+    assert output.execution is not None
+    assert output.execution.files
+    assert not [f for f in output.execution.files if f.endswith("status.json")]

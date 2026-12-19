@@ -54,7 +54,7 @@ from comfy_opt.core.released_feedback import (
     safe_code,
 )
 from comfy_opt.core.result_mapping import map_evaluation, replica_count
-from comfy_opt.core.run_files import RunDirectory
+from comfy_opt.core.run_files import STATUS_FILE, RunDirectory
 from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
@@ -203,9 +203,10 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             raise ComfyUnreachableError(failure.message)  # nothing was submitted: halt, no verdict
         root = run_dir.path if standalone else project
         account = report(plan, evidence, executed.receipts, run_dir=run_dir.path, root=root)
-        if account.outcome == "succeeded":
+        if account.outcome == "succeeded" and not standalone:
             # Settled before the engine digests the directory: a later measurement must not
-            # rewrite a file the execution already advertised as its evidence.
+            # rewrite a file the execution already advertised as its evidence. A standalone run
+            # has no digest; its evaluation publishes the manifest and then settles the status.
             run_dir.write_status("complete")
         if failure is not None and failure.code == REFUSED:
             _LOG.warning("run refused before submission")
@@ -345,7 +346,7 @@ def _facts(account: Report, standalone_root: Path | None) -> ExecutionFacts:
         seeds=[RealizedSeed(replica=s.replica, location=s.location, value=s.value)
                for s in account.seeds],
         outputs=[OutputSlot(slot=o.slot, replica=o.replica, file=o.file) for o in account.outputs],
-        files=list(account.files),
+        files=[f for f in account.files if standalone_root is None or f != STATUS_FILE],
         standalone_root=standalone_root,
     )  # fmt: skip
 
