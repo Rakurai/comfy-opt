@@ -1,23 +1,13 @@
-"""E2, E3, E4: seed detection, resolution, draws and strategy as a pure module.
+"""E2, E3, E4: seed detection and replica derivation as a pure module.
 
-Expected values are written from `docs/model.md` (Seeds and replicas), not from the formula:
-tests assert properties (precedence, determinism, range, distinctness) and the stated labels.
+Tests assert the properties the model gives the derivation (replica 0 holds the stored values,
+determinism, range, distinctness, dependence on the stored value and the replica index alone),
+not its formula.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
-import pytest
-
-from comfy_opt.core.goal import PinnedInput
-from comfy_opt.core.seeds import (
-    SEED_LIMIT,
-    SeedPlan,
-    chain_seed,
-    detect_seed_inputs,
-    plan_seeds,
-)
+from comfy_opt.core.seeds import SeedPlan, derive_seed, detect_seed_inputs, plan_seeds
 from comfy_opt.core.workflow_format import ApiWorkflow
 from tests.support.catalogs import catalog, node_spec, widget
 
@@ -32,27 +22,8 @@ def template() -> ApiWorkflow:
     }
 
 
-def with_surface_override() -> ApiWorkflow:
-    graph = template()
-    graph["4"]["inputs"]["noise_seed"] = 77
-    return graph
-
-
-def pin(node_id: str, key: str) -> PinnedInput:
-    return PinnedInput(node_id=node_id, key=key, value=1)
-
-
-def plan(
-    graph: ApiWorkflow | None = None,
-    *,
-    tmpl: ApiWorkflow | None = None,
-    pins: tuple[PinnedInput, ...] = (),
-    chain: int = 11,
-    run: str = "evaluate",
-    replicas: int = 4,
-) -> SeedPlan:
-    base = template()
-    return plan_seeds(graph or base, tmpl or base, None, pins, chain, run, replicas)
+def plan(graph: ApiWorkflow | None = None, *, replicas: int = 4) -> SeedPlan:
+    return plan_seeds(graph or template(), None, replicas)
 
 
 def test_detection_by_name_is_case_insensitive_integer_only_and_excludes_connections() -> None:
@@ -88,106 +59,43 @@ def test_a_non_integer_value_marked_by_the_catalog_is_not_a_seed_input() -> None
     assert detect_seed_inputs(graph, catalog(CUSTOM))[0] == ()
 
 
-def test_pin_beats_surface_override_beats_draw() -> None:
-    graph = with_surface_override()
-    graph["3"]["inputs"]["seed"] = 99  # pinned, and different from the template
-    graph["5"] = {"class_type": "KSampler", "inputs": {"seed": 1}}
-    tmpl = template()
-    tmpl["5"] = {"class_type": "KSampler", "inputs": {"seed": 1}}
-
-    result = plan(graph, tmpl=tmpl, pins=(pin("3", "seed"),))
-
-    assert dict(result.resolutions) == {
-        "3.seed": "goal_pin",
-        "4.noise_seed": "surface",
-        "5.seed": "random",
-    }
-    for replica in result.replicas:
-        assert replica["3.seed"] == 99
-        assert replica["4.noise_seed"] == 77
-    assert len({r["5.seed"] for r in result.replicas}) == 4
-
-
-def test_a_pin_equal_to_the_template_value_is_still_a_pin() -> None:
-    result = plan(pins=(pin("3", "seed"), pin("4", "noise_seed")))
-
-    assert dict(result.resolutions) == {"3.seed": "goal_pin", "4.noise_seed": "goal_pin"}
-
-
-def test_an_untouched_surface_value_is_drawn_over() -> None:
+def test_replica_zero_holds_the_stored_values_and_the_others_derive_from_them() -> None:
     result = plan()
 
-    assert dict(result.resolutions) == {"3.seed": "random", "4.noise_seed": "random"}
-    assert all(r["3.seed"] != 5 for r in result.replicas)
+    assert result.replicas[0] == {"3.seed": 5, "4.noise_seed": 9}
+    for index, replica in enumerate(result.replicas[1:], start=1):
+        assert replica["3.seed"] == derive_seed(5, index)
+        assert replica["4.noise_seed"] == derive_seed(9, index)
 
 
-def test_draws_are_deterministic_in_range_and_distinct_across_replicas_and_inputs() -> None:
+def test_derived_seeds_are_deterministic_in_range_and_distinct_across_replicas_and_inputs() -> None:
     first = plan(replicas=6)
     second = plan(replicas=6)
 
     assert first.replicas == second.replicas
-    values = [v for replica in first.replicas for v in replica.values()]
-    assert len(values) == len(set(values)) == 12
-    assert all(0 <= v < SEED_LIMIT for v in values)
+    values = [v for replica in first.replicas[1:] for v in replica.values()]
+    assert len(values) == len(set(values)) == 10
+    assert all(0 <= v < 2**64 for v in values)
     assert max(values) > 2**32  # the 64-bit range, not a 32-bit one
 
 
-@pytest.mark.parametrize("changed", [{"chain": 12}, {"run": "exp-001"}])
-def test_each_draw_input_changes_the_draw(changed: dict[str, Any]) -> None:
-    assert plan(**changed).replicas != plan().replicas
+def test_a_derived_seed_depends_on_the_stored_value_and_the_replica_alone() -> None:
+    other = template()
+    other["3"]["inputs"]["seed"] = 6
+
+    assert plan(other).replicas[1]["3.seed"] != plan().replicas[1]["3.seed"]
+    assert plan(other).replicas[1]["4.noise_seed"] == plan().replicas[1]["4.noise_seed"]
+    assert plan().replicas[1]["3.seed"] != plan().replicas[2]["3.seed"]
 
 
-def test_replica_count_is_one_when_nothing_is_drawn_and_the_configured_count_otherwise() -> None:
-    pinned = plan(pins=(pin("3", "seed"), pin("4", "noise_seed")))
-
-    assert pinned.replica_count == 1
-    assert plan(NOTHING, tmpl=NOTHING).replica_count == 1
+def test_replica_count_is_one_without_a_seed_input_and_the_configured_count_otherwise() -> None:
+    assert plan(NOTHING).replica_count == 1
     assert plan(replicas=3).replica_count == 3
     assert plan(replicas=1).replica_count == 1
 
 
 def test_no_seed_inputs_gives_one_empty_replica() -> None:
-    result = plan(NOTHING, tmpl=NOTHING)
+    result = plan(NOTHING)
 
     assert result.replicas == ({},)
     assert result.inputs == ()
-
-
-def test_strategy_label_and_source_for_each_case() -> None:
-    cases = {
-        "random": plan(),
-        "goal_pinned": plan(pins=(pin("3", "seed"), pin("4", "noise_seed"))),
-        "surface_and_pin": plan(with_surface_override(), pins=(pin("3", "seed"),)),
-        "pin_and_draw": plan(pins=(pin("3", "seed"),)),
-        "surface_and_draw": plan(with_surface_override()),
-        "none": plan(NOTHING, tmpl=NOTHING),
-    }
-
-    assert {k: v.strategy.as_mapping() for k, v in cases.items()} == {
-        "random": {"label": "random", "source": "random"},
-        "goal_pinned": {"label": "goal_pinned", "source": "goal_pin"},
-        "surface_and_pin": {"label": "clamped_for_isolation", "source": "surface"},
-        "pin_and_draw": {"label": "random", "source": "random"},
-        "surface_and_draw": {"label": "clamped_for_isolation", "source": "surface"},
-        "none": {"label": "no_seed_inputs", "source": "none"},
-    }
-
-
-def test_a_surface_override_with_a_pin_runs_one_replica() -> None:
-    result = plan(with_surface_override(), pins=(pin("3", "seed"),))
-
-    assert result.replica_count == 1
-
-
-def test_the_chain_seed_derives_from_the_first_commit_alone() -> None:
-    first = "a" * 40
-
-    assert chain_seed(first) == chain_seed(first)
-    assert chain_seed(first) != chain_seed("b" * 40)
-    assert 0 <= chain_seed(first) < SEED_LIMIT
-
-
-def test_the_configured_chain_seed_beats_derivation() -> None:
-    assert chain_seed("a" * 40, 123) == 123
-    assert chain_seed("b" * 40, 123) == 123
-    assert chain_seed("a" * 40, 0) == 0

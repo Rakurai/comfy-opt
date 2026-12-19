@@ -116,7 +116,8 @@ def test_a_failed_run_exits_nonzero_with_its_cause_in_the_status_file_alone(
     assert result.exit_code == 1
     assert json.loads(result.stderr)["code"] == code
     assert diagnostic not in result.stdout + result.stderr
-    status = json.loads((target / "output" / "evaluations" / RUN_ID / "status.json").read_text())
+    run_dir = target / "clo" / "output" / "evaluations" / RUN_ID
+    status = json.loads((run_dir / "status.json").read_text())
     assert status["state"] == "failed"
     assert {key: status["failure"].get(key) for key in IDENTIFIERS} == identifiers
     assert diagnostic in status["failure"]["message"]
@@ -131,7 +132,7 @@ def test_an_analyst_that_breaks_down_fails_the_evaluation_and_keeps_images_and_s
 
     assert result.exit_code == 1
     assert json.loads(result.stderr)["code"] in {"NO_MEASUREMENT", "EVALUATOR_FAILED"}
-    run_dir = target / "output" / "evaluations" / RUN_ID
+    run_dir = target / "clo" / "output" / "evaluations" / RUN_ID
     manifest = json.loads((run_dir / "manifest.json").read_text())
     outputs = [o for r in manifest["replicas"] for o in r["outputs"]]
     assert len(outputs) == 4

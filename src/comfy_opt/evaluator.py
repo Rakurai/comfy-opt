@@ -23,6 +23,7 @@ from comfy_opt.core.analysis import (
     Critique,
     analyst_view,
 )
+from comfy_opt.core.feedback import feedback_text
 from comfy_opt.core.goal import Goal, GoalElement
 from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.objective_metrics import METRICS_VERSION, measure
@@ -88,6 +89,8 @@ class Evaluation:
     manifest: ResultsManifest
     evidence_ref: str
     evaluator_version: str
+    feedback: str | None = None
+    """The judge's notes for the builder; `None` when no image was judged."""
 
 
 NO_ANALYST = AnalystIdentity(kind="pipeline", analyst="none")
@@ -115,13 +118,17 @@ def evaluate_run(
     missing evidence. Aggregates are the per-axis median across scored outputs, `weighted_blend`
     as the median of the output blends under the goal's normalized axis weights, and
     `weighted_blend_std`. A recorded run failure makes the run `failed`; so does a critic that
-    scored nothing. An unjudged run is `complete` with empty aggregates. `bimodality_threshold` is
-    the instability cutoff and `output_root` decides how the evidence reference is written.
+    scored nothing. An unjudged run is `complete` with empty aggregates. A project with no
+    goal has no axes, checks or judging: its runs are measured and left unjudged (`goal_missing`).
+    `bimodality_threshold` is the instability cutoff and `output_root` decides how the evidence
+    reference is written.
     """
     goal = load_goal(target)
-    axes = goal.axes
+    axes = goal.axes if goal is not None else ()
     run = RunDirectory.open(Path(evidence.run_dir), evidence.execution)
     comparable = evidence.comparable
+    if goal is None:
+        analyst = AnalystSkipped(reason="goal_missing")
     skipped = analyst if isinstance(analyst, AnalystSkipped) else None
     identity = NO_ANALYST if isinstance(analyst, AnalystSkipped) else analyst.identity
     evaluator = EvaluatorInfo(
@@ -134,8 +141,9 @@ def evaluate_run(
             metrics=METRICS_VERSION,
         ),
     )
-    judge = _Judge(run, analyst, analyst_view(goal), comparable)
-    specs = _check_specs(goal)
+    view = analyst_view(goal) if goal is not None else AnalystView(axes=(), elements=())
+    judge = _Judge(run, analyst, view, comparable)
+    specs = _check_specs(goal) if goal is not None else ()
 
     replicas: list[ReplicaResult] = []
     errors: dict[str, str] = {}
@@ -180,7 +188,6 @@ def evaluate_run(
         if failure is None
         else ManifestFailure(phase=failure.phase, code=failure.code),
         prose=prose,
-        seed_strategy=evidence.seed_strategy,
         seed_detection=evidence.seed_detection,
         metrics=_median_metrics(
             [o.metrics for r in replicas for o in r.outputs if o.metrics is not None]
@@ -188,7 +195,6 @@ def evaluate_run(
         missing_evidence=_count_missing(replicas),
         analyst_skipped=skipped,
         checks=_aggregate_checks(specs, replicas),
-        source_run=evidence.source_run,
         execution=evidence.execution,
     )
     run.write_manifest(manifest)
@@ -206,8 +212,6 @@ def evaluate_run(
     }
     if skipped is not None:
         details["analyst_skipped"] = skipped.model_dump()
-    if evidence.seed_strategy is not None:
-        details["seed_strategy"] = evidence.seed_strategy.model_dump()
     if len(rows) >= 2:
         details["instability"] = _instability(rows, weights, total, bimodality_threshold)
     if failure is not None:
@@ -218,6 +222,7 @@ def evaluate_run(
         manifest=manifest,
         evidence_ref=evidence_reference(run.path, output_root),
         evaluator_version=EVALUATOR_VERSION,
+        feedback=feedback_text(judge.critiques, goal) or None if goal is not None else None,
     )
 
 
@@ -313,7 +318,7 @@ def _result(
         metrics = _metrics(run, raw.file, group, judge.groups)
     return OutputResult(
         identity=OutputIdentity(
-            run_id=raw.rendered_run_id or run_id,
+            run_id=run_id,
             replica_index=replica_index,
             node_id=raw.node_id,
             output_index=raw.output_index,
@@ -371,6 +376,7 @@ class _Judge:
         self.run = run
         self.groups = _Groups()
         self.faults: dict[str, str] = {}
+        self.critiques: list[Critique] = []
         self._analyst = analyst
         self._view = view
         self._comparable = comparable
@@ -398,6 +404,7 @@ class _Judge:
                 else "analyst_malformed"
             )
             return _Verdict("evaluator_failed_with_image", missing=(MissingEvidence(kind=kind),))
+        self.critiques.append(critique)
         if group is not None:
             self.run.write_analysis(group, critique)
         detections = {name: finding.detection for name, finding in critique.elements.items()}

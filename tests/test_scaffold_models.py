@@ -1,6 +1,6 @@
 """R3: the declared-model-file check, and the scaffold findings that include it.
 
-A target's declared model files are the string values its template gives to model-file input
+A project's declared model files are the string values its workflow gives to model-file input
 names (a checkpoint, LoRA, VAE or similar). A file is present when ComfyUI lists it under any
 model type. A target is sound when the file-only import checks and this check report no error.
 """
@@ -35,7 +35,7 @@ def test_a_checkpoint_comfyui_does_not_have_is_a_model_file_missing_error(tmp_pa
 
     assert finding.severity == "error"
     assert finding.rule == "model_file_missing"
-    assert finding.target == target_of("template.json", "4", "ckpt_name")
+    assert finding.target == target_of("workflow.json", "4", "ckpt_name")
     assert SD15 in finding.message
 
 
@@ -67,10 +67,10 @@ def test_each_missing_model_file_input_is_reported_with_its_node_and_key(tmp_pat
 
 def test_inputs_that_are_not_model_files_are_never_looked_up(tmp_path: Path) -> None:
     target = fresh_target(tmp_path)
-    template = json.loads((target / "template.json").read_text())
+    workflow = json.loads((target / "workflow.json").read_text())
     named = {
         (node["class_type"], key)
-        for node in template.values()
+        for node in workflow.values()
         for key, value in node["inputs"].items()
         if isinstance(value, str)
     }

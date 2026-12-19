@@ -2,7 +2,7 @@
   "layout_version": 1,
   "run_id": "example-run",
   "state": "complete",
-  "graph_sha256": "ac3ce65b5859aa42cec8f78ba3d1f99ea977cc7f58d9e6da00138453d867b3f9",
+  "graph_sha256": "95465640245caba0f8c2ef5fb1e400a4bc07e8a45f03a5ab4b5fab4bd37ce1d4",
   "evaluator": {
     "version": "pipeline-1",
     "kind": "pipeline",
@@ -17,7 +17,7 @@
     {
       "replica_index": 0,
       "seeds": {
-        "3.seed": 13344515765560719602
+        "3.seed": 156680208700286
       },
       "outputs": [
         {
@@ -63,13 +63,13 @@
           ]
         }
       ],
-      "graph_sha256": "ac3ce65b5859aa42cec8f78ba3d1f99ea977cc7f58d9e6da00138453d867b3f9",
+      "graph_sha256": "95465640245caba0f8c2ef5fb1e400a4bc07e8a45f03a5ab4b5fab4bd37ce1d4",
       "failure": null
     },
     {
       "replica_index": 1,
       "seeds": {
-        "3.seed": 13522901244267904050
+        "3.seed": 1606580033466433704
       },
       "outputs": [
         {
@@ -115,7 +115,7 @@
           ]
         }
       ],
-      "graph_sha256": "441b94d7c41a9211037ab9c180f02c3fb4771f3118b1c93697506e6fbcea85d1",
+      "graph_sha256": "904cd650a772dab87172e15b23d9e1e04e1b357a14fd60037edb61148ef09144",
       "failure": null
     }
   ],
@@ -124,10 +124,6 @@
   "failure": null,
   "prose": {
     "outputs": {}
-  },
-  "seed_strategy": {
-    "label": "random",
-    "source": "random"
   },
   "seed_detection": "catalog",
   "metrics": {
@@ -161,6 +157,5 @@
       "failed": 0,
       "unverified": 2
     }
-  },
-  "source_run": null
+  }
 }

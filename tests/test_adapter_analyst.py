@@ -1,6 +1,6 @@
 """E8 to E11, E14 (partial) and the degraded-evaluation decision, through `clo evaluate`.
 
-The analyst is the optional `platform_config.analyst`. With none, or with its key unset or empty
+The analyst is the optional `platform_policy.analyst`. With none, or with its key unset or empty
 for the evaluator, `clo evaluate` still renders, decodes and measures and reports the images
 unjudged. ComfyUI is a scripted facade and the vision endpoint a fake behind httpx's mock
 transport, so nothing leaves the process.
@@ -74,7 +74,7 @@ def run(target: Path, monkeypatch: pytest.MonkeyPatch, run_id: str = "run-1") ->
     result = evaluate(target)
     assert result.exit_code == 0, result.output
     evaluation: dict[str, Any] = json.loads(result.stdout)
-    run_dir = target / "output" / "evaluations" / run_id
+    run_dir = target / "clo" / "output" / "evaluations" / run_id
     manifest: dict[str, Any] = json.loads((run_dir / "manifest.json").read_text())
     return evaluation, manifest, run_dir
 
@@ -206,7 +206,7 @@ def test_an_unreachable_analyst_is_an_unavailable_judgment_not_an_unjudged_succe
     assert json.loads(result.stderr)["code"] in {"NO_MEASUREMENT", "EVALUATOR_FAILED"}
     assert len(endpoint.requests) == 6
     assert waits == [2.0, 4.0, 2.0, 4.0]
-    run_dir = target / "output" / "evaluations" / "run-1"
+    run_dir = target / "clo" / "output" / "evaluations" / "run-1"
     manifest = json.loads((run_dir / "manifest.json").read_text())
     for output in outputs_of(manifest):
         assert output["status"] == "evaluator_failed_with_image"
@@ -230,7 +230,7 @@ def test_the_result_carries_its_evidence_reference_and_evaluator_version(
     assert "evidence_ref" not in evaluation["details"]
 
 
-def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
+def test_no_analyst_text_enters_the_manifests_numeric_part_or_the_result_but_its_feedback(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     two_images(monkeypatch)
@@ -240,10 +240,12 @@ def test_no_analyst_text_or_key_enters_the_manifests_numeric_part_or_the_result(
 
     numeric = json.dumps({k: v for k, v in manifest.items() if k != "prose"})
     analysis = (run_dir / "analysis" / "0.json").read_text()
+    outside_feedback = json.dumps({k: v for k, v in evaluation.items() if k != "feedback"})
     for text in ANALYST_TEXTS:
         assert text in analysis
         assert text not in numeric
-        assert text not in json.dumps(evaluation)
+        assert text not in outside_feedback
+    assert "THE-ANALYST-RATIONALE" in evaluation["feedback"]
     for record in (numeric, json.dumps(evaluation)):
         assert ANALYST_KEY not in record
 

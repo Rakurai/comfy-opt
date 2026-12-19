@@ -1,71 +1,118 @@
-# Bounded SDK proof
+# Operator guide: from an empty directory to a second change
 
-A manual operator check that the installed Optimus loop drives comfy-opt against a real ComfyUI, with one baseline and at most one subsequent enqueue request. It is separate from the offline rehearsal that `tests/test_bounded_sdk_proof.py` runs on every offline run, and it establishes nothing until the operator completes it.
+This page takes an operator from an empty directory to a first image and a second change, with the commands to run. Run them from a shell with `clo` and `comfy-opt` installed (`make setup` in the comfy-opt checkout). It needs a ComfyUI you start yourself with a checkpoint installed. Calls to a model cost money, so the optimizer call and the analyst call each need your decision to make them.
 
-## Before starting
+## Environment
 
-- The operator starts ComfyUI. Agents never do.
-- Calls to the visual analyst and to the optimizer each need their own live approval, with credentials the operator supplies in the environment. Do not run `clo optimize` until both are approved. The optimizer's key variable is `optimizer.api_key_env` in `clo/policy.yaml`; the analyst's is `platform_config.analyst.api_key_env` in `clo/manifest.json`. Set both in the environment you run `clo` from.
-- Use Python 3.13 and the installed Optimus pin.
+```
+export COMFYUI_URL=http://localhost:8188          # the default when unset
+export ANTHROPIC_API_KEY=...                       # the optimizer; the variable named by optimizer.api_key_env in the policy
+export COMFY_OPT_ANALYST_API_KEY=...               # the visual analyst; omit it to keep images unscored
+```
 
-Use a fresh import for this check. Older targets may lack the manifest declarations for `COMFYUI_URL` and `COMFY_OPT_RUN_ID`. An undeclared variable does not reach the adapter. That can select the default server or generate a different standalone run identifier.
+## Settings kept outside the project
 
-## Set up the target
+Keep `goal.yaml` and `policy.yaml` outside the repository: a started project must stay clean, and each try commits the copies you supply.
 
-1. With ComfyUI running, import the workflow: `comfy-opt import <workflow.json> <target>` (`--comfyui-url` or `COMFYUI_URL` names the server). `<target>` must not exist yet. The result lists every editable seed in `seed_inputs`, each as a `node_id` and `key`.
-2. Configure the target as the `AGENTS.md` setup brief in `<target>` describes: goal, bindings, reference images and freezes. Then add the analyst in `clo/manifest.json`:
-   - `platform_config.analyst` with `base_url`, `model` and `api_key_env`.
-   - The same variable name under `secrets.evaluator.optional`. Without it the evaluator never receives the key, and `clo scaffold-check` reports an `analyst_key` finding.
+```
+mkdir lighthouse-settings lighthouse
+```
 
-   Run `clo scaffold-check -d <target> -o json` with ComfyUI running, because the check probes it. It must report `valid: true`; it makes no model call.
-3. In `goal.yaml`, pin every `seed_inputs` entry to 42 under `pinned_inputs` (each entry is its `node_id` and `key` with `value: 42`), and set `platform_config.seed_replicas: 1` in `clo/manifest.json`.
-4. In `clo/policy.yaml`, set exactly:
+`lighthouse-settings/goal.yaml`:
 
 ```yaml
+task_type: text_to_image
+axes:
+  - name: atmosphere
+    description: The image feels like dusk, with low warm light against a darkening sky.
+    weight: 2
+  - name: composition
+    description: One lighthouse is the clear subject, placed off center.
+    weight: 1
+required_elements:
+  - name: lighthouse
+forbidden_elements:
+  - name: text
+```
+
+`lighthouse-settings/policy.yaml`:
+
+```yaml
+objective:
+  primary_metric: weighted_blend
+  direction: maximize
 stop_conditions:
-  max_iterations: 1
-  max_abandoned_iterations: 1
-  repair_attempts_cap: 0
-  check_retry_cap: 0
+  max_iterations: 3
+  max_abandoned_iterations: 2
+  check_retry_cap: 2
+  repair_attempts_cap: 2
+platform_policy:
+  seed_replicas: 2
+  analyst:
+    base_url: http://localhost:1234/v1
+    model: my-vision-model
 ```
 
-   `max_iterations: 0` means no limit in the installed loop, so the budget cap is 1, not 0. The two retry caps at 0 mean a rejected proposal or a failed submission ends its iteration with no second try, so the policy allows no request after the first experiment's.
-5. Commit the target. A dirty surface is refused (exit 1, `DIRTY_SURFACE`).
+Leave `analyst` out, or leave the key unset, and every try keeps its images without a score. `tuning.frozen` under `platform_policy` takes `{node_id, key}` entries the builder must not change.
 
-## Run
+## The first image
 
 ```
-clo optimize -d <target> -o json --run-id <new-id>
+cd lighthouse
+clo start --platform comfy-opt --project lighthouse
+clo optimize --branch main \
+  --instruction "A text-to-image workflow: a lighthouse at dusk, painterly" \
+  --file goal.yaml=../lighthouse-settings/goal.yaml \
+  --file clo/policy.yaml=../lighthouse-settings/policy.yaml
 ```
 
-Do not use `--run-id` of an earlier run: it continues that run.
+`clo start` commits only `clo/manifest.json`. The builder writes `workflow.json`. Check lists the installed checkpoints when it guessed a name wrong, and the builder corrects it before anything renders. The commit holds the workflow, the goal and policy copies, and the score when an analyst ran. The images stay under `clo/output/` and are never committed.
 
-## Read the outcome
+To start from a workflow you already have, convert its UI export once and supply the result with the request:
 
-| Exit | Meaning | Recorded |
-| --- | --- | --- |
-| 0, `status: completed` | The run ended on a stop condition; read `stop_reason` (`max_iterations reached (1)` or `max_abandoned_iterations reached (1)`). | Measured and abandoned experiments |
-| 0, `status: aborted` | The baseline was unusable (no comparable output or no finite primary score). No conversation ran. Its output stays under `clo/output/<run-id>/baseline/` but unmeasured. A repeat under the same run id is refused with `OUTPUT_CLAIMED` and renders nothing, so use a new run id. | Nothing |
-| 1 | The command refused to start. Nothing was measured. | Nothing |
-| 2 | A halt: ComfyUI lost mid-run, an analyst that could not judge any image, a measured file that changed during evaluation, or a conversation halt. The run was not told to repair the workflow. A halted baseline, and an experiment halted by a platform failure or a changed measured file, keep every attempt directory they claimed, with any image, receipt or partial file produced. A failure before claim, upload or enqueue may leave none, and no halt guarantees a job, an image or a measurement. An experiment halted by the conversation may have its unrecorded attempts removed. A retry with the same run id needs its own explicit operator approval; the run never repeats on its own. A retry takes the next attempt number, can add an enqueue request, and begins a fresh conversation for the same experiment, leaving retained earlier attempts untouched. | An experiment iteration is not recorded, abandoned or counted; a baseline is not measured |
-| 130 | Interrupted. An interrupted baseline keeps its attempts; an interrupted experiment's unrecorded attempts may be removed. | The current iteration is not recorded |
+```
+comfy-opt import ~/exports/my-workflow.json --output ../lighthouse-settings/workflow.json
+clo optimize --branch main --instruction "Make it a lighthouse at dusk" \
+  --file workflow.json=../lighthouse-settings/workflow.json \
+  --file goal.yaml=../lighthouse-settings/goal.yaml \
+  --file clo/policy.yaml=../lighthouse-settings/policy.yaml
+```
 
-Exit 0 alone is not success. A `completed` run with `total_experiments: 0` measured nothing after the baseline and cannot establish success. Abandoned experiments are listed in `experiments` with `abandon_reason`: `check_burnout` is a proposal rejected before any request is made (a frozen input, an upload-supplied image or an unreadable file), and `repair_burnout` is a run whose request or render failed to produce a comparable result.
+A file in the request such as `--file input/photo.png=$HOME/pictures/photo.png` becomes a project image the workflow can name.
 
-## Count enqueue requests and measurements separately
+## Read the result
 
-- **Enqueue requests** are the `enqueue_workflow` requests comfy-opt made to ComfyUI, rejected ones included. With one replica each attempt makes at most one, so the policy allows at most two: the baseline and one experiment. Count them from an independent record the operator keeps of requests reaching ComfyUI. If no such record exists, the count is **unknown**: report it as unknown and do not retry the run to find out.
-- Attempt directories under `clo/output/<run-id>/` (`baseline/attempt-001`, `<experiment>/attempt-NNN`) are not that count. The leaf is claimed before the request, so one can exist with no request made (for example when a reference upload fails first). Optimus keeps the leaves of an experiment that halted on an analyst or ComfyUI failure or on a changed measured file, and the leaves of a failed or interrupted baseline. It removes those of an unrecorded experiment iteration that ended on an interrupt or a conversation halt, so a request can leave none. A rejected proposal creates no leaf. Treat a leaf's presence as evidence of an attempt, not of a request.
-- A retained attempt's `manifest.json` failure with phase `submit` and code `comfy_rejected` shows a request ComfyUI rejected. It is evidence only for leaves that survive, so it bounds the count from below and never fixes it.
-- Measurements are the `measured` records in `clo history -d <target> --run <run-id> -o json`. Consult the recorded result and any retained `status.json` to investigate a missing measurement. After an authorized retry, an experiment's measurement references the attempt that succeeded: follow its `evidence_ref`, not the earlier attempt numbers, and keep the earlier attempts' directories as they are.
+```
+clo history --branch main
+clo show <sha>
+```
 
-## Inspect the evidence
+`clo show` prints the try's metrics, constraints and `Evidence:` path. Open that attempt directory to see the images and `manifest.json`, which records each image's `sha256`, its seed and its scores. A try without a goal or analyst is committed unscored and still has its images.
 
-For the measured experiment, using `clo show <experiment-id> -d <target> --run <run-id> -o json`:
+## The second change
 
-- `measured_parent` is the baseline's commit.
-- The workflow change from that parent is the diff shown, limited to `template.json` and `surfaces/`.
-- `evidence_ref` names the attempt directory. Its `manifest.json` has the attempt's identity, seed 42 for every replica, and each image's `sha256`; the retained image file must hash to that value (`shasum -a 256`).
-- `eligible` follows only explicit constraints. A poor score does not make a result ineligible.
+```
+clo optimize --branch main --instruction "Make the sky stormier, keep the lighthouse" \
+  --file goal.yaml=../lighthouse-settings/goal.yaml \
+  --file clo/policy.yaml=../lighthouse-settings/policy.yaml
+```
 
-The proof succeeds when one experiment is measured with the baseline as its parent and its retained image matches the recorded digest. Report the revision, `stop_reason`, the enqueue-request count (or unknown), the measurement count and that digest.
+The workflow's seeds are the seeds used, so this renders the same seeds as the first try and the difference comes from the edit. To get a different image from the same workflow, ask for it: `--instruction "Same workflow, a different seed"` edits the seed and the commit records it.
+
+An experiment chains tries under the policy's stop conditions. Each try is shown the previous scores and the judge's notes on the images. Run it on a branch of its own and begin by scoring the workflow as it is:
+
+```
+git branch try/stormier main
+clo optimize --branch try/stormier --experiment --instruction "Render the workflow unchanged." \
+  --file goal.yaml=../lighthouse-settings/goal.yaml \
+  --file clo/policy.yaml=../lighthouse-settings/policy.yaml
+```
+
+`clo integrate --branch try/stormier --into main --message "Stormier sky"` then adds the finished branch to `main` as one commit and deletes the branch.
+
+## When something is wrong
+
+- `clo` exits 1 before starting: read the refusal code. A dirty checkout (`DIRTY_CHECKOUT`) means a file in the project is uncommitted.
+- ComfyUI unreachable: the run halts with no repair turn. Start it, or set `COMFYUI_URL`.
+- `clo scaffold-check` probes ComfyUI and reports unreachable servers, unknown workflow files and missing model files; it makes no model call.
+- An unscored try with images means no goal, no analyst endpoint, no key, or an analyst that failed on every image. The manifest's `analyst_skipped` says which.

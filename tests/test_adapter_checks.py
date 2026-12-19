@@ -43,7 +43,7 @@ ALL_UNVERIFIED = {"required.apple": "unverified", "forbidden.text": "unverified"
 
 @pytest.fixture
 def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", "TEST_LOCAL_KEY"):
+    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", ANALYST_KEY_ENV):
         monkeypatch.delenv(name, raising=False)
     target = fresh_target(tmp_path)
     write_goal(
@@ -102,7 +102,6 @@ def test_a_batch_with_a_failed_and_an_unverified_check_reports_both_as_constrain
     assert not {"constraints", "evidence_ref", "evaluator_version"} & set(details)
     assert details["replica_count"] == {"scored": 2, "decoded": 4, "total": 4}
     assert (details["instability"]["scored"], details["instability"]["total"]) == (2, 4)
-    assert details["seed_strategy"]["label"] == "random"
     assert details["run_id"] == "consumer-5"
     assert Path(details["run_dir"]).name == "consumer-5"
     assert manifest["state"] == "complete"
@@ -178,7 +177,7 @@ def test_a_goal_with_no_required_or_forbidden_element_has_no_constraints_and_no_
     }
 
 
-def test_no_analyst_prose_enters_the_result_through_the_checks(
+def test_no_analyst_prose_enters_the_result_through_the_checks_or_the_details(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     two_images(monkeypatch)
@@ -186,8 +185,9 @@ def test_no_analyst_prose_enters_the_result_through_the_checks(
 
     evaluation, _ = evaluated(target)
 
+    outside_feedback = json.dumps({k: v for k, v in evaluation.items() if k != "feedback"})
     for text in ANALYST_TEXTS:
-        assert text not in json.dumps(evaluation)
+        assert text not in outside_feedback
 
 
 # Evaluation of a run kept outside the output root, with the context optimus supplies
@@ -205,7 +205,7 @@ def test_a_run_outside_the_output_root_maps_the_same_fields_with_an_absolute_evi
     )
 
     config = ExecutionConfig(
-        policy_path=tmp_path / "p.yaml",
+        policy_path=target / "clo" / "policy.yaml",
         trace_dir=tmp_path / "traces",
         env={ANALYST_KEY_ENV: ANALYST_KEY},
     )

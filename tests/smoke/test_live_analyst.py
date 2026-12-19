@@ -11,14 +11,13 @@ from typing import Any
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from comfy_opt import standalone_run
-from comfy_opt.cli import app
+from comfy_opt.core.platform_schemas import ANALYST_KEY_ENV
 from tests.smoke.live import comfyui_url, smoke_workflow, write_report
-from tests.smoke.operator import evaluate, read_json
+from tests.smoke.operator import build_project, evaluate, read_json
 from tests.smoke.test_live_standalone_evaluation import run_dir
-from tests.support.checks import write_goal
+from tests.support.checks import set_platform_policy, write_goal
 from tests.support.goals import axis
 
 pytestmark = pytest.mark.smoke
@@ -34,13 +33,10 @@ def configure(target: Path, url: str, model: str) -> None:
         required_elements=["apple"],
         forbidden_elements=["text"],
     )
+    set_platform_policy(target, analyst={"base_url": url, "model": model})
     path = target / "clo" / "manifest.json"
     manifest = read_json(path)
-    manifest["platform_config"] = {
-        "comfyui_url": comfyui_url(),
-        "analyst": {"base_url": url, "model": model, "api_key_env": "COMFY_OPT_ANALYST_KEY"},
-    }
-    manifest["secrets"]["evaluator"] = {"required": [], "optional": ["COMFY_OPT_ANALYST_KEY"]}
+    manifest["secrets"]["evaluator"] = {"required": [], "optional": [ANALYST_KEY_ENV]}
     path.write_text(json.dumps(manifest))
 
 
@@ -81,13 +77,9 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert os.environ.get("COMFY_OPT_SMOKE_REPORT_DIR")
     url = os.getenv("COMFY_OPT_ANALYST_URL", "http://localhost:1337/v1")
     model = os.getenv("COMFY_OPT_ANALYST_MODEL", "qwen3.8-27b-uncensored")
-    if not os.getenv("COMFY_OPT_ANALYST_KEY"):
-        monkeypatch.setenv("COMFY_OPT_ANALYST_KEY", "local")
-    source = tmp_path / "workflow.json"
-    source.write_text(json.dumps(smoke_workflow()))
-    target = tmp_path / "experiment"
-    imported = CliRunner().invoke(app, ["import", str(source), str(target)])
-    assert imported.exit_code == 0, imported.stderr
+    if not os.getenv(ANALYST_KEY_ENV):
+        monkeypatch.setenv(ANALYST_KEY_ENV, os.getenv("COMFY_OPT_ANALYST_KEY", "local"))
+    target = build_project(tmp_path, smoke_workflow())
     configure(target, url, model)
     calls: list[float] = []
     open_client = standalone_run.open_analyst_http
@@ -105,7 +97,7 @@ def test_live_analyst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run_id = f"analyst-{uuid.uuid4().hex[:8]}"
     directory = run_dir(target, run_id)
     start = time.monotonic()
-    done = evaluate(target, run_id)
+    done = evaluate(target, run_id, {"COMFYUI_URL": comfyui_url()})
     finished = directory / "manifest.json"
     manifest = read_json(finished) if finished.exists() else {}
     outputs = [o for r in manifest.get("replicas", []) for o in r["outputs"]]

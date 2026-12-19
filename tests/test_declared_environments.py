@@ -3,8 +3,9 @@
 Optimus reads declared names from its own environment and hands each recipient a copy in
 `ExecutionConfig.env`: the runner the ComfyUI address and the standalone run id, the evaluator the
 analyst key. The adapter reads nothing else from the ambient environment. The processes the
-plugin starts (`git` and the ComfyUI MCP server's `npx`) are real children here, started through
-recording stand-ins on `PATH`, and none of them may see an optimizer credential or the analyst key.
+plugin starts (`git` for the Check hook and the ComfyUI MCP server's `npx`) are real children
+here, started through recording stand-ins on `PATH`, and none of them may see an optimizer
+credential or the analyst key.
 ComfyUI is a scripted facade and the analyst a fake endpoint, so nothing leaves the process.
 """
 
@@ -19,15 +20,12 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from comfy_opt.cli import CliDeps
-from comfy_opt.cli import app as comfy_opt_app
 from tests.support.analyst_endpoint import (
     ANALYST_KEY,
     ANALYST_KEY_ENV,
     configure_analyst,
 )
-from tests.support.catalogs import t2i_catalog
-from tests.support.checks import fresh_target
+from tests.support.checks import fresh_target, set_input
 from tests.support.children import (
     OPTIMIZER_ENV,
     OPTIMIZER_KEYS,
@@ -35,10 +33,9 @@ from tests.support.children import (
     install_recording_programs,
     recorded,
 )
-from tests.support.fakes import Connector, FakeCatalogSource
+from tests.support.proposals import check_context, commit_parent, diff_from_parent
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, use
-from tests.support.ui import FIXTURES
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -90,7 +87,7 @@ def drop_declarations(target: Path) -> None:
 
 
 def runs_of(target: Path) -> list[str]:
-    root = target / "output" / "evaluations"
+    root = target / "clo" / "output" / "evaluations"
     return sorted(p.name for p in root.iterdir()) if root.exists() else []
 
 
@@ -198,59 +195,22 @@ def test_the_children_of_an_evaluation_receive_no_optimizer_or_analyst_credentia
     servers = recorded(records, "npx")
     assert servers, result.output
     assert {env["COMFYUI_URL"] for env in servers} == {DECLARED_URL}
-    seed_derivations = recorded(records, "git")
-    assert seed_derivations, "the chain seed's git subprocess did not run through the recorder"
-    assert_no_credential([*servers, *seed_derivations])
+    assert_no_credential(servers)
 
 
-def test_the_seed_derivation_of_an_optimization_execution_receives_no_credential(
+def test_the_git_children_of_the_check_hook_receive_no_optimizer_or_analyst_credential(
     target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from clo.models.evaluation import ExecutionConfig
+    from tests.support.adapter import make_adapter
 
-    from tests.support.adapter import make_adapter, optimus_context
-    from tests.support.models import ModelConnector
-
+    commit_parent(target)
+    set_input(target, "3", cfg=11)
+    diff, context = diff_from_parent(target), check_context(target)
     plant_credentials(monkeypatch, target)
     records = install_recording_programs(tmp_path / "children", monkeypatch, CREDENTIALS)
-    experiment_dir = target / "clo" / "output" / "run-1" / "exp-1"
-    config = ExecutionConfig(
-        policy_path=tmp_path / "policy.yaml",
-        trace_dir=tmp_path / "traces",
-        project_dir=target,
-        run_id="run-1",
-        experiment_id="exp-1",
-        attempt_id="attempt-001",
-        experiment_dir=experiment_dir,
-        output_dir=experiment_dir / "attempt-001",
-    )
 
-    make_adapter(ModelConnector(FakeRunSource())).run(
-        target, optimus_context(target).manifest, config
-    )
+    make_adapter().check(diff, context)
 
-    launches = recorded(records, "git")
-    assert launches
-    assert_no_credential(launches)
-
-
-def test_the_children_of_an_import_receive_no_optimizer_credential(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name, value in OPTIMIZER_KEYS.items():
-        monkeypatch.setenv(name, value)
-    records = install_recording_programs(tmp_path / "children", monkeypatch, CREDENTIALS)
-    source = tmp_path / "workflow.json"
-    source.write_bytes((FIXTURES / "t2i_ui.json").read_bytes())
-    connector = Connector(FakeCatalogSource(t2i_catalog()))
-
-    result = CliRunner().invoke(
-        comfy_opt_app,
-        ["import", str(source), str(tmp_path / "experiment")],
-        obj=CliDeps(connect=connector),
-    )
-
-    assert result.exit_code == 0, result.output
     launches = recorded(records, "git")
     assert launches
     assert_no_credential(launches)

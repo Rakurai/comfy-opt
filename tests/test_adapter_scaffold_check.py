@@ -1,4 +1,4 @@
-"""R3 and R4: optimus's scaffold check on an imported target, through the adapter.
+"""R3 and R4: optimus's scaffold check on a project, through the adapter.
 
 `adapter.scaffold_check(plugin_dir, manifest, env)` is the hook optimus's `clo scaffold-check`
 calls; `env` holds only the declared probe names that are set. It probes ComfyUI through the
@@ -21,12 +21,9 @@ from typer.testing import CliRunner
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.adapter import make_adapter, optimus_context, tree_snapshot
-from tests.support.checks import (
-    edit_surface,
-    set_policy,
-)
+from tests.support.checks import set_policy
 from tests.support.models import FakeModelSource, ModelConnector, installed, sd15_installed
-from tests.support.targets import git, import_t2i
+from tests.support.targets import git, t2i_project
 
 runner = CliRunner()
 
@@ -34,7 +31,7 @@ runner = CliRunner()
 @pytest.fixture
 def target(tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    return import_t2i(tmp_path)[0]
+    return t2i_project(tmp_path)
 
 
 def check(
@@ -42,6 +39,10 @@ def check(
 ) -> list[Any]:
     adapter = make_adapter(connector)
     return list(adapter.scaffold_check(target, optimus_context(target).manifest, env or {}))
+
+
+def ruin_workflow(target: Path) -> None:
+    (target / "workflow.json").write_text("{not json")
 
 
 def reachable(models: Any = None) -> ModelConnector:
@@ -52,14 +53,13 @@ def test_a_sound_imported_target_passes(target: Path) -> None:
     assert check(target, reachable()) == []
 
 
-def test_a_surface_file_naming_a_node_the_template_lacks_is_reported(target: Path) -> None:
-    edit_surface(target, "misc.yaml", lambda doc: doc.update({"99": {"x": 1}}))
+def test_a_workflow_that_cannot_be_read_is_reported(target: Path) -> None:
+    ruin_workflow(target)
 
     [error] = check(target, reachable())
 
-    assert error.category == "surface_node_unknown"
-    assert error.path == "surfaces/misc.yaml"
-    assert "99" in error.message
+    assert error.category == "file_unreadable"
+    assert error.path == "workflow.json"
 
 
 def test_a_freeze_naming_a_missing_node_or_key_is_reported(target: Path) -> None:
@@ -71,32 +71,15 @@ def test_a_freeze_naming_a_missing_node_or_key_is_reported(target: Path) -> None
     assert {e.path for e in errors} == {"clo/policy.yaml"}
 
 
-def test_a_primary_metric_naming_no_declared_axis_is_reported(target: Path) -> None:
-    set_policy(target, primary_metric="not_an_axis")
-
-    [error] = check(target, reachable())
-
-    assert error.category == "primary_metric_unknown_axis"
-    assert "not_an_axis" in error.message
-
-
 def test_a_declared_model_file_comfyui_lacks_is_reported(target: Path) -> None:
     [error] = check(target, reachable(installed(checkpoints=("other.safetensors",))))
 
     assert error.category == "model_file_missing"
-    assert error.path == "template.json"
+    assert error.path == "workflow.json"
     assert "v1-5-pruned-emaonly.safetensors" in error.message
 
 
-def test_an_unreadable_goal_file_is_a_scaffold_error_not_a_crash(target: Path) -> None:
-    (target / "goal.yaml").write_text("axes: [unclosed\n")
-
-    errors = check(target, reachable())
-
-    assert [e.category for e in errors] == ["goal_invalid"]
-
-
-def test_the_check_asks_the_url_from_config_then_the_supplied_environment_then_the_default(
+def test_the_check_asks_the_url_from_the_supplied_environment_then_the_default(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMFYUI_URL", "http://ambient:8188")
@@ -104,20 +87,13 @@ def test_the_check_asks_the_url_from_config_then_the_supplied_environment_then_t
     check(target, default)
     from_env = reachable()
     check(target, from_env, {"COMFYUI_URL": "http://env:8188"})
-    path = target / "clo" / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["platform_config"] = {"comfyui_url": "http://config:8188"}
-    path.write_text(json.dumps(manifest))
-    from_config = reachable()
-    check(target, from_config, {"COMFYUI_URL": "http://env:8188"})
 
     assert default.urls == ["http://localhost:8188"]
     assert from_env.urls == ["http://env:8188"]
-    assert from_config.urls == ["http://config:8188"]
 
 
 def test_unreachable_comfyui_is_the_one_error_and_nothing_else_is_checked(target: Path) -> None:
-    edit_surface(target, "misc.yaml", lambda doc: doc.update({"99": {"x": 1}}))
+    ruin_workflow(target)
     source = FakeModelSource(down=ComfyUnreachableError("get_system_stats call failed"))
 
     [error] = check(target, ModelConnector(source))
@@ -154,7 +130,7 @@ def test_a_listing_that_cannot_be_decided_is_an_error_not_a_pass_or_a_missing_mo
 def test_the_check_changes_nothing_in_the_target_when_it_passes_fails_or_cannot_connect(
     target: Path,
 ) -> None:
-    edit_surface(target, "misc.yaml", lambda doc: doc.update({"99": {"x": 1}}))
+    ruin_workflow(target)
     before = tree_snapshot(target)
     status = git(target, "status", "--porcelain")
 
@@ -174,13 +150,13 @@ def test_clo_scaffold_check_reports_the_finding_through_optimus(
     import comfy_opt.adapter
 
     monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", reachable())
-    edit_surface(target, "misc.yaml", lambda doc: doc.update({"99": {"x": 1}}))
+    ruin_workflow(target)
 
     result = runner.invoke(clo_app, ["scaffold-check", "-d", str(target), "-o", "json"])
 
     payload = json.loads(result.stdout)
     assert payload["valid"] is False
-    assert any("surfaces/misc.yaml" in e and "99" in e for e in payload["errors"])
+    assert any("workflow.json" in e for e in payload["errors"])
 
 
 def test_clo_scaffold_check_passes_a_sound_target_and_names_unreachable_comfyui(

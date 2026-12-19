@@ -77,9 +77,8 @@ class Failure(_Record):
 
 
 class ReferenceRecord(_Record):
-    """One bound reference image: the slot it fed and the name ComfyUI stored it under."""
+    """One project image a loader node read: the name ComfyUI stored it under."""
 
-    slot: str
     node_id: str
     image: str
     sha256: str
@@ -98,8 +97,6 @@ class OutputEvidence(_Record):
     height: int | None = None
     error: str | None = None
     missing: bool = False
-    rendered_run_id: str | None = None
-    """The run that rendered this file, when it is not the run being evaluated (re-scoring)."""
 
 
 class ReplicaEvidence(_Record):
@@ -113,25 +110,7 @@ class ReplicaEvidence(_Record):
     failure: Failure | None = None
 
 
-type SeedLabel = Literal["goal_pinned", "clamped_for_isolation", "random", "no_seed_inputs"]
-type SeedSource = Literal["goal_pin", "surface", "random", "none"]
 type SeedDetection = Literal["catalog", "names_only"]
-
-
-class SeedStrategy(_Record):
-    """How the run's seed inputs were set: the label and where the values came from."""
-
-    label: SeedLabel
-    source: SeedSource
-
-
-class SourceRun(_Record):
-    """The run a re-scoring copied its outputs from. `path` is as the operator named it, and
-    `graph_sha256` is `None` when the source recorded none."""
-
-    run_id: str
-    path: str
-    graph_sha256: str | None = None
 
 
 class RunEvidence(_ExecutionRecord):
@@ -146,9 +125,7 @@ class RunEvidence(_ExecutionRecord):
     references: tuple[ReferenceRecord, ...]
     failure: Failure | None
     logs: str | None
-    seed_strategy: SeedStrategy | None = None
     seed_detection: SeedDetection | None = None
-    source_run: SourceRun | None = None
 
     @property
     def comparable(self) -> bool:
@@ -293,10 +270,10 @@ class EvaluatorInfo(_Record):
 
 
 class AnalystSkipped(_Record):
-    """Why no analyst ran: it was not configured, or the variable holding its key was unset or
-    empty (`variable` names it, never its value)."""
+    """Why no analyst ran: the project has no goal, none was configured, or the variable holding
+    its key was unset or empty (`variable` names it, never its value)."""
 
-    reason: Literal["analyst_not_configured", "analyst_key_missing"]
+    reason: Literal["goal_missing", "analyst_not_configured", "analyst_key_missing"]
     variable: str | None = None
 
 
@@ -329,10 +306,8 @@ class ResultsManifest(_ExecutionRecord):
     references: tuple[ReferenceRecord, ...]
     failure: ManifestFailure | None
     prose: dict[str, Any]
-    seed_strategy: SeedStrategy | None = None
     seed_detection: SeedDetection | None = None
     metrics: ObjectiveMetrics | None = None
     missing_evidence: dict[MissingEvidenceKind, int] = Field(default_factory=dict)
     analyst_skipped: AnalystSkipped | None = None
     checks: dict[str, CheckAggregate] = Field(default_factory=dict)
-    source_run: SourceRun | None = None

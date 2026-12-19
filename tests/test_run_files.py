@@ -106,7 +106,7 @@ def test_status_moves_to_complete_or_failed_and_keeps_its_start_time(tmp_path: P
 
 def test_a_run_can_be_reopened_from_its_path(tmp_path: Path) -> None:
     run = RunDirectory.create(tmp_path, "r1")
-    run.write_status("failed", Failure(code="invalid_bindings", message="m"))
+    run.write_status("failed", Failure(code="invalid_workflow", message="m"))
 
     reopened = RunDirectory.open(run.path)
 

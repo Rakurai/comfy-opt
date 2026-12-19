@@ -18,7 +18,6 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ReplicaEvidence,
     RunEvidence,
-    SeedStrategy,
 )
 
 
@@ -38,7 +37,7 @@ def evidence(
         replicas=(ReplicaEvidence(index=0, seeds={"3.seed": 42}, outputs=outputs),),
         references=(
             ReferenceRecord(
-                slot="ref", node_id="10", image="input/ref.png", sha256="c", uploaded_as="s.png"
+                node_id="10", image="input/ref.png", sha256="c", uploaded_as="s.png"
             ),
         ),
         failure=failure,
@@ -132,7 +131,6 @@ def test_a_bag_missing_the_run_or_replicas_is_an_internal_error_not_a_guess() ->
 
 def test_the_new_fields_default_to_none_and_the_new_evidence_round_trips_through_the_bag() -> None:
     plain = evidence(out())
-    assert plain.seed_strategy is None
     assert plain.seed_detection is None
     assert plain.replicas[0].graph_sha256 is None
     assert plain.replicas[0].failure is None
@@ -144,7 +142,6 @@ def test_the_new_fields_default_to_none_and_the_new_evidence_round_trips_through
     original = plain.model_copy(
         update={
             "replicas": (replica,),
-            "seed_strategy": SeedStrategy(label="clamped_for_isolation", source="surface"),
             "seed_detection": "names_only",
         }
     )

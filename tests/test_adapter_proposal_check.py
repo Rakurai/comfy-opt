@@ -2,32 +2,29 @@
 
 `prompt_fragment` gives the experimenter ComfyUI guidance. `check` receives the candidate's diff
 against the measured parent and the run's working policy snapshot, and objects to a proposal that
-changes a frozen input or an input a bound reference upload would overwrite. The effective value
-of an input is what assembly gives ComfyUI: a goal pin over a surface value over the template.
-Objections name the node and key and never carry workflow content. The adapter is loaded through
-optimus's registry; nothing here renders, so a rejected proposal consuming no render belongs to
-the installed loop checks.
+changes a frozen input or names a project image the project lacks. Objections name the node and
+key and never carry workflow content. The adapter is loaded through optimus's registry; nothing
+here renders, so a rejected proposal consuming no render belongs to the installed loop checks.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.support.adapter import optimus_context
-from tests.support.checks import add_image_loader, fresh_target, write_goal
-from tests.support.proposals import (
-    bind_reference,
-    commit_parent,
-    drop_surface_key,
-    edit_template,
-    freeze,
-    mentions,
-    objections,
-    set_surface,
+from tests.support.checks import (
+    add_image_loader,
+    drop_input,
+    fresh_target,
+    set_input,
 )
+from tests.support.png import png_bytes
+from tests.support.proposals import commit_parent, freeze, mentions, objections
+from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -53,20 +50,19 @@ def loaded_adapter(target: Path) -> Any:
 def test_the_opening_hook_gives_comfyui_guidance_without_persona_framing(target: Path) -> None:
     fragment = loaded_adapter(target).prompt_fragment()
 
-    assert "template.json" in fragment
-    assert "surfaces/" in fragment
+    assert "workflow.json" in fragment
+    assert "surfaces" not in fragment
+    assert "never change a seed to improve a score" in fragment
     assert "You are" not in fragment
 
 
 # Frozen inputs
 
 
-def test_a_value_edit_to_a_frozen_input_through_a_surface_is_refused_without_its_content(
-    target: Path,
-) -> None:
+def test_a_value_edit_to_a_frozen_input_is_refused_without_its_content(target: Path) -> None:
     freeze(target, ("6", "text"))
     commit_parent(target)
-    set_surface(target, "prompts.yaml", "6", text=NEW_PROMPT)
+    set_input(target, "6", text=NEW_PROMPT)
 
     found = objections(target)
 
@@ -78,7 +74,7 @@ def test_a_value_edit_to_a_frozen_input_through_a_surface_is_refused_without_its
 def test_every_frozen_change_of_a_proposal_is_reported_together(target: Path) -> None:
     freeze(target, ("3", "cfg"), ("3", "steps"))
     commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", cfg=11, steps=40)
+    set_input(target, "3", cfg=11, steps=40)
 
     found = objections(target)
 
@@ -86,10 +82,10 @@ def test_every_frozen_change_of_a_proposal_is_reported_together(target: Path) ->
     assert len(mentions(found, "3", "steps")) == 1
 
 
-def test_rewiring_a_frozen_connection_in_the_template_is_refused(target: Path) -> None:
+def test_rewiring_a_frozen_connection_is_refused(target: Path) -> None:
     freeze(target, ("3", "positive"))
     commit_parent(target)
-    edit_template(target, lambda t: t["3"]["inputs"].update(positive=["7", 0]))
+    set_input(target, "3", positive=["7", 0])
 
     found = objections(target)
 
@@ -99,32 +95,20 @@ def test_rewiring_a_frozen_connection_in_the_template_is_refused(target: Path) -
 def test_removing_a_frozen_input_is_refused(target: Path) -> None:
     freeze(target, ("3", "cfg"))
     commit_parent(target)
-    edit_template(target, lambda t: t["3"]["inputs"].pop("cfg"))
-    drop_surface_key(target, "sampler.yaml", "3", "cfg")
+    drop_input(target, "3", "cfg")
 
     found = objections(target)
 
     assert len(mentions(found, "3", "cfg")) == 1
 
 
-def test_a_template_edit_that_changes_the_effective_value_of_a_frozen_input_is_refused(
-    target: Path,
-) -> None:
-    freeze(target, ("3", "cfg"))
-    commit_parent(target)
-    drop_surface_key(target, "sampler.yaml", "3", "cfg")
-    edit_template(target, lambda t: t["3"]["inputs"].update(cfg=9))
-
-    assert len(mentions(objections(target), "3", "cfg")) == 1
-
-
 def test_a_frozen_input_is_compared_with_the_measured_parent_not_the_first_commit(
     target: Path,
 ) -> None:
-    set_surface(target, "sampler.yaml", "3", steps=30)
+    set_input(target, "3", steps=30)
     freeze(target, ("3", "steps"))
     commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", steps=20)
+    set_input(target, "3", steps=20)
 
     assert len(mentions(objections(target), "3", "steps")) == 1
 
@@ -132,10 +116,10 @@ def test_a_frozen_input_is_compared_with_the_measured_parent_not_the_first_commi
 def test_a_proposal_leaving_the_frozen_value_of_an_advanced_parent_in_place_passes(
     target: Path,
 ) -> None:
-    set_surface(target, "sampler.yaml", "3", steps=30)
+    set_input(target, "3", steps=30)
     freeze(target, ("3", "steps"))
     commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", cfg=11)
+    set_input(target, "3", cfg=11)
 
     assert objections(target) == []
 
@@ -144,93 +128,72 @@ def test_the_run_working_policy_decides_not_the_policy_committed_in_the_target(
     target: Path,
 ) -> None:
     commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", cfg=11)
+    set_input(target, "3", cfg=11)
     working = {"tuning": {"frozen": [{"node_id": "3", "key": "cfg"}]}}
 
     assert len(mentions(objections(target, platform_policy=working), "3", "cfg")) == 1
     assert objections(target) == []
 
 
-def test_a_goal_pin_keeps_its_precedence_over_an_edit_to_the_pinned_frozen_input(
-    target: Path,
-) -> None:
-    write_goal(target, pinned_inputs=[{"node_id": "3", "key": "seed", "value": 7}])
-    freeze(target, ("3", "seed"))
-    commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", seed=99)
-
-    assert objections(target) == []
-
-
 def test_a_proposal_that_leaves_every_frozen_input_alone_passes(target: Path) -> None:
     freeze(target, ("3", "cfg"), ("6", "text"))
     commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", steps=35)
-    edit_template(target, lambda t: t["5"]["inputs"].update(width=768))
+    set_input(target, "3", steps=35)
+    set_input(target, "5", width=768)
 
     assert objections(target) == []
 
 
-# Bound reference images
-
-
-def bound_target(target: Path) -> None:
-    add_image_loader(target)
-    bind_reference(target)
-
-
-def test_an_edit_to_a_bound_image_input_is_refused_because_the_upload_supplies_the_image(
+def test_a_parent_without_a_workflow_leaves_nothing_to_compare_so_a_created_one_passes(
     target: Path,
 ) -> None:
-    bound_target(target)
+    workflow = (target / "workflow.json").read_text()
+    freeze(target, ("3", "cfg"))
+    git(target, "rm", "--quiet", "workflow.json")
     commit_parent(target)
-    set_surface(target, "misc.yaml", "10", image="another.png")
+    (target / "workflow.json").write_text(workflow)
+    git(target, "add", "--intent-to-add", "workflow.json")
+
+    assert objections(target) == []
+
+
+# Project images
+
+
+def test_a_missing_project_image_is_an_objection(target: Path) -> None:
+    add_image_loader(target, "10", "input/photo.png")
+    commit_parent(target)
+    set_input(target, "10", image="input/gone.png")
 
     found = objections(target)
 
     assert len(found) == 1
-    assert "10" in found[0] and "image" in found[0] and "upload" in found[0]
-    assert "another.png" not in found[0] and "example.png" not in found[0]
+    assert "10" in found[0] and "image" in found[0] and "Glob" in found[0]
+    assert "gone.png" not in found[0]
 
 
-def test_an_edit_to_the_image_input_through_the_template_is_refused_the_same_way(
+def test_an_existing_project_image_and_a_comfyui_input_name_are_not_objections(
     target: Path,
 ) -> None:
-    bound_target(target)
+    add_image_loader(target, "10")
+    add_image_loader(target, "11")
     commit_parent(target)
-    drop_surface_key(target, "misc.yaml", "10", "image")
-    edit_template(target, lambda t: t["10"]["inputs"].update(image="another.png"))
-
-    assert len(mentions(objections(target), "10", "image")) == 1
-
-
-def test_an_unbound_image_loader_stays_editable(target: Path) -> None:
-    add_image_loader(target)
-    write_goal(target, input_slots=[{"name": "reference", "node_id": "10"}])
-    commit_parent(target)
-    set_surface(target, "misc.yaml", "10", image="another.png")
+    (target / "input").mkdir()
+    (target / "input" / "photo.png").write_bytes(png_bytes(4, 4))
+    set_input(target, "10", image="input/photo.png")
+    set_input(target, "11", image="already-on-the-server.png")
 
     assert objections(target) == []
 
 
-def test_a_bound_target_still_accepts_edits_to_other_inputs(target: Path) -> None:
-    bound_target(target)
+# A UI-format export
+
+
+def test_a_ui_format_workflow_is_refused_and_names_the_converter(target: Path) -> None:
     commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", cfg=11)
-
-    assert objections(target) == []
-
-
-def test_a_policy_freeze_and_a_bound_image_are_both_reported_for_one_proposal(
-    target: Path,
-) -> None:
-    bound_target(target)
-    freeze(target, ("3", "cfg"))
-    commit_parent(target)
-    set_surface(target, "sampler.yaml", "3", cfg=11)
-    set_surface(target, "misc.yaml", "10", image="another.png")
+    (target / "workflow.json").write_text(json.dumps({"nodes": [], "links": []}))
 
     found = objections(target)
 
-    assert len(mentions(found, "3", "cfg")) == 1
-    assert len(mentions(found, "10", "image")) == 1
+    assert len(found) == 1
+    assert "UI-format" in found[0] and "comfy-opt import" in found[0]

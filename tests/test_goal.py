@@ -15,7 +15,6 @@ def test_a_goal_loads_as_written_with_its_axes_in_order() -> None:
             required_elements=["lighthouse", {"name": "sea", "description": "open water"}],
             optional_elements=["gulls"],
             forbidden_elements=[{"name": "text"}],
-            pinned_inputs=[{"node_id": 3, "key": "seed", "value": 42}],
         )
     )
 
@@ -28,8 +27,6 @@ def test_a_goal_loads_as_written_with_its_axes_in_order() -> None:
     ]
     assert [e.name for e in goal.optional_elements] == ["gulls"]
     assert [e.name for e in goal.forbidden_elements] == ["text"]
-    assert [(p.node_id, p.key, p.value) for p in goal.pinned_inputs] == [("3", "seed", 42)]
-    assert goal.input_slots == ()
 
 
 @pytest.mark.parametrize(
@@ -101,14 +98,11 @@ def test_an_unknown_key_fails_naming_it_at_any_level() -> None:
 @pytest.mark.parametrize(
     ("changes", "named"),
     [
-        (
-            {"pinned_inputs": [{"node_id": "3", "key": "seed", "value": 1}] * 2},
-            "3.seed",
-        ),
-        ({"pinned_inputs": [{"node_id": "3", "key": "seed"}]}, "value"),
+        ({"pinned_inputs": [{"node_id": "3", "key": "seed", "value": 1}]}, "pinned_inputs"),
+        ({"input_slots": [{"name": "reference", "node_id": "10"}]}, "input_slots"),
         ({"required_elements": ["sea"], "forbidden_elements": ["sea"]}, "sea"),
     ],
-    ids=["repeated pin", "pin without a value", "element in two lists"],
+    ids=["a leftover pin", "a leftover slot", "element in two lists"],
 )
 def test_a_contradictory_or_incomplete_entry_fails_naming_it(
     changes: dict[str, Any], named: str

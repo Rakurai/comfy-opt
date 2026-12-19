@@ -8,6 +8,7 @@ operating system's, not a test runner's capture.
 
 from __future__ import annotations
 
+import os
 import sys
 
 from clo.cli.app import app as clo_app
@@ -21,13 +22,7 @@ def main(target: str, mode: str) -> None:
     connector = OfflineConnector(OfflineComfy(sd15_installed()))
     comfy_opt.adapter.connect_comfy = connector
     if mode == "unreachable":
-        import json
-        from pathlib import Path
-
-        path = Path(target) / "clo" / "manifest.json"
-        manifest = json.loads(path.read_text())
-        manifest["platform_config"] = {"comfyui_url": UNREACHABLE_URL}
-        path.write_text(json.dumps(manifest))
+        os.environ["COMFYUI_URL"] = UNREACHABLE_URL
     print("operator-process: starting", file=sys.stderr)
     clo_app(["scaffold-check", "-d", target, "-o", "json"])
 

@@ -23,7 +23,7 @@ Use the real local dependency when the claim is about it: PIL for objective metr
 
 The following protect guarantees the system depends on, and need an explicit test when the code lands:
 - `has_comparable_output` for each branch: accepted and decoded, rejected, runtime error, missing output, undecodable output, and a partial-replica success.
-- Pinned-input and seed precedence (goal pin over surface override over runner draw), and that a pin overrides the template at assembly.
+- Seeds: replica 1 submits the workflow's stored values, later replicas change only the seed inputs, a changed prompt keeps the seeds and an edited seed changes them, and a frozen input cannot be changed.
 - Failures versus absence in the facade: a failed read never appears as an empty result.
 
 ## Not unit-tested

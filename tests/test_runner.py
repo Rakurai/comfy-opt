@@ -1,8 +1,8 @@
 """R1, R2, R3, R7: the plugin runner against a scripted facade.
 
-The runner assembles the target, uploads references, submits, waits, collects and records, and
+The runner reads the workflow, uploads project images, submits, waits, collects and records, and
 interprets nothing. Faults from ComfyUI return as evidence with their phase, except a local
-fault (the files cannot be assembled) and an unreachable ComfyUI at the start, which raise
+fault (the workflow cannot be read) and an unreachable ComfyUI at the start, which raise
 before anything is submitted. The status file reads `running` after a clean run (the evaluator
 completes it) and `failed` after any fault.
 """
@@ -17,26 +17,18 @@ from typing import Any
 import pytest
 
 from comfy_opt.comfy_client import ComfyUnreachableError, ExecutionError, RunOutcome
-from comfy_opt.core.assembler import graph_sha256
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import RunEvidence
-from comfy_opt.runner import ReplicaSettings, run_evaluation
-from tests.support.checks import (
-    add_image_loader,
-    add_node,
-    declare_slots,
-    edit_surface,
-    fresh_target,
-    write_bindings,
-)
+from comfy_opt.core.workflow_file import graph_sha256
+from comfy_opt.runner import run_evaluation
+from tests.support.checks import add_image_loader, add_node, fresh_target, set_input
 from tests.support.png import png_bytes, truncated_png
 from tests.support.run_source import FakeRunSource
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
 PROMPT_TEXT = "a lighthouse INPUT-OF-THE-FAILED-NODE"
-ONE_REPLICA = ReplicaSettings(count=1, chain_seed=0, run_identity="evaluate")
 
 FULL_RUN = [
     "check_reachable",
@@ -55,12 +47,19 @@ def go(
     tmp_path.mkdir(parents=True, exist_ok=True)
     target = target or fresh_target(tmp_path)
     run = RunDirectory.create(tmp_path / "root", "r1")
-    return run_evaluation(target, source, run, ONE_REPLICA), run, target
+    return run_evaluation(target, source, run, replicas=1), run, target
+
+
+def run_replicas(
+    tmp_path: Path, source: FakeRunSource, target: Path, *, replicas: int
+) -> tuple[RunEvidence, RunDirectory, Path]:
+    run = RunDirectory.create(tmp_path / "root", "r1")
+    return run_evaluation(target, source, run, replicas=replicas), run, target
 
 
 def test_a_clean_run_submits_the_assembled_graph_and_collects_the_output(tmp_path: Path) -> None:
     target = fresh_target(tmp_path)
-    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"steps": 7}))
+    set_input(target, "3", steps=7)
     source = FakeRunSource()
 
     evidence, run, _ = go(tmp_path, source, target)
@@ -90,7 +89,7 @@ def test_a_clean_run_submits_the_assembled_graph_and_collects_the_output(tmp_pat
 
 def test_a_seed_is_submitted_unaltered_and_recorded_as_the_run_held_it(tmp_path: Path) -> None:
     target = fresh_target(tmp_path)
-    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"seed": 42}))
+    set_input(target, "3", seed=42)
     source = FakeRunSource()
 
     evidence, _, _ = go(tmp_path, source, target)
@@ -103,8 +102,8 @@ def test_the_same_files_submit_the_same_graph_every_time(tmp_path: Path) -> None
     target = fresh_target(tmp_path)
     first, second = FakeRunSource(), FakeRunSource()
 
-    run_evaluation(target, first, RunDirectory.create(tmp_path / "root", "a"), ONE_REPLICA)
-    run_evaluation(target, second, RunDirectory.create(tmp_path / "root", "b"), ONE_REPLICA)
+    run_evaluation(target, first, RunDirectory.create(tmp_path / "root", "a"), replicas=1)
+    run_evaluation(target, second, RunDirectory.create(tmp_path / "root", "b"), replicas=1)
 
     assert json.dumps(first.submitted[0]) == json.dumps(second.submitted[0])
 
@@ -263,7 +262,7 @@ def test_an_unreachable_comfyui_at_the_start_raises_before_anything_is_submitted
     run = RunDirectory.create(tmp_path / "root", "r1")
 
     with pytest.raises(ComfyUnreachableError):
-        run_evaluation(target, source, run, ONE_REPLICA)
+        run_evaluation(target, source, run, replicas=1)
 
     assert source.calls == ["check_reachable"]
     status = run.read_status()
@@ -304,51 +303,32 @@ def test_logs_are_recorded_when_given_and_their_absence_is_not_an_empty_capture(
     assert (given.logs, empty.logs, absent.logs) == ("line one", "", None)
 
 
-def test_a_bound_reference_is_uploaded_before_submission_wired_and_recorded(
-    tmp_path: Path,
-) -> None:
+def test_a_project_image_the_workflow_names_is_uploaded_once(tmp_path: Path) -> None:
     target = fresh_target(tmp_path)
-    add_image_loader(target, "10")
-    declare_slots(target, ("reference", "10"))
-    write_bindings(target, ("reference", "input/ref.png", "The composition to match"))
+    add_image_loader(target, "10", "input/ref.png")
+    add_image_loader(target, "11", "input/ref.png")
+    add_image_loader(target, "12", "elsewhere.png")
     (target / "input").mkdir(exist_ok=True)
     (target / "input" / "ref.png").write_bytes(png_bytes(4, 4))
     digest = hashlib.sha256(png_bytes(4, 4)).hexdigest()
     source = FakeRunSource()
 
-    evidence, _, _ = go(tmp_path, source, target)
+    evidence, _, _ = run_replicas(tmp_path, source, target, replicas=3)
 
-    assert source.calls == [
-        "check_reachable",
-        "upload_reference",
-        *FULL_RUN[1:],
-    ]
+    assert source.count("upload_reference") == 1
     [(uploaded_path, name)] = source.uploads
     assert uploaded_path == target / "input" / "ref.png"
     assert name == f"comfy-opt-{digest[:16]}.png"
-    assert source.submitted[0]["10"]["inputs"]["image"] == f"stored-{name}"
-    [record] = evidence.references
-    assert (record.slot, record.node_id, record.image) == ("reference", "10", "input/ref.png")
-    assert (record.sha256, record.uploaded_as) == (digest, f"stored-{name}")
+    assert len(source.submitted) == 3
+    for graph in source.submitted:
+        assert graph["10"]["inputs"]["image"] == f"stored-{name}"
+        assert graph["11"]["inputs"]["image"] == f"stored-{name}"
+        assert graph["12"]["inputs"]["image"] == "elsewhere.png"
+    assert [(r.node_id, r.image, r.sha256, r.uploaded_as) for r in evidence.references] == [
+        ("10", "input/ref.png", digest, f"stored-{name}"),
+        ("11", "input/ref.png", digest, f"stored-{name}"),
+    ]
     assert evidence.graph_sha256 == graph_sha256(source.submitted[0])
-
-
-def test_a_bound_file_that_is_missing_fails_before_any_call_to_comfyui(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    add_image_loader(target, "10")
-    declare_slots(target, ("reference", "10"))
-    write_bindings(target, ("reference", "input/gone.png", "p"))
-    source = FakeRunSource()
-    run = RunDirectory.create(tmp_path / "root", "r1")
-
-    with pytest.raises(ComfyOptError) as raised:
-        run_evaluation(target, source, run, ONE_REPLICA)
-
-    assert raised.value.code == "invalid_bindings"
-    assert source.calls == []
-    status = run.read_status()
-    assert status.state == "failed" and status.failure is not None
-    assert (status.failure.phase, status.failure.code) == (None, "invalid_bindings")
 
 
 def test_the_failure_the_runner_records_never_carries_inputs_of_the_failed_node(
@@ -357,7 +337,7 @@ def test_the_failure_the_runner_records_never_carries_inputs_of_the_failed_node(
     error = ExecutionError("3", "KSampler", "boom", None)
     source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
     target = fresh_target(tmp_path)
-    edit_surface(target, "prompts.yaml", lambda doc: doc["6"].update({"text": PROMPT_TEXT}))
+    set_input(target, "6", text=PROMPT_TEXT)
 
     evidence, run, _ = go(tmp_path, source, target)
 
