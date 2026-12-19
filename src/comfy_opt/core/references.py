@@ -19,6 +19,8 @@ class ReferencePlan(BaseModel):
     node_id: str
     image: str
     path: Path
+    content: bytes
+    """The bytes `sha256` identifies, read once: a run uploads these, never the file again."""
     sha256: str
 
 
@@ -52,13 +54,15 @@ def plan_references(target: Path) -> tuple[ReferencePlan, ...]:
                 {"slot": entry.slot, "image": entry.image},
             )
         path = target / entry.image
+        content = path.read_bytes()
         plans.append(
             ReferencePlan(
                 slot=slot.name,
                 node_id=slot.node_id,
                 image=entry.image,
                 path=path,
-                sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                content=content,
+                sha256=hashlib.sha256(content).hexdigest(),
             )
         )
     return tuple(plans)

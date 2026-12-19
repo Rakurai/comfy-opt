@@ -323,8 +323,9 @@ def test_a_bound_reference_is_uploaded_before_submission_wired_and_recorded(
         "upload_reference",
         *FULL_RUN[1:],
     ]
-    [(uploaded_path, name)] = source.uploads
-    assert uploaded_path == target / "input" / "ref.png"
+    [(_, name)] = source.uploads
+    # The bytes that were judged, from a staged copy, never the project's file again.
+    assert source.bytes_uploaded == [png_bytes(4, 4)]
     assert name == f"comfy-opt-{digest[:16]}.png"
     assert source.submitted[0]["10"]["inputs"]["image"] == f"stored-{name}"
     [record] = evidence.references

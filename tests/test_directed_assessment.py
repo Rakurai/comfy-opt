@@ -1,12 +1,12 @@
 """Measuring a retained image again and again without rendering it again.
 
-The image is the one a scripted ComfyUI service rendered for an approved change that was never
-scored (`tests.support.execution`). Each assessment is made from the store alone with a scripted
-analyst, so what the tests read is what a person or a search can recover: the criteria, the
-analyst, the numbers or the gap, and the bytes the analyst was actually shown. Expected digests are
-hashed from the bytes the scripted service served, and "nothing changed" is read from the files
-themselves. The assessment entry points are provisional: `tests.support.assessment` is the one
-place that names them.
+The image is the one a scripted ComfyUI service rendered when the installed engine ran an authorized
+change through the registered platform, which never scored it (`tests.support.execution`). Each
+assessment is made from the retained leaf alone with a scripted analyst, so what the tests read is
+what a person or a search can recover: the criteria, the analyst, the numbers or the gap, and the
+bytes the analyst was actually shown. Expected digests are hashed from the bytes the scripted
+service served, and "nothing changed" is read from the files themselves. The engine removes its
+detached checkout when a run ends, so every assessment here is made after checkout cleanup.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.output_checks import check_name
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.evaluator import EVALUATOR_VERSION
+from comfy_opt.retained import RetainedError
 from tests.support.assessment import (
     PRIMARY,
     RecordingCritic,
@@ -33,7 +34,7 @@ from tests.support.assessment import (
     survivors,
 )
 from tests.support.critics import Judged, Malformed, Unavailable
-from tests.support.execution import Driver, Ids, ScriptedComfy, product
+from tests.support.execution import Driver, Ids, ScriptedComfy
 from tests.support.png import png_bytes
 from tests.support.targets import git
 
@@ -49,10 +50,10 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def rendered_once(driver: Driver) -> bytes:
+def rendered_once(driver: Driver, state: str = "completed") -> bytes:
     """Run the change once and return the bytes the service rendered for it."""
     ran = driver.run()
-    assert ran.state == "completed" and ran.prompt_id is not None
+    assert ran.state == state and ran.prompt_id is not None
     return driver.service.rendered(ran.prompt_id)
 
 
@@ -73,7 +74,7 @@ def test_one_retained_image_is_measured_twice_and_both_are_recovered_after_clean
     first = assess(driver, "assess-a", QUALITY, first_critic)
     assert git(driver.target, "status", "--porcelain") == ""
     assert git(driver.target, "rev-parse", "HEAD") == head
-    shutil.rmtree(driver.target)
+    driver.assert_no_checkout()
     second = assess(driver, "assess-b", WARMTH, second_critic)
 
     assert set(files(driver.store)) > set(before)  # the observations are files, not memory
@@ -84,7 +85,7 @@ def test_one_retained_image_is_measured_twice_and_both_are_recovered_after_clean
         assert seen.state == "measured"
         assert seen.criteria == wanted
         assert (seen.operation_id, seen.iteration_id, seen.attempt_id) == (
-            "op-1", "iter-1", "attempt-1",
+            driver.last.operation_id, driver.last.iteration_id, driver.last.attempt_id,
         )
         assert seen.evaluator_version == EVALUATOR_VERSION
         assert seen.analyst == "scripted"
@@ -105,15 +106,15 @@ def test_one_retained_image_is_measured_twice_and_both_are_recovered_after_clean
 def test_assessing_neither_renders_nor_starts_another_iteration(tmp_path: Path) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    records = sorted(driver.store.rglob("dispatch.json"))
+    records = sorted(driver.store.rglob("execution.json"))
 
     assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
     assess(driver, "assess-b", WARMTH, RecordingCritic({"warmth": 0.5, "subtlety": 0.5}))
 
     assert driver.service.enqueue_calls == 1 and driver.service.submissions == 1
     assert len(driver.service.uploads) == 1
-    assert sorted(driver.store.rglob("dispatch.json")) == records
-    reopened = driver.reopen(with_service=False)
+    assert sorted(driver.store.rglob("execution.json")) == records
+    reopened = driver.reopen()
     assert reopened.state == "completed"
     assert [s.status for s in reopened.slots] == ["verified"]
 
@@ -122,8 +123,8 @@ def test_a_slot_that_never_produced_an_image_is_a_gap_beside_a_scored_one(
     tmp_path: Path,
 ) -> None:
     driver = Driver(tmp_path, ScriptedComfy(withhold={"12"}), savers=2)
-    rendered = rendered_once(driver)
-    shutil.rmtree(driver.target)
+    rendered = rendered_once(driver, "failed")  # an unexplained gap is a known failure
+    driver.assert_no_checkout()
     critic = RecordingCritic({"quality": 0.6})
 
     seen = assess(driver, "assess-a", QUALITY, critic)
@@ -149,8 +150,8 @@ def test_missing_or_altered_media_is_a_gap_and_no_other_bytes_are_ever_shown(
 ) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    shutil.rmtree(driver.target)
-    (slot,) = driver.reopen(with_service=False).slots
+    driver.assert_no_checkout()
+    (slot,) = driver.reopen().slots
     assert slot.path is not None
     earlier = assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
     if damage == "missing":
@@ -169,7 +170,7 @@ def test_missing_or_altered_media_is_a_gap_and_no_other_bytes_are_ever_shown(
     assert critic.seen == [] and critic.bytes_seen == []
     assert survivors(before) == before
     assert slot.path.exists() == (damage == "altered")  # nothing was put in its place
-    reopened = driver.reopen(with_service=False)
+    reopened = driver.reopen()
     assert reopened.state == "completed"
     assert [s.status for s in reopened.slots] == [damage]
     assert [s.sha256 for s in reopened.slots] == [slot.sha256]
@@ -190,7 +191,7 @@ def test_an_analyst_that_gives_up_is_a_recorded_gap_and_the_execution_stays_read
 ) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    shutil.rmtree(driver.target)
+    driver.assert_no_checkout()
     earlier = assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
     before = files(driver.store)
 
@@ -202,7 +203,7 @@ def test_an_analyst_that_gives_up_is_a_recorded_gap_and_the_execution_stays_read
     (media,) = failed.media
     assert media.scores is None and kind in media.gaps
     assert survivors(before) == before
-    reopened = driver.reopen(with_service=False)
+    reopened = driver.reopen()
     assert reopened.state == "completed"
     assert [s.status for s in reopened.slots] == ["verified"]
     assert observations(driver) == {"assess-a": earlier, "assess-b": failed}
@@ -211,7 +212,7 @@ def test_an_analyst_that_gives_up_is_a_recorded_gap_and_the_execution_stays_read
 def test_an_attempted_overwrite_is_refused_and_every_retained_byte_stays(tmp_path: Path) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    shutil.rmtree(driver.target)
+    driver.assert_no_checkout()
     first = assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
     before = files(driver.store)
 
@@ -230,7 +231,7 @@ def test_an_attempt_the_store_does_not_hold_is_refused_and_nothing_is_written(
     before = files(driver.store)
     critic = RecordingCritic({"quality": 0.8})
 
-    seen = assess(driver, "assess-a", QUALITY, critic, Ids("op-9", "iter-9", "attempt-9"))
+    seen = assess(driver, "assess-a", QUALITY, critic, Ids("op-9", "iter-9", "iter-9-attempt-001"))
 
     assert seen.state == "refused" and seen.objections
     assert critic.seen == []
@@ -282,7 +283,7 @@ def test_the_retained_numbers_reach_optimus_as_they_were_measured(
 ) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    shutil.rmtree(driver.target)
+    driver.assert_no_checkout()
     goal = criteria(("quality", 1), forbidden=("banding",))
     measured = assess(driver, "assess-a", goal, RecordingCritic(reply))
 
@@ -308,8 +309,8 @@ def test_an_image_replaced_while_the_assessment_is_claimed_never_reaches_the_ana
 ) -> None:
     driver = Driver(tmp_path)
     rendered = rendered_once(driver)
-    shutil.rmtree(driver.target)
-    (slot,) = driver.reopen(with_service=False).slots
+    driver.assert_no_checkout()
+    (slot,) = driver.reopen().slots
     assert slot.path is not None
     retained = slot.path
     claim = RunDirectory.claim
@@ -341,14 +342,14 @@ def assessment_directory(driver: Driver, assessment_id: str) -> Path:
 def test_a_copied_assessment_directory_is_not_read_as_another_assessment(tmp_path: Path) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    shutil.rmtree(driver.target)
+    driver.assert_no_checkout()
     first = assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
     home = assessment_directory(driver, "assess-a")
     assert observations(driver) == {"assess-a": first}
 
     shutil.copytree(home, home.parent / "assess-copy")
 
-    with pytest.raises((ComfyOptError, product().Refusal)):
+    with pytest.raises((ComfyOptError, RetainedError)):
         observations(driver)
 
 
@@ -357,7 +358,7 @@ def test_a_retained_copy_of_the_image_that_no_longer_matches_its_record_is_not_r
 ) -> None:
     driver = Driver(tmp_path)
     rendered_once(driver)
-    shutil.rmtree(driver.target)
+    driver.assert_no_checkout()
     assess(driver, "assess-a", QUALITY, RecordingCritic({"quality": 0.8}))
     images = [
         path
@@ -368,5 +369,5 @@ def test_a_retained_copy_of_the_image_that_no_longer_matches_its_record_is_not_r
     for image in images:
         image.write_bytes(LOOKALIKE)
 
-    with pytest.raises((ComfyOptError, product().Refusal)):
+    with pytest.raises((ComfyOptError, RetainedError)):
         observations(driver)

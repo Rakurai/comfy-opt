@@ -29,6 +29,7 @@ from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
+
 TINT: dict[str, object] = {"edits": [{"node_id": "20", "key": "strength", "value": 0.15}]}
 
 

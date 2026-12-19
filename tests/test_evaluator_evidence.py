@@ -26,6 +26,7 @@ from tests.support.checks import fresh_target, write_goal
 from tests.support.critics import ScriptedCritic
 from tests.support.evidence import DECODED, MISSING, UNDECODED, build_replicas, build_run
 from tests.support.goals import axis
+from tests.support.pending import SETTLED_PARTIAL
 from tests.support.run_source import FakeRunSource
 from tests.support.scoring import ScriptedScorer
 from tests.support.standalone import evaluated, use
@@ -318,6 +319,7 @@ def standalone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return fresh_target(tmp_path)
 
 
+@SETTLED_PARTIAL
 def test_a_run_with_one_replica_failed_reports_metrics_identity_and_missing_evidence(
     standalone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

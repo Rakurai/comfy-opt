@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import copy
 import logging
+import tempfile
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -30,9 +31,12 @@ from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 from comfy_opt.core.references import ReferencePlan, plan_references
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import (
+    ExecutionJournal,
     Failure,
     OutputEvidence,
     Phase,
+    Receipt,
+    ReceiptState,
     ReferenceRecord,
     ReplicaEvidence,
     RunEvidence,
@@ -78,6 +82,39 @@ class ReplicaSettings:
     run_identity: str
 
 
+JOURNAL_FILE = "execution.json"
+"""The execution's receipts and evidence, in its run directory."""
+
+
+@dataclass(frozen=True)
+class Staged:
+    """What one execution submits, read once: the exact graph, the template its seeds resolve
+    against, the node catalog when it was read, the goal's pins and each reference image with the
+    bytes that were judged. Nothing here is read from the files again."""
+
+    graph: ApiWorkflow
+    template: ApiWorkflow
+    catalog: NodeCatalog | None
+    pins: tuple[PinnedInput, ...]
+    references: tuple[ReferencePlan, ...]
+
+
+Authorize = Callable[[SeedPlan], str | None]
+"""The caller's last check before anything is uploaded: the seed plan this execution would use,
+answered with the reason to refuse it, or `None`."""
+
+REFUSED = "approval_refused"
+"""The failure code of an execution the caller's check refused: nothing was uploaded or sent."""
+
+
+@dataclass(frozen=True)
+class Executed:
+    """What `run_staged` found: the evidence and the receipt of each replica it began."""
+
+    evidence: RunEvidence
+    receipts: tuple[Receipt, ...]
+
+
 def run_evaluation(
     target: Path,
     source: RunSource,
@@ -88,16 +125,45 @@ def run_evaluation(
 ) -> RunEvidence:
     """Run `target`'s current state as seed replicas, one after another, and return what happened.
 
-    Order: assemble and plan references from the files (a local fault raises and marks the run
-    failed), probe reachability once (an unreachable ComfyUI raises `comfy_unreachable` before
-    anything is submitted, status `failed`), read the node catalog (any fault falls back to seed
-    names), upload references once and wire them, then per replica write its seeds into a copy of
-    the graph, hash, submit, wait, read the history, fetch and probe each expected output. A
-    replica-level fault (runtime error, decode failure, missing output) stays on its replica and
-    the next one runs; a run-level fault (rejection, unreachability, a wait that runs out, an
-    upload failure, an unreadable answer) stops the run and is its failure. When no replica
-    decoded, the run's failure is the first replica's. The status stays `running` on a clean run
-    until the evaluator completes it.
+    The files are read once into a `Staged` execution (a local fault raises and marks the run
+    failed) and executed by `run_staged`.
+    """
+    try:
+        graph, template, pins, plans = _prepare(target)
+    except ComfyOptError as error:
+        run.write_status("failed", Failure(code=error.code, message=error.message))
+        _LOG.warning("run %s failed locally (%s)", run.run_id, error.code)
+        raise
+    return run_staged(
+        Staged(graph, template, None, pins, plans), source, run, settings, timeout_s=timeout_s,
+        read_catalog=True,
+    ).evidence  # fmt: skip
+
+
+def run_staged(
+    staged: Staged,
+    source: RunSource,
+    run: RunDirectory,
+    settings: ReplicaSettings,
+    *,
+    timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
+    read_catalog: bool = False,
+    authorize: Authorize | None = None,
+) -> Executed:
+    """Execute `staged` as seed replicas, one after another, and return what happened.
+
+    Order: probe reachability once (an unreachable ComfyUI raises `comfy_unreachable` before
+    anything is submitted, status `failed`), read the node catalog when `read_catalog` (any fault
+    falls back to seed names), plan the seeds, let `authorize` refuse the plan (a `failed` run of
+    code `approval_refused` with nothing uploaded or submitted), upload references once from the
+    staged bytes and wire them, then per replica write its seeds into a copy of the graph, hash,
+    journal the intent, submit, journal the receipt, wait, read the history, fetch and probe each
+    expected output. A replica-level fault (runtime error, decode failure, missing output) stays
+    on its replica and the next one runs; a run-level fault (rejection, unreachability, a wait
+    that runs out, an upload failure, an unreadable answer) stops the run and is its failure. When
+    no replica decoded, the run's failure is the first replica's. The status stays `running` on a
+    clean run until the evaluator completes it. The journal holds the evidence before the function
+    returns.
 
     The log capture is the window between a tail read just before the first submission and one
     after the last run.
@@ -105,34 +171,94 @@ def run_evaluation(
     started = time.monotonic()
     _LOG.info("run %s started", run.run_id)
     try:
-        graph, template, pins, plans = _prepare(target)
-    except ComfyOptError as error:
-        run.write_status("failed", Failure(code=error.code, message=error.message))
-        _LOG.warning("run %s failed locally (%s), %.1fs", run.run_id, error.code, _since(started))
-        raise
-    try:
         source.check_reachable()
     except ComfyOptError as error:
         run.write_status("failed", fault_of(error))
         _LOG.warning("run %s failed to start (%s), %.1fs", run.run_id, error.code, _since(started))
         raise
+    catalog = _read_catalog(source, staged.template) if read_catalog else staged.catalog
     plan = plan_seeds(
-        graph,
-        template,
-        _read_catalog(source, template),
-        pins,
+        staged.graph,
+        staged.template,
+        catalog,
+        staged.pins,
         settings.chain_seed,
         settings.run_identity,
         settings.count,
     )
-    evidence = _execute(source, run, graph, plans, plan, timeout_s)
+    journal = _Journal(run, plan.replica_count, tuple(expected_outputs(staged.graph)))
+    reason = None if authorize is None else authorize(plan)
+    if reason is not None:
+        refusal = Failure(code=REFUSED, message=reason)
+        evidence = _evidence(
+            run, references=[], failure=refusal, logs=None,
+            replicas=[_unrun_replica(0, staged.graph, plan.replicas[0])], plan=plan,
+        )  # fmt: skip
+        journal.finish(evidence)
+        run.write_status("failed", refusal)
+        _LOG.warning("run %s refused before submission", run.run_id)
+        return Executed(evidence, journal.receipts)
+    evidence = _execute(source, run, journal, staged.graph, staged.references, plan, timeout_s)
+    journal.finish(evidence)
     if evidence.failure is not None:
         run.write_status("failed", evidence.failure)
         phase = evidence.failure.phase
         _LOG.warning("run %s failed in phase %s, %.1fs", run.run_id, phase, _since(started))
     else:
         _LOG.info("run %s collected after %.1fs", run.run_id, _since(started))
-    return evidence
+    return Executed(evidence, journal.receipts)
+
+
+class _Journal:
+    """The execution's receipts, rewritten whole and atomically at each step."""
+
+    def __init__(self, run: RunDirectory, replicas: int, expected: tuple[str, ...]) -> None:
+        self._run = run
+        self._replicas = replicas
+        self._expected = expected
+        self._receipts: list[Receipt] = []
+
+    @property
+    def receipts(self) -> tuple[Receipt, ...]:
+        return tuple(self._receipts)
+
+    def intend(self, replica: int, digest: str) -> None:
+        """Durable before the replica's one enqueue: a process that ends there left `intent`."""
+        self._receipts.append(Receipt(replica=replica, graph_sha256=digest, state="intent"))
+        self._write(None)
+
+    def settle(self, replica: int, state: ReceiptState, prompt_id: str | None = None) -> None:
+        self._receipts = [
+            r.model_copy(update={"state": state, "prompt_id": prompt_id})
+            if r.replica == replica
+            else r
+            for r in self._receipts
+        ]
+        self._write(None)
+
+    def complete(self, replica: int) -> None:
+        """The server answered for the job: it ended, whatever came of it."""
+        self._receipts = [
+            r.model_copy(update={"completed": True}) if r.replica == replica else r
+            for r in self._receipts
+        ]
+        self._write(None)
+
+    def finish(self, evidence: RunEvidence) -> None:
+        self._write(evidence)
+
+    def _write(self, evidence: RunEvidence | None) -> None:
+        self._run.write_record(
+            JOURNAL_FILE,
+            ExecutionJournal(
+                run_id=self._run.run_id,
+                execution=self._run.execution,
+                replicas=self._replicas,
+                expected=self._expected,
+                receipts=tuple(self._receipts),
+                evidence=evidence,
+            ),
+        )
 
 
 def _since(started: float) -> float:
@@ -213,6 +339,7 @@ def _evidence(
 def _execute(
     source: RunSource,
     run: RunDirectory,
+    journal: _Journal,
     graph: ApiWorkflow,
     plans: tuple[ReferencePlan, ...],
     plan: SeedPlan,
@@ -222,19 +349,22 @@ def _execute(
     references: list[ReferenceRecord] = []
     uploaded: dict[str, str] = {}
     try:
-        for ref_plan in plans:
-            name = f"comfy-opt-{ref_plan.sha256[:16]}{ref_plan.path.suffix}"
-            stored = source.upload_reference(ref_plan.path, name)
-            uploaded[ref_plan.node_id] = stored
-            references.append(
-                ReferenceRecord(
-                    slot=ref_plan.slot,
-                    node_id=ref_plan.node_id,
-                    image=ref_plan.image,
-                    sha256=ref_plan.sha256,
-                    uploaded_as=stored,
+        with tempfile.TemporaryDirectory(prefix="comfy-opt-upload-") as staging:
+            for ref_plan in plans:
+                name = f"comfy-opt-{ref_plan.sha256[:16]}{ref_plan.path.suffix}"
+                staged_file = Path(staging) / name
+                staged_file.write_bytes(ref_plan.content)  # the judged bytes, not the file again
+                stored = source.upload_reference(staged_file, name)
+                uploaded[ref_plan.node_id] = stored
+                references.append(
+                    ReferenceRecord(
+                        slot=ref_plan.slot,
+                        node_id=ref_plan.node_id,
+                        image=ref_plan.image,
+                        sha256=ref_plan.sha256,
+                        uploaded_as=stored,
+                    )
                 )
-            )
     except ComfyOptError as error:
         return _evidence(
             run, references=references, failure=fault_of(error), logs=None,
@@ -247,12 +377,14 @@ def _execute(
     submitted = False
     fatal: Failure | None = None
     for index, seeds in enumerate(plan.replicas):
-        replica_graph = _with_seeds(wired, seeds)
+        replica_graph = _with_seeds(wired, seeds, plan.identities)
         digest = graph_sha256(replica_graph)
+        journal.intend(index, digest)
         try:
             prompt_id = source.submit(replica_graph)
         except ComfyOptError as error:
             rejected = error.code == "comfy_rejected"
+            journal.settle(index, "rejected" if rejected else "unknown")
             fatal = (
                 Failure(phase="submit", code=error.code, message=error.message)
                 if rejected
@@ -260,6 +392,7 @@ def _execute(
             )
             replicas.append(_unrun_replica(index, graph, seeds, digest=digest))
             break
+        journal.settle(index, "accepted", prompt_id)
         submitted = True
         first_prompt = first_prompt or prompt_id
         outputs = missing_slots(expected)
@@ -269,6 +402,7 @@ def _execute(
         except ComfyOptError as error:
             failure, fatal_here = fault_of(error), True
         else:
+            journal.complete(index)
             failure, fatal_here = outcome_failure(outcome), False
             if failure is None:
                 outputs, failure, fatal_here = collect_outputs(
@@ -280,7 +414,7 @@ def _execute(
         replicas.append(
             ReplicaEvidence(
                 index=index, seeds=dict(seeds), outputs=outputs, graph_sha256=digest,
-                failure=failure,
+                failure=failure, prompt_id=prompt_id,
             )
         )  # fmt: skip
         if fatal is not None:
@@ -296,11 +430,14 @@ def _execute(
     )  # fmt: skip
 
 
-def _with_seeds(graph: ApiWorkflow, seeds: Mapping[str, int]) -> ApiWorkflow:
-    """A copy of `graph` with each `"<node_id>.<key>"` in `seeds` set to its value."""
+def _with_seeds(
+    graph: ApiWorkflow, seeds: Mapping[str, int], identities: Mapping[str, tuple[str, str]]
+) -> ApiWorkflow:
+    """A copy of `graph` with each seed location in `seeds` set to its value at the exact node and
+    input `identities` names, so a dot inside either name cannot move a seed to another place."""
     seeded: ApiWorkflow = copy.deepcopy(graph)
     for name, value in seeds.items():
-        node_id, key = name.split(".", 1)
+        node_id, key = identities[name]
         seeded[node_id]["inputs"][key] = value
     return seeded
 

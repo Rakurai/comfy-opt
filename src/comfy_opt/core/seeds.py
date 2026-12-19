@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.goal import PinnedInput
+from comfy_opt.core.locations import control_location
 from comfy_opt.core.workflow_format import ApiWorkflow
 
 SEED_NAMES = frozenset({"seed", "noise_seed", "rand_seed"})
@@ -46,8 +47,10 @@ class SeedStrategy:
 class SeedPlan:
     """What a run does about seeds.
 
-    `inputs` are the detected seed inputs as `"<node_id>.<key>"`, in graph order, each with its
-    resolution. `replicas` holds one `{input: value}` mapping per replica to run.
+    `inputs` are the detected seed inputs as locations (`control_location`: `"<node_id>.<key>"`
+    with a dot or percent inside either part escaped, so two inputs never share a name), in graph
+    order, each with its resolution. `replicas` holds one `{location: value}` mapping per replica
+    to run, and `identities` names the exact node and input behind each location.
     """
 
     inputs: tuple[str, ...]
@@ -55,6 +58,7 @@ class SeedPlan:
     replicas: tuple[Mapping[str, int], ...]
     strategy: SeedStrategy
     detection: SeedDetection
+    identities: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def replica_count(self) -> int:
@@ -163,7 +167,7 @@ def plan_seeds(
 ) -> SeedPlan:
     """Detect, resolve and draw. One replica runs when nothing is drawn, otherwise `replicas`."""
     resolved, detection = resolve_seed_inputs(graph, template, catalog, pins)
-    names = {f"{i.node_id}.{i.key}": i for i in resolved}
+    names = {control_location(i.node_id, i.key): i for i in resolved}
     resolutions: dict[str, Resolution] = {name: i.resolution for name, i in names.items()}
     seeds = tuple(
         {
@@ -174,7 +178,8 @@ def plan_seeds(
         }
         for index in range(replica_count(resolved, replicas))
     )
-    return SeedPlan(tuple(names), resolutions, seeds, _strategy(resolutions), detection)
+    identities = {name: (i.node_id, i.key) for name, i in names.items()}
+    return SeedPlan(tuple(names), resolutions, seeds, _strategy(resolutions), detection, identities)
 
 
 def _strategy(resolutions: Mapping[str, Resolution]) -> SeedStrategy:

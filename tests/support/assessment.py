@@ -1,30 +1,26 @@
 """Assessing a retained execution offline: a scripted analyst, and what an assessment leaves.
 
-The tests call the assessment entry points only through `assess` and `observations` here. Their
-module (the one `tests.support.execution` names), function names, keyword arguments and the
-attributes of what they return are provisional, as the execution ones were: `_observed` maps
-whatever the implementation returns onto `Observed`, and changing a provisional name means editing
-this file alone. Nothing here judges, scores or stores anything.
+The tests call `comfy_opt.retained` only through `assess` and `observations` here, which map what
+it returns onto `Observed`. An assessment is made from the retained leaf and the analyst alone: no
+checkout and no service. Nothing here judges, scores or stores anything.
 """
 
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from clo.models.evaluation import ConstraintStatus, EvaluationResult
 
+from comfy_opt import retained
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.goal import Goal
 from tests.support.critics import Reply, ScriptedCritic
-from tests.support.execution import PRODUCT_MODULE, Driver, Ids, product
+from tests.support.execution import Driver, Ids
 from tests.support.goals import axis, goal_document, load
-
-FIRST = Ids()
-"""The attempt the execution tests render first."""
 
 PRIMARY = "weighted_blend"
 """The aggregate a search treats as its primary: the evaluator's blend of the criteria's axes."""
@@ -93,18 +89,7 @@ class Observed:
     constraints: Mapping[str, ConstraintStatus] = field(default_factory=dict)
 
 
-def _entry(name: str) -> Callable[..., Any]:
-    module = product()
-    try:
-        entry: Callable[..., Any] = getattr(module, name)
-    except AttributeError as error:
-        raise AssertionError(
-            f"the assessment interface {PRODUCT_MODULE}.{name} is not provided yet"
-        ) from error
-    return entry
-
-
-def _observed(raw: Any) -> Observed:
+def _observed(raw: retained.Assessment) -> Observed:
     """Map the implementation's result onto `Observed`. Provisional attribute names."""
     media = tuple(
         MediaSeen(
@@ -139,28 +124,24 @@ def assess(
     assessment_id: str,
     goal: Goal,
     critic: ScriptedCritic,
-    ids: Ids = FIRST,
+    ids: Ids | None = None,
 ) -> Observed:
-    """Measure one retained attempt with `critic` under `goal`'s criteria. The call is given the
-    store and the analyst and nothing else: no checkout, no service."""
-    module = product()
+    """Measure one retained attempt (the driver's latest unless `ids` says) with `critic` under
+    `goal`'s criteria. The call is given the project, which holds the leaf, and the analyst."""
+    ids = ids or driver.last
     try:
-        raw = _entry("assess")(
-            driver.store,
-            assessment_id=assessment_id,
-            criteria=goal,
-            critic=critic,
-            **ids.kwargs(),
+        raw = retained.assess(
+            driver.target, assessment_id=assessment_id, criteria=goal, critic=critic, **ids.kwargs()
         )
-    except (ComfyOptError, module.Refusal) as error:
-        objections = getattr(error, "objections", None) or (str(error),)
-        return Observed(state="refused", objections=tuple(objections))
+    except (ComfyOptError, retained.RetainedError, FileExistsError) as error:
+        return Observed(state="refused", objections=(str(error),))
     return _observed(raw)
 
 
-def observations(driver: Driver, ids: Ids = FIRST) -> dict[str, Observed]:
-    """Every assessment an attempt holds, read from the store alone, by assessment identity."""
-    found = [_observed(raw) for raw in _entry("assessments")(driver.store, **ids.kwargs())]
+def observations(driver: Driver, ids: Ids | None = None) -> dict[str, Observed]:
+    """Every assessment an attempt holds, read from its leaf alone, by assessment identity."""
+    ids = ids or driver.last
+    found = [_observed(raw) for raw in retained.assessments(driver.target, **ids.kwargs())]
     return {str(seen.assessment_id): seen for seen in found}
 
 

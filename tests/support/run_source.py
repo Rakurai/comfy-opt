@@ -63,6 +63,8 @@ class FakeRunSource:
         self.calls: list[str] = []
         self.submitted: list[dict[str, Any]] = []
         self.uploads: list[tuple[Path, str]] = []
+        self.bytes_uploaded: list[bytes] = []
+        """The bytes each upload held when the service took it."""
         self.timeouts: list[float] = []
 
     def _enter(self, call: str) -> None:
@@ -96,6 +98,7 @@ class FakeRunSource:
     def upload_reference(self, source: Path, name: str) -> str:
         self._enter("upload_reference")
         self.uploads.append((source, name))
+        self.bytes_uploaded.append(source.read_bytes())
         return f"stored-{name}"
 
     def submit(self, graph: Mapping[str, Any]) -> str:

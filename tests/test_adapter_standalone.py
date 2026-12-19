@@ -236,7 +236,8 @@ def test_comfyui_is_reached_at_the_url_the_scaffold_check_uses(
     set_platform_config(target, comfyui_url="http://config:9000")
     assert evaluate(target).exit_code == 0
 
-    assert connector.urls == ["http://env:8188", "http://config:9000"]
+    # One connection to prepare the working files and one to run them, for each evaluation.
+    assert connector.urls == ["http://env:8188"] * 2 + ["http://config:9000"] * 2
 
 
 def test_the_runner_output_is_strings_with_the_logs_on_stdout_and_exit_code_by_failure(

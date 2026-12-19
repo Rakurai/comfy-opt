@@ -27,7 +27,7 @@ from clo.models.directed import DirectedReview
 from clo.models.domain import Blocker, DomainPreparation, Work
 from clo.models.manifest import Manifest
 
-from comfy_opt.adapter import DirectedPreparation
+from comfy_opt.adapter import ComfyOptPlatformAdapter, Connect
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
@@ -70,7 +70,7 @@ class Harness:
     def __init__(self, source: FakeCatalogSource) -> None:
         self.source = source
         self.connector = Connector(source)
-        self.platform = DirectedPreparation(self.connector)
+        self.platform = ComfyOptPlatformAdapter(cast(Connect, self.connector))
 
     def review(
         self, project: Path, request: dict[str, object], base: str = "HEAD"
@@ -78,7 +78,8 @@ class Harness:
         return review(project, base, request, self.load)
 
     def load(self, _manifest: Manifest) -> Any:
-        """The engine's loader: it checks at run time that the platform offers both operations."""
+        """The engine's loader: it checks at run time that the platform offers both operations.
+        The platform is the registered adapter itself."""
         return self.platform
 
     def prepare(
@@ -336,7 +337,8 @@ def test_unreadable_node_descriptions_are_a_discovery_blocker_not_a_missing_reso
     tmp_path: Path,
 ) -> None:
     project = project_with_available_resources(tmp_path)
-    platform = DirectedPreparation(Connector(UnreachableSource(ComfyOptError("comfy_error", "x"))))
+    unreadable = Connector(UnreachableSource(ComfyOptError("comfy_error", "x")))
+    platform = ComfyOptPlatformAdapter(cast(Connect, unreadable))
 
     result = review(project, "HEAD", CFG_7, lambda _m: cast(Any, platform))
 
@@ -559,8 +561,8 @@ def test_an_unreachable_service_halts_preparation_without_releasing_the_address_
 ) -> None:
     project = project_with_available_resources(tmp_path)
     harness = Harness(recorded_source())
-    harness.platform = DirectedPreparation(
-        Connector(fail=ComfyUnreachableError("connection refused"))
+    harness.platform = ComfyOptPlatformAdapter(
+        cast(Connect, Connector(fail=ComfyUnreachableError("connection refused")))
     )
 
     with candidate(project) as checkout, pytest.raises(PlatformFailure) as raised:

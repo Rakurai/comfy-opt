@@ -24,16 +24,15 @@ import pytest
 
 from comfy_opt.change import Candidate, SetControl, prepare_change
 from comfy_opt.core.assembler import assemble_with_pins
-from comfy_opt.directed_run import approve, materialize
 from tests.support.checks import write_goal
-from tests.support.detached import detached, write_literal
+from tests.support.detached import detached, plan, write_literal
 from tests.support.directed import (
     recorded_target,
     source_with_image_loader,
     two_image_slots_one_bound,
     use_available_checkpoint,
 )
-from tests.support.execution import APPROVED_SEED, SCOPE, TINT, Driver, Ids
+from tests.support.execution import APPROVED_SEED, SCOPE, TINT, Driver
 from tests.support.proposals import commit_parent, freeze, mentions, set_surface
 from tests.support.recorded import recorded_source
 from tests.support.targets import git, load_yaml
@@ -210,19 +209,21 @@ def test_the_approved_render_and_the_reopened_candidate_agree_and_no_draw_is_sav
     tmp_path: Path,
 ) -> None:
     driver = Driver(tmp_path, reference=False)
-    terms: dict[str, Any] = {**Ids().kwargs(), **driver.request()}
-    approval = approve(driver.candidate(), **terms)
-    rendered = materialize(driver.target, driver.service, approval, edits=(TINT,), **terms)
+    with detached(driver.target) as written:
+        assert write_literal(written, scope=SCOPE, edits=[TINT]) == ()
+        rendered = plan(written, driver.service, driver.target)
     base_seed = assemble_with_pins(driver.target, ())["3"]["inputs"]["seed"]
 
     with candidate_checkout(driver.target, driver.service, scope=SCOPE, edits=[TINT]) as made:
         reopened = assemble_with_pins(made.checkout, ())
         assert changed_lines(made.diff) == ["-  strength: 0.0", "+  strength: 0.15"]
-        assert made.candidate.difference == rendered.difference
+        controls = made.candidate.difference.controls
+        assert [(c.node_id, c.key) for c in controls] == [("20", "strength")]
+        assert rendered.targets == ("20.strength",)
 
     assert reopened["3"]["inputs"]["seed"] == base_seed != APPROVED_SEED
     reopened["3"]["inputs"]["seed"] = APPROVED_SEED  # the render's only other difference
-    assert rendered.graph == reopened
+    assert rendered.staged.graph == reopened
 
 
 # What cannot be written

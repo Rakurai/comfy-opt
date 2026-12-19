@@ -5,24 +5,28 @@ anything the code under test records, and can fail an enqueue or its acknowledge
 process or a lost connection does. It is both the node-catalog source of a review and the
 `RunSource` of a run, so one object plays the server for both.
 
-`Driver` is the only place that names the execution entry points. Their module, function names and
-keyword arguments are provisional (the slice design records them as such): the tests assert what a
-person or a scripted service can observe, through `Seen`, and `_seen` below maps whatever the
-implementation returns onto it. Changing a provisional name means editing this file alone.
+`Driver` plays an operator: it reviews a change, grants exactly what it reviewed and runs it with
+Optimus's own `review` and `run`, whose platform is the real `ComfyOptPlatformAdapter` connected to
+the scripted service. It owns no protocol of its own. What a test reads is `Seen`: the engine's
+iteration for the outcome and the receipts, and the retained leaf for the bytes.
 """
 
 from __future__ import annotations
 
 import copy
 import hashlib
-import importlib
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from comfy_opt.change import Candidate, SetControl, prepare_change
+from clo.adapters.base import PlatformAdapter
+from clo.core.directed import DirectedError, discover, review, run
+from clo.models.directed import Budget, DirectedReview, Grant, Iteration, Resources
+from clo.models.manifest import Manifest
+
+from comfy_opt.adapter import ComfyOptPlatformAdapter, Connect
+from comfy_opt.change import Candidate, SetControl, inspect_version, prepare_change
 from comfy_opt.comfy_client import (
     ComfyUnreachableError,
     ExecutionError,
@@ -31,6 +35,7 @@ from comfy_opt.comfy_client import (
 )
 from comfy_opt.core.catalog import InputSpec, NodeCatalog, NodeSpec
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.retained import RetainedError, read
 from tests.support.catalogs import link, node_spec, widget
 from tests.support.checks import (
     add_image_loader,
@@ -38,23 +43,22 @@ from tests.support.checks import (
     declare_slots,
     place_image,
     write_bindings,
+    write_workflow_inputs,
 )
 from tests.support.directed import recorded_target, use_available_checkpoint
+from tests.support.fakes import Connector
 from tests.support.png import png_bytes
 from tests.support.proposals import commit_parent, edit_template
 from tests.support.recorded import CHECKPOINT_CHOICES, recorded_catalog
-
-PRODUCT_MODULE = "comfy_opt.directed_run"
-"""Provisional home of the execution entry points."""
+from tests.support.targets import git
 
 REFERENCE_BYTES = b"\x89PNG not a real image"
 APPROVED_SEED = 42
-TINT = SetControl(node_id="20", key="strength", value=0.15)
 SCOPE = ("20",)
+TINT = SetControl(node_id="20", key="strength", value=0.15)
+TINT_REQUEST: dict[str, object] = {"edits": [{"node_id": "20", "key": "strength", "value": 0.15}]}
 
 type Enqueue = Literal["accept", "die_before_accept", "lose_acknowledgement", "reject"]
-type State = Literal["completed", "failed", "refused", "uncertain", "interrupted"]
-type SlotStatus = Literal["verified", "missing", "altered", "gap"]
 
 
 class Interrupted(BaseException):
@@ -226,13 +230,19 @@ def _render(graph: Mapping[str, Any]) -> bytes:
 
 
 def tint_target(
-    tmp_path: Path, *, reference: bool = True, savers: int = 1, tracked: bool = True
+    tmp_path: Path,
+    *,
+    reference: bool = True,
+    savers: int = 1,
+    tracked: bool = True,
+    seed: int | None = None,
 ) -> Path:
     """The recorded text-to-image graph with an available checkpoint, a tint node between the
     decoder and the saver (strength 0, so no tint yet) and, unless `reference` is false, one
     bound reference image. Without it the target is goal-free: it has no `goal.yaml`. With
     `savers` of 2 the tinted image is also saved by a second node, "12". With `tracked` false
-    the bound image sits in the project but was never added to Git."""
+    the bound image sits in the project but was never added to Git. A `seed` pins the sampler's
+    seed in the project's workflow inputs."""
     target = recorded_target(tmp_path)
     use_available_checkpoint(target)
     add_node(target, "20", "ImageTint", {"strength": 0.0, "colour": "#ff0000"})
@@ -248,12 +258,18 @@ def tint_target(
     edit_template(target, rewire)
     if reference:
         add_image_loader(target, "11")
-        declare_slots(target, ("subject", "11"))
+        if seed is None:
+            declare_slots(target, ("subject", "11"))
         if tracked:
             place_image(target)
         write_bindings(target, ("subject", "input/ref.png", "the subject to match"))
     else:
         (target / "goal.yaml").unlink()
+    if seed is not None:
+        # The workflow inputs file declares the slot and pins the seed; a goal file would repeat it.
+        (target / "goal.yaml").unlink(missing_ok=True)
+        slots = [("subject", "11")] if reference else []
+        write_workflow_inputs(target, slots=slots, pins=[("3", "seed", seed)])
     commit_parent(target)
     if reference and not tracked:
         place_image(target)
@@ -261,6 +277,8 @@ def tint_target(
 
 
 # What a person or a scripted service can observe of a run
+
+type State = Literal["completed", "failed", "refused", "uncertain", "interrupted"]
 
 
 @dataclass(frozen=True)
@@ -272,37 +290,35 @@ class SlotSeen:
     sha256: str | None
     width: int | None
     height: int | None
-    status: SlotStatus
+    status: Literal["verified", "missing", "altered", "gap"]
 
 
 @dataclass(frozen=True)
 class Seen:
+    """`state` is the engine's outcome (`completed` is its `succeeded`) or `refused` when the
+    engine would not start. The identities are the ones the engine assigned."""
+
     state: State
     objections: tuple[str, ...] = ()
     operation_id: str | None = None
     iteration_id: str | None = None
     attempt_id: str | None = None
     prompt_id: str | None = None
+    receipts: tuple[tuple[int, str | None, str], ...] = ()
+    """Each replica's (replica, job, state) as the engine recorded the platform's receipt."""
     graph_sha256: str | None = None
-    base: str | None = None
-    """The version the change was made against."""
-    candidate: str | None = None
-    controls: Mapping[str, Any] = field(default_factory=dict)
-    """`"<node>.<key>"` to the value the run used."""
-    inputs: Mapping[str, str] = field(default_factory=dict)
-    """Bound slot to the sha256 of the image it fed."""
-    seeds: Sequence[Mapping[str, int]] = ()
-    """One mapping of `"<node>.<key>"` to seed per replica."""
     failure: str | None = None
     slots: tuple[SlotSeen, ...] = ()
-    approval: Any = None
+    iteration: Iteration | None = None
 
 
 @dataclass(frozen=True)
 class Ids:
+    """The identities of one attempt, as the engine assigned them to a run."""
+
     operation_id: str = "op-1"
-    iteration_id: str = "iter-1"
-    attempt_id: str = "attempt-1"
+    iteration_id: str = ""
+    attempt_id: str = ""
 
     def kwargs(self) -> dict[str, str]:
         return {
@@ -312,55 +328,23 @@ class Ids:
         }
 
 
-def product() -> ModuleType:
-    try:
-        return importlib.import_module(PRODUCT_MODULE)
-    except ModuleNotFoundError as error:
-        raise AssertionError(
-            f"the execution interface {PRODUCT_MODULE} is not provided yet"
-        ) from error
-
-
-def _seen(raw: Any, approval: Any = None) -> Seen:
-    """Map the implementation's result onto `Seen`. Provisional attribute names."""
-    return Seen(
-        state=raw.state,
-        objections=tuple(getattr(raw, "objections", ())),
-        operation_id=getattr(raw, "operation_id", None),
-        iteration_id=getattr(raw, "iteration_id", None),
-        attempt_id=getattr(raw, "attempt_id", None),
-        prompt_id=getattr(raw, "prompt_id", None),
-        graph_sha256=getattr(raw, "graph_sha256", None),
-        base=getattr(raw, "base", None),
-        candidate=getattr(raw, "candidate", None),
-        controls=dict(getattr(raw, "controls", {})),
-        inputs=dict(getattr(raw, "inputs", {})),
-        seeds=tuple(dict(s) for s in getattr(raw, "seeds", ())),
-        failure=getattr(raw, "failure", None),
-        slots=tuple(
-            SlotSeen(
-                node_id=s.node_id,
-                replica=s.replica,
-                file=s.file,
-                path=s.path,
-                sha256=s.sha256,
-                width=s.width,
-                height=s.height,
-                status=s.status,
-            )
-            for s in getattr(raw, "slots", ())
-        ),
-        approval=approval,
+def granted(reviewed: DirectedReview) -> Grant:
+    """What an operator who read this review would allow: that candidate and nothing wider."""
+    work = reviewed.expected_work
+    return Grant(
+        candidate_digest=reviewed.candidate_digest,
+        base_commit=reviewed.base.commit,
+        expected_head=reviewed.project_head,
+        allowed_paths=reviewed.scope.allowed_paths,
+        targets=reviewed.targets,
+        inputs={item.slot: item.sha256 for item in reviewed.inputs},
+        resources=Resources(replicas=work.replicas, outputs=work.outputs),
+        budget=Budget(submissions=work.submissions),
     )
 
 
-def _refused(error: ComfyOptError | Exception) -> Seen:
-    objections = getattr(error, "objections", None) or (str(error),)
-    return Seen(state="refused", objections=tuple(objections))
-
-
 class Driver:
-    """Reviews, approves and dispatches one change against a scripted service, and reopens it."""
+    """Reviews, grants and runs one change against a scripted service with the installed engine."""
 
     def __init__(
         self,
@@ -370,84 +354,128 @@ class Driver:
         reference: bool = True,
         savers: int = 1,
         tracked: bool = True,
+        seed: int | None = APPROVED_SEED,
     ) -> None:
         self.savers = savers
-        self.target = tint_target(tmp_path, reference=reference, savers=savers, tracked=tracked)
-        self.store = tmp_path / "store"
+        self.target = tint_target(
+            tmp_path, reference=reference, savers=savers, tracked=tracked, seed=seed
+        )
         self.service = service or ScriptedComfy()
+        self.store = self.target / "clo" / "output"
+        """The leaves the engine assigns, where every execution's evidence lives."""
+        self.last = Ids()
 
-    def request(self) -> dict[str, Any]:
-        """What the person approves: scope, input identities, seeds, count and cost."""
-        from comfy_opt.change import inspect_version
+    def load(self, _manifest: Manifest) -> PlatformAdapter:
+        """The engine's loader: the real adapter, connected to the scripted service."""
+        adapter = ComfyOptPlatformAdapter(cast(Connect, Connector(self.service)))
+        return cast(PlatformAdapter, adapter)  # the Protocol's class attributes are invariant
 
-        return {
-            "scope": SCOPE,
-            "inputs": dict(inspect_version(self.target, self.service).inputs),
-            "seeds": ({"3.seed": APPROVED_SEED},),
-            "replicas": 1,
-            "outputs": self.savers,
-            "budget": 1,
-        }
+    def inputs(self) -> dict[str, str]:
+        """The identity of each bound image a review of the project's version would show."""
+        return dict(inspect_version(self.target, self.service).inputs)
 
     def candidate(self, edits: Sequence[SetControl] = (TINT,)) -> Candidate:
-        request = self.request()
+        """The change as the offline preparation judges it: a read-only preview of the project."""
         return prepare_change(
-            self.target,
-            self.service,
-            scope=request["scope"],
-            inputs=request["inputs"],
-            edits=edits,
+            self.target, self.service, scope=SCOPE, inputs=self.inputs(), edits=edits
         )
+
+    def review(self, request: dict[str, object] | None = None) -> DirectedReview:
+        head = git(self.target, "rev-parse", "HEAD")
+        return review(self.target, head, TINT_REQUEST if request is None else request, self.load)
 
     def run(
         self,
-        ids: Ids = Ids(),
+        operation: str = "op-1",
         *,
-        edits: Sequence[SetControl] = (TINT,),
-        approval: Any = "new",
+        request: dict[str, object] | None = None,
         tamper: Callable[[Driver], None] | None = None,
-        dispatch_with: Mapping[str, Any] | None = None,
+        reviewed: DirectedReview | None = None,
     ) -> Seen:
-        """Review `edits`, approve what was reviewed (`approval="new"`), optionally let `tamper`
-        change the world, then dispatch with the request `dispatch_with` changes. Pass an earlier
-        approval to reuse it and `None` for no approval."""
-        module = product()
-        request = self.request()
-        if approval == "new":
-            try:
-                approval = module.approve(self.candidate(edits), **ids.kwargs(), **request)
-            except (ComfyOptError, module.Refusal) as error:
-                return _refused(error)
+        """Review `request`, grant what was reviewed, optionally let `tamper` change the world,
+        and run it under `operation`."""
+        reviewed = reviewed or self.review(request)
+        grant = granted(reviewed)
         if tamper is not None:
             tamper(self)
-        current = {**request, **(dispatch_with or {})}
         try:
-            raw = module.dispatch(
+            done = run(
                 self.target,
-                self.service,
-                approval,
-                store=self.store,
-                edits=tuple(current.pop("edits", edits)),
-                platform_policy=None,
-                **ids.kwargs(),
-                **current,
+                reviewed.model_dump(mode="json"),
+                grant.model_dump(mode="json"),
+                operation,
+                self.load,
             )
-        except (ComfyOptError, module.Refusal) as error:
-            return _refused(error)
+        except DirectedError as error:
+            return Seen(state="refused", objections=(f"{error.code}: {error}",))
         except Interrupted:
-            return Seen(state="interrupted", approval=approval)
-        return _seen(raw, approval)
+            self._note(operation)
+            return Seen(state="interrupted", operation_id=operation)
+        return self._seen(done)
 
-    def reopen(self, ids: Ids = Ids(), *, with_service: bool = True) -> Seen:
-        """Reopen an earlier attempt from the store alone. With the service it may query a known
-        job; it never enqueues."""
-        module = product()
+    def _note(self, operation: str) -> None:
+        """Remember the identities of an attempt the process died in, from the engine's record."""
+        (found,) = (i for i in discover(self.target) if i.operation_id == operation)
+        self.last = Ids(operation, found.iteration_id, f"{found.iteration_id}-attempt-001")
+
+    def _seen(self, done: Iteration) -> Seen:
+        attempt = done.attempts[-1]
+        self.last = Ids(done.operation_id, done.iteration_id, attempt.attempt_id)
+        accepted = [s.reference for s in attempt.submissions if s.state == "accepted"]
+        states: dict[str, State] = {
+            "succeeded": "completed",
+            "failed": "failed",
+            "uncertain": "uncertain",
+            "not_submitted": "refused",
+        }
+        state = states[attempt.outcome]
+        return Seen(
+            state=state,
+            objections=() if attempt.detail is None else (attempt.detail,),
+            operation_id=done.operation_id,
+            iteration_id=done.iteration_id,
+            attempt_id=attempt.attempt_id,
+            prompt_id=accepted[0] if accepted else None,
+            receipts=tuple((s.replica, s.reference, s.state) for s in attempt.submissions),
+            iteration=done,
+        )
+
+    def reopen(self, ids: Ids | None = None) -> Seen:
+        """An attempt's evidence read from its leaf alone: no checkout, service or evaluator."""
+        ids = ids or self.last
         try:
-            raw = module.reopen(
-                self.store,
-                **ids.kwargs(),
-                source=self.service if with_service else None,
-            )
-        except (ComfyOptError, module.Refusal) as error:
-            return _refused(error)
-        return _seen(raw)
+            found = read(self.target, **ids.kwargs())
+        except RetainedError as error:
+            return Seen(state="refused", objections=(str(error),))
+        evidence = found.evidence
+        accepted = [r.prompt_id for r in found.receipts if r.state == "accepted"]
+        states: dict[str, State] = {
+            "succeeded": "completed", "failed": "failed", "uncertain": "uncertain",
+        }  # fmt: skip
+        return Seen(
+            state=states[found.state],
+            operation_id=ids.operation_id,
+            iteration_id=ids.iteration_id,
+            attempt_id=ids.attempt_id,
+            prompt_id=accepted[0] if accepted else None,
+            receipts=tuple((r.replica, r.prompt_id, r.state) for r in found.receipts),
+            graph_sha256=evidence.graph_sha256,
+            failure=found.failure,
+            slots=tuple(
+                SlotSeen(
+                    node_id=s.node_id,
+                    replica=s.replica,
+                    file=s.file,
+                    path=s.path,
+                    sha256=s.sha256,
+                    width=s.width,
+                    height=s.height,
+                    status=s.status,
+                )
+                for s in found.slots
+            ),
+        )
+
+    def assert_no_checkout(self) -> None:
+        """The engine's detached checkouts are gone: only the project is registered."""
+        assert git(self.target, "worktree", "list", "--porcelain").count("worktree ") == 1

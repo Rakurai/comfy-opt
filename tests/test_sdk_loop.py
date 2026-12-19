@@ -362,7 +362,9 @@ def test_a_server_lost_after_the_probe_halts_without_a_repair_or_a_charge(
     assert result.exit_code == 2
     error = json.loads(result.stderr.strip().splitlines()[-1])
     assert error["code"] == "infrastructure_halt"
-    assert "unreachable" in error["message"]
+    # A connection lost at the enqueue is an unanswered submission, whatever the server did with
+    # it, so the engine words the halt: nothing is resubmitted and the candidate is not blamed.
+    assert "did not acknowledge a submission" in error["message"]
     assert "refused" not in result.stderr
     assert scripted.model.turns_of("exp-001") == ["opening"]  # not told to repair the workflow
     recorded = git(project.path, "log", "--format=%s", RECORDED)

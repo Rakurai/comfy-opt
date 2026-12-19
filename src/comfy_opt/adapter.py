@@ -2,9 +2,11 @@
 
 Optimus finds this class through the `clo.platforms` entry point and hands each hook the context
 of one execution. The adapter is thin wiring over the plugin runner and evaluator, with one
-execution path: `run` claims the output leaf optimus assigns (`claim_output_leaf`), or a fresh
-run directory under the output root when standalone, and `evaluate` reports the run's native
-metrics, constraints and evidence reference. It reads no ambient variable: the ComfyUI address,
+execution path for a directed change, a search and standalone evaluation: `apply_request` and
+`prepare` judge a candidate, `run` claims the output leaf optimus assigns (`claim_output_leaf`),
+or a fresh run directory under the output root when standalone, submits what was approved and
+reports its receipts, and `evaluate` reports the run's native metrics, constraints and evidence
+reference. It reads no ambient variable: the ComfyUI address,
 the standalone run id and the analyst key arrive in the `env` optimus resolves for each recipient
 from the manifest's declarations.
 """
@@ -26,12 +28,21 @@ from clo.adapters.base_adapter import (
     PlatformFailure,
     claim_output_leaf,
 )
-from clo.models.domain import Blocker, DomainPreparation, PreparationContext, Work
+from clo.models.domain import (
+    Blocker,
+    DomainContext,
+    DomainPreparation,
+    ExecutionFacts,
+    OutputSlot,
+    PreparationContext,
+    RealizedSeed,
+    Submission,
+    Work,
+)
 from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutput, ValidationError
 from clo.models.manifest import Manifest
 
 from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
-from comfy_opt.core.catalog import CatalogSource
 from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
@@ -47,10 +58,11 @@ from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
-from comfy_opt.domain_prepare import Problem, plan_candidate, write_request
+from comfy_opt.domain_prepare import Plan, Problem, plan_candidate, write_request
+from comfy_opt.domain_run import Approved, Report, refusal, report, seed_refusal
 from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.proposal_check import GUIDANCE, proposal_objections
-from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
+from comfy_opt.runner import REFUSED, ReplicaSettings, RunSource, run_staged
 from comfy_opt.standalone_run import claim_standalone_run, output_root, select_analyst
 
 _LOG = logging.getLogger(__name__)
@@ -67,7 +79,6 @@ class ComfySource(RunSource, Protocol):
 
 
 Connect = Callable[[str], AbstractContextManager[ComfySource]]
-CatalogConnect = Callable[[str], AbstractContextManager[CatalogSource]]
 
 
 def connect_comfy(url: str) -> AbstractContextManager[ComfySource]:
@@ -134,13 +145,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 execution = _execution_identity(config)
                 run_dir = RunDirectory.claim(leaf, execution)
                 identity = f"{execution.run_id}/{execution.experiment_id}"
-            output = self._run(plugin_dir, platform, run_dir, identity, url)
-            failure = _evidence(output).failure
-            if leaf is not None and failure is not None and failure.phase == "unreachable":
-                # Inside an optimization the server lost mid-run is an environment fault, not a
-                # verdict on the candidate: halt without a repair. Standalone keeps its outcome.
-                raise ComfyUnreachableError(failure.message)
-            return output
+            return self._run(plugin_dir, platform, run_dir, identity, url, config, leaf is None)
         except ComfyUnreachableError:
             raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
         except ComfyOptError as error:
@@ -154,26 +159,86 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         run_dir: RunDirectory,
         run_identity: str,
         url: str,
+        config: ExecutionConfig,
+        standalone: bool,
     ) -> RunnerOutput:
+        """Judge the checkout once, check it against what was approved, submit the staged
+        execution once per replica and report each receipt. Nothing is read from the files, the
+        images or the catalog again after the judgement."""
+        approved = None if config.domain is None else _approved(config.domain)
+        project = config.project_dir or plugin_dir
         settings = ReplicaSettings(
             count=platform.seed_replicas,
             chain_seed=_chain_seed(plugin_dir, platform.chain_seed),
             run_identity=run_identity,
         )
         with self._connect(url) as source:
-            evidence = run_evaluation(
+            plan = plan_candidate(
                 plugin_dir,
+                source,
+                project=project,
+                base=None if config.domain is None else config.domain.base_commit,
+                platform_policy=None,
+                configured_replicas=platform.seed_replicas,
+            )
+            reason = refusal(plan, approved)
+            executed = run_staged(
+                plan.staged,
                 source,
                 run_dir,
                 settings,
                 timeout_s=float(platform.run_timeout_s),
+                authorize=lambda seeds: reason or seed_refusal(seeds, approved),
             )
+        evidence = executed.evidence
+        failure = evidence.failure
+        if not executed.receipts and failure is not None and failure.phase == "unreachable":
+            raise ComfyUnreachableError(failure.message)  # nothing was submitted: halt, no verdict
+        root = run_dir.path if standalone else project
+        account = report(plan, evidence, executed.receipts, run_dir=run_dir.path, root=root)
+        if failure is not None and failure.code == REFUSED:
+            _LOG.warning("run refused before submission")
         return RunnerOutput(
             exit_code=0 if evidence.failure is None else 1,
             stdout=evidence.logs,
             stderr=None,
             artifacts=evidence.to_artifacts(),
+            execution=_facts(account, run_dir.path.resolve() if standalone else None),
         )
+
+    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
+        """Write a literal change into `candidate_dir`'s files, or name what prevents it."""
+        try:
+            problems = write_request(request, candidate_dir)
+        except ComfyOptError as error:
+            _LOG.warning("applying a request failed (%s)", safe_code(error.code))
+            raise PlatformFailure(
+                f"the request could not be applied ({safe_code(error.code)})"
+            ) from None
+        return _blockers(problems)
+
+    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
+        """What executing `candidate_dir` would do, for any caller, with nothing run. The node
+        catalog is read once, from the `COMFYUI_URL` the manifest declares for the scaffold
+        probe; no other declared value reaches it."""
+        platform = PlatformConfig.model_validate(context.manifest.platform_config or {})
+        url = _url(platform, context.env)
+        try:
+            with self._connect(url) as source:
+                plan = plan_candidate(
+                    candidate_dir,
+                    source,
+                    project=context.project_dir,
+                    base=context.base_commit,
+                    platform_policy=context.platform_policy,
+                    configured_replicas=platform.seed_replicas,
+                )
+        except ComfyUnreachableError:
+            raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
+        except ComfyOptError as error:
+            _LOG.warning("preparation failed (%s)", safe_code(error.code))
+            raise PlatformFailure(f"preparation failed ({safe_code(error.code)})") from None
+        return _preparation(plan)
 
     def has_comparable_output(self, output: RunnerOutput) -> bool:
         return _evidence(output).comparable
@@ -230,55 +295,48 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         return describe_failure(_evidence(output).failure)
 
 
-class DirectedPreparation:
-    """The engine's preparation operations for a ComfyUI workflow: `apply_request` for a literal
-    change and `prepare` for any candidate. They run nothing. This class is not registered: the
-    platform offers neither until its execution does, so no caller meets a half-enabled platform.
-    `prepare` reads the node catalog once, from the `COMFYUI_URL` the manifest declares for the
-    scaffold probe; no other declared value reaches it."""
+def _preparation(plan: Plan) -> DomainPreparation:
+    return DomainPreparation(
+        blockers=_blockers(plan.problems),
+        inputs=plan.inputs,
+        targets=list(plan.targets),
+        settings=plan.settings,
+        seed=plan.seed,
+        expected_work=Work(
+            submissions=plan.submissions, replicas=plan.replicas, outputs=plan.outputs
+        ),
+        facts=plan.facts,
+    )
 
-    def __init__(self, connect: CatalogConnect | None = None) -> None:
-        self._connect: CatalogConnect = connect if connect is not None else connect_comfy
 
-    def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
-        try:
-            problems = write_request(request, candidate_dir)
-        except ComfyOptError as error:
-            _LOG.warning("applying a request failed (%s)", safe_code(error.code))
-            raise PlatformFailure(
-                f"the request could not be applied ({safe_code(error.code)})"
-            ) from None
-        return _blockers(problems)
+def _approved(context: DomainContext) -> Approved:
+    """What the caller approved, as the values the platform compares its own execution with."""
+    return Approved(
+        facts=context.facts,
+        inputs={item.slot: item.sha256 for item in context.inputs},
+        settings=context.settings,
+        seed=context.seed,
+        submissions=context.limits.submissions,
+        replicas=context.limits.replicas,
+        outputs=context.limits.outputs,
+    )
 
-    def prepare(self, candidate_dir: Path, context: PreparationContext) -> DomainPreparation:
-        platform = PlatformConfig.model_validate(context.manifest.platform_config or {})
-        url = _url(platform, context.env)
-        try:
-            with self._connect(url) as source:
-                plan = plan_candidate(
-                    candidate_dir,
-                    source,
-                    project=context.project_dir,
-                    base=context.base_commit,
-                    platform_policy=context.platform_policy,
-                    configured_replicas=platform.seed_replicas,
-                )
-        except ComfyUnreachableError:
-            raise PlatformFailure(f"ComfyUI is unreachable at {redact_address(url)}") from None
-        except ComfyOptError as error:
-            _LOG.warning("preparation failed (%s)", safe_code(error.code))
-            raise PlatformFailure(f"preparation failed ({safe_code(error.code)})") from None
-        return DomainPreparation(
-            blockers=_blockers(plan.problems),
-            inputs=plan.inputs,
-            targets=list(plan.targets),
-            settings=plan.settings,
-            seed=plan.seed,
-            expected_work=Work(
-                submissions=plan.submissions, replicas=plan.replicas, outputs=plan.outputs
-            ),
-            facts=plan.facts,
-        )
+
+def _facts(account: Report, standalone_root: Path | None) -> ExecutionFacts:
+    return ExecutionFacts(
+        outcome=account.outcome,
+        settings=account.settings,
+        seed=account.seed,
+        submissions=[
+            Submission(replica=replica, reference=reference, state=state)
+            for replica, reference, state in account.receipts
+        ],
+        seeds=[RealizedSeed(replica=s.replica, location=s.location, value=s.value)
+               for s in account.seeds],
+        outputs=[OutputSlot(slot=o.slot, replica=o.replica, file=o.file) for o in account.outputs],
+        files=list(account.files),
+        standalone_root=standalone_root,
+    )  # fmt: skip
 
 
 def _blockers(problems: Iterable[Problem]) -> list[Blocker]:

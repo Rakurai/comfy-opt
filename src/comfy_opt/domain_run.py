@@ -1,0 +1,201 @@
+"""What a platform checks before it submits an approved execution and what it reports afterwards.
+
+`refusal` and `seed_refusal` compare what this execution would submit with what the caller
+approved, so a version, an image or a seed that moved since the review is refused before anything
+is uploaded. `report` states how an execution ended from its journal and evidence: one receipt per
+replica, the realized seeds, every expected output slot (a gap has no file) and the retained
+files. Like `domain_prepare`, it is free of the engine's types: the adapter, the only module that
+imports them, converts.
+
+The engine owns authorization (grant, scope, targets, input drift) and settles the report itself.
+Nothing here widens or repeats that: the checks are the platform's own, on the graph, the image
+bytes and the seed policy it is about to submit.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from comfy_opt.core.assembler import expected_outputs
+from comfy_opt.core.locations import node_location
+from comfy_opt.core.run_record import Receipt, RunEvidence
+from comfy_opt.core.seeds import SeedPlan
+from comfy_opt.domain_prepare import Plan, SeedPolicy
+
+type Outcome = Literal["succeeded", "failed", "uncertain"]
+type ReceiptKind = Literal["accepted", "rejected", "unknown"]
+
+
+@dataclass(frozen=True)
+class Approved:
+    """What the caller approved for this execution, as plain values."""
+
+    facts: Mapping[str, Any]
+    inputs: Mapping[str, str]
+    """Each bound slot to the sha256 of the image the caller reviewed."""
+    settings: Mapping[str, Any]
+    seed: SeedPolicy
+    submissions: int
+    replicas: int
+    outputs: int
+
+
+@dataclass(frozen=True)
+class Slot:
+    slot: str
+    replica: int
+    file: str | None
+
+
+@dataclass(frozen=True)
+class Seed:
+    replica: int
+    location: str
+    value: int
+
+
+@dataclass(frozen=True)
+class Report:
+    outcome: Outcome
+    settings: dict[str, Any]
+    seed: SeedPolicy
+    receipts: tuple[tuple[int, str | None, ReceiptKind], ...]
+    seeds: tuple[Seed, ...]
+    outputs: tuple[Slot, ...]
+    files: tuple[str, ...]
+
+
+def _typed(document: object) -> str:
+    """`document` as JSON, in which `true`, `1` and `1.0` are three different values."""
+    return json.dumps(document, sort_keys=True)
+
+
+def _differing(
+    held: Mapping[str, Any], approved: Mapping[str, Any], *, typed: bool = False
+) -> set[str]:
+    """The names at which two mappings differ, a missing name included."""
+    same = _typed if typed else (lambda value: value)
+    return {
+        name
+        for name in held.keys() | approved.keys()
+        if name not in held or name not in approved or same(held[name]) != same(approved[name])
+    }
+
+
+def refusal(plan: Plan, approved: Approved | None) -> str | None:
+    """Why this execution must not start, or `None`. Without an approval only the plan's own
+    problems refuse: they are what the platform could not run past."""
+    if plan.problems:
+        return " ".join(problem.message for problem in plan.problems)
+    if approved is None:
+        return None
+    if plan.facts != approved.facts:
+        return "The graph to submit is not the one that was prepared and approved."
+    held = {reference.slot: reference.sha256 for reference in plan.staged.references}
+    if held != dict(approved.inputs):
+        slots = sorted(held.keys() ^ approved.inputs.keys() | _differing(held, approved.inputs))
+        return f"The reference image of slot {', '.join(slots)} is not the approved one."
+    if plan.seed != approved.seed:
+        places = ", ".join(sorted(_differing(plan.seed, approved.seed)))
+        return f"The seed policy at {places} is not the approved one."
+    if _typed(plan.settings) != _typed(approved.settings):
+        places = ", ".join(sorted(_differing(plan.settings, approved.settings, typed=True)))
+        return f"The settings at {places} are not the approved ones."
+    if (
+        plan.submissions > approved.submissions
+        or plan.replicas > approved.replicas
+        or plan.outputs > approved.outputs
+    ):
+        return "The work this execution would do exceeds the approved work."
+    return None
+
+
+def seed_refusal(plan: SeedPlan, approved: Approved | None) -> str | None:
+    """Why the seeds this execution would submit are not the approved policy, or `None`. A literal
+    (zero included) must be realized exactly; a draw is any integer."""
+    if approved is None:
+        return None
+    policy: SeedPolicy = {
+        name: "draw" if resolution == "random" else plan.replicas[0][name]
+        for name, resolution in plan.resolutions.items()
+    }
+    if policy != approved.seed:
+        return "The seed policy this execution would use is not the approved one."
+    if len(plan.replicas) > approved.replicas:
+        return "The replicas this execution would run exceed the approved work."
+    return None
+
+
+def report(
+    plan: Plan,
+    evidence: RunEvidence,
+    receipts: tuple[Receipt, ...],
+    *,
+    run_dir: Path,
+    root: Path,
+) -> Report:
+    """How the execution ended. `root` is what reported paths are relative to: the project for an
+    assigned leaf, the run directory for a standalone run."""
+    kinds: dict[str, ReceiptKind] = {
+        "accepted": "accepted", "rejected": "rejected", "intent": "unknown", "unknown": "unknown",
+    }  # fmt: skip
+    expected = tuple(expected_outputs(plan.staged.graph))
+    by_replica = {replica.index: replica for replica in evidence.replicas}
+    outputs: list[Slot] = []
+    seeds: list[Seed] = []
+    for index in range(plan.replicas):
+        replica = by_replica.get(index)
+        if replica is None:
+            outputs.extend(Slot(f"{node_location(node)}-0", index, None) for node in expected)
+            continue
+        seeds.extend(Seed(index, name, value) for name, value in replica.seeds.items())
+        for output in replica.outputs:
+            kept = None if output.file is None or output.missing else run_dir / output.file
+            slot = f"{node_location(output.node_id)}-{output.output_index}"
+            outputs.append(Slot(slot, index, None if kept is None else _relative(kept, root)))
+    return Report(
+        outcome=outcome_of(plan.replicas, evidence, receipts),
+        settings=dict(plan.settings),
+        seed=dict(plan.seed),
+        receipts=tuple((r.replica, r.prompt_id, kinds[r.state]) for r in receipts),
+        seeds=tuple(seeds),
+        outputs=tuple(outputs),
+        files=_files(run_dir, root),
+    )
+
+
+def outcome_of(replicas: int, evidence: RunEvidence, receipts: tuple[Receipt, ...]) -> Outcome:
+    """`uncertain` whenever a submission or a job's end cannot be established, because a retry
+    could then duplicate work; `failed` for a known failure, nothing submitted included."""
+    if not receipts:
+        return "failed"
+    if any(r.state in ("intent", "unknown") or (r.state == "accepted" and not r.completed)
+           for r in receipts):  # fmt: skip
+        return "uncertain"
+    failure = evidence.failure
+    if failure is not None and failure.phase in ("unreachable", "mcp"):
+        return "uncertain"
+    kept = {r.index: r for r in evidence.replicas}
+    whole = (
+        failure is None
+        and len(receipts) == replicas
+        and len(kept) == replicas
+        and all(r.failure is None for r in kept.values())
+        and all(o.decoded and not o.missing for r in kept.values() for o in r.outputs)
+    )
+    return "succeeded" if whole else "failed"
+
+
+def _relative(path: Path, root: Path) -> str:
+    return Path(os.path.relpath(path, root)).as_posix()
+
+
+def _files(run_dir: Path, root: Path) -> tuple[str, ...]:
+    """Every regular file the execution has left in its directory, as it is now."""
+    found = (p for p in run_dir.rglob("*") if p.is_file() and not p.is_symlink())
+    return tuple(sorted(_relative(path, root) for path in found))

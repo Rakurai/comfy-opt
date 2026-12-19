@@ -113,7 +113,7 @@ def test_the_runner_gets_the_address_and_run_id_and_the_evaluator_only_the_analy
     assert result.exit_code == 0, result.output
     assert seen.runner == [{"COMFYUI_URL": DECLARED_URL, "COMFY_OPT_RUN_ID": "env-run"}]
     assert seen.evaluator == [{ANALYST_KEY_ENV: ANALYST_KEY}]
-    assert connector.urls == [DECLARED_URL]
+    assert connector.urls == [DECLARED_URL, DECLARED_URL]  # prepared, then run
     assert runs_of(target) == ["env-run"]
     assert {h["authorization"] for h in endpoint.headers} == {f"Bearer {ANALYST_KEY}"}
 
@@ -131,7 +131,7 @@ def test_an_address_and_run_id_no_declaration_names_are_not_read_from_the_enviro
 
     assert result.exit_code == 0, result.output
     assert seen.runner == [{}]
-    assert connector.urls == ["http://localhost:8188"]
+    assert connector.urls == ["http://localhost:8188"] * 2  # prepared, then run
     [minted] = runs_of(target)
     assert minted != "env-run"
 

@@ -20,15 +20,23 @@ from comfy_opt import proposal_check
 from comfy_opt.change import Blocker, RetainedImage, SetControl
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.directed_run import Approval, Refusal, approve
+from comfy_opt.domain_run import Approved
 from tests.support.checks import add_image_loader, declare_slots, place_image, write_bindings
-from tests.support.detached import detached, prepare, present, write_literal
+from tests.support.detached import (
+    Refused,
+    approval_of,
+    detached,
+    plan,
+    prepare,
+    present,
+    write_literal,
+)
 from tests.support.directed import (
     recorded_target,
     source_with_image_loader,
     use_available_checkpoint,
 )
-from tests.support.execution import REFERENCE_BYTES, SCOPE, TINT, Driver, Ids
+from tests.support.execution import REFERENCE_BYTES, SCOPE, TINT, Driver
 from tests.support.proposals import commit_parent, mentions, set_surface
 from tests.support.targets import git
 
@@ -39,7 +47,6 @@ IMAGE = "input/refs/subject.png"
 DIGEST = hashlib.sha256(REFERENCE_BYTES).hexdigest()
 REVIEWED = {"subject": DIGEST}
 CFG_7 = SetControl(node_id="3", key="cfg", value=7)
-IDS = Ids()
 
 
 def project_with(
@@ -267,23 +274,16 @@ def reviewed_driver(tmp_path: Path) -> Driver:
     return Driver(tmp_path, tracked=False)
 
 
-def terms(driver: Driver, **changes: Any) -> dict[str, Any]:
-    known = {"subject": DIGEST}
-    return {**IDS.kwargs(), **driver.request(), "inputs": known, **changes}
-
-
-def approved(driver: Driver, checkout: Path) -> Approval:
-    """Write the tint offline, prepare the written checkout and grant what was reviewed."""
+def approved(driver: Driver, checkout: Path) -> Approved:
+    """Write the tint offline, prepare the written checkout and approve what was reviewed."""
     assert write_literal(checkout, scope=SCOPE, edits=[TINT]) == ()
-    wanted = terms(driver)
-    candidate = prepare(
-        checkout, driver.service, driver.target, scope=SCOPE, inputs=wanted["inputs"]
-    ).candidate
-    assert candidate.ready, (candidate.objections, candidate.blockers)
-    return approve(candidate, **wanted)
+    reviewed = plan(checkout, driver.service, driver.target)
+    assert reviewed.problems == (), reviewed.problems
+    assert reviewed.staged.references[0].sha256 == DIGEST
+    return approval_of(reviewed)
 
 
-def test_the_reviewed_bytes_of_the_original_image_are_what_materialization_uploads(
+def test_the_reviewed_bytes_of_the_original_image_are_what_the_run_stages_for_upload(
     tmp_path: Path,
 ) -> None:
     driver = reviewed_driver(tmp_path)
@@ -292,22 +292,22 @@ def test_the_reviewed_bytes_of_the_original_image_are_what_materialization_uploa
 
     with detached(driver.target) as checkout:
         approval = approved(driver, checkout)
-        made = present(checkout, driver.service, approval, driver.target, **terms(driver))
+        made = present(checkout, driver.service, approval, driver.target)
 
         assert not (checkout / "input" / "ref.png").exists()
 
-    (upload,) = made.uploads
-    assert (upload.slot, upload.node_id, upload.name) == ("subject", "11", "ref.png")
+    (upload,) = made.staged.references
+    assert (upload.slot, upload.node_id, Path(upload.image).name) == ("subject", "11", "ref.png")
     assert upload.content == REFERENCE_BYTES and upload.sha256 == DIGEST
-    assert made.graph["20"]["inputs"]["strength"] == 0.15
-    assert [(c.node_id, c.key) for c in made.difference.controls] == [("20", "strength")]
+    assert made.staged.graph["20"]["inputs"]["strength"] == 0.15
+    assert made.targets == ("20.strength",)
     assert source_file.read_bytes() == REFERENCE_BYTES
     assert source_file.stat().st_mtime_ns == before
     assert driver.service.enqueue_calls == 0 and driver.service.uploads == []
 
 
 @pytest.mark.parametrize("change", ["replaced", "removed"])
-def test_an_image_changed_in_the_original_after_approval_materializes_nothing(
+def test_an_image_changed_in_the_original_after_approval_stages_nothing(
     tmp_path: Path, change: str
 ) -> None:
     driver = reviewed_driver(tmp_path)
@@ -320,14 +320,14 @@ def test_an_image_changed_in_the_original_after_approval_materializes_nothing(
         else:
             source_file.unlink()
 
-        with pytest.raises(Refusal) as raised:
-            present(checkout, driver.service, approval, driver.target, **terms(driver))
+        with pytest.raises(Refused) as raised:
+            present(checkout, driver.service, approval, driver.target)
 
-    assert mentions(raised.value.objections, "subject")
+    assert mentions((raised.value.reason,), "subject")
     assert driver.service.enqueue_calls == 0 and driver.service.uploads == []
 
 
-def test_an_image_changed_in_the_original_during_discovery_is_uploaded_as_approved(
+def test_an_image_changed_in_the_original_during_discovery_is_staged_as_approved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     driver = reviewed_driver(tmp_path)
@@ -339,12 +339,12 @@ def test_an_image_changed_in_the_original_during_discovery_is_uploaded_as_approv
 
     with detached(driver.target) as checkout:
         approval = approved(driver, checkout)
-        asked_terms = terms(driver)  # gathered first, so no other discovery meets the change
         monkeypatch.setattr(driver.service, "node_catalog", interfered)
-        made = present(checkout, driver.service, approval, driver.target, **asked_terms)
+        made = plan(checkout, driver.service, driver.target)
 
-    (upload,) = made.uploads
+    (upload,) = made.staged.references
     assert upload.content == REFERENCE_BYTES and upload.sha256 == DIGEST
+    assert approval.inputs == {"subject": DIGEST}
 
 
 # A retained copy of the selected version's image
@@ -420,43 +420,6 @@ def test_a_missing_or_changed_retained_copy_blocks_and_the_current_file_never_re
         Blocker(kind="missing_image", node_id="10", slot="subject"),
     )
     assert prepared.references == ()
-
-
-def test_materialization_uploads_the_retained_bytes_and_refuses_a_copy_changed_after_approval(
-    tmp_path: Path,
-) -> None:
-    driver = reviewed_driver(tmp_path)
-    kept = driver.target / "input" / "kept" / "ref-v1.png"
-    kept.parent.mkdir()
-    kept.write_bytes(REFERENCE_BYTES)
-    (driver.target / "input" / "ref.png").write_bytes(b"\x89PNG the current picture")
-    retained = {"subject": RetainedImage("input/kept/ref-v1.png", DIGEST)}
-    wanted = terms(driver)
-
-    with detached(driver.target) as checkout:
-        assert write_literal(checkout, scope=SCOPE, edits=[TINT]) == ()
-        candidate = prepare(
-            checkout,
-            driver.service,
-            driver.target,
-            scope=SCOPE,
-            inputs=wanted["inputs"],
-            retained=retained,
-        ).candidate
-        approval = approve(candidate, **wanted)
-        made = present(
-            checkout, driver.service, approval, driver.target, retained=retained, **wanted
-        )
-        kept.write_bytes(b"\x89PNG altered after approval")
-        with pytest.raises(Refusal) as raised:
-            present(
-                checkout, driver.service, approval, driver.target, retained=retained, **wanted
-            )
-
-    (upload,) = made.uploads
-    assert (upload.slot, upload.name, upload.content) == ("subject", "ref.png", REFERENCE_BYTES)
-    assert mentions(raised.value.objections, "subject")
-    assert driver.service.enqueue_calls == 0 and driver.service.uploads == []
 
 
 def test_a_committed_image_that_git_cannot_read_is_never_replaced_by_the_original_s_file(

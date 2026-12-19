@@ -111,6 +111,8 @@ class ReplicaEvidence(_Record):
     outputs: tuple[OutputEvidence, ...]
     graph_sha256: str | None = None
     failure: Failure | None = None
+    prompt_id: str | None = None
+    """The job the server acknowledged for this replica, when it did."""
 
 
 type SeedLabel = Literal["goal_pinned", "clamped_for_isolation", "random", "no_seed_inputs"]
@@ -185,6 +187,37 @@ class RunEvidence(_ExecutionRecord):
                 "The runner's artifact bag is missing or malformed.",
                 {"cause": type(error).__name__},
             ) from error
+
+
+type ReceiptState = Literal["intent", "accepted", "rejected", "unknown"]
+
+
+class Receipt(_Record):
+    """What one replica's submission is known to have done. `intent` is written before the one
+    enqueue and stays when the process ends there; `unknown` is an enqueue that raised without
+    saying whether the server took it, and `accepted` holds the job the server acknowledged."""
+
+    replica: int
+    graph_sha256: str
+    state: ReceiptState
+    prompt_id: str | None = None
+    completed: bool = False
+    """The server answered for the accepted job, however it ended. An accepted job that never
+    answered has no known completion."""
+
+
+class ExecutionJournal(_ExecutionRecord):
+    """The durable account of one execution, written to its run directory step by step: a receipt
+    for each replica before and after its submission and, last, the evidence the run produced. It
+    is evidence in its own right, readable with no service and before any assessment."""
+
+    layout_version: int = LAYOUT_VERSION
+    run_id: str
+    replicas: int
+    """The replicas the execution was to run, and `expected` the saver nodes each was to fill."""
+    expected: tuple[str, ...]
+    receipts: tuple[Receipt, ...] = ()
+    evidence: RunEvidence | None = None
 
 
 _REPLICAS: TypeAdapter[tuple[ReplicaEvidence, ...]] = TypeAdapter(tuple[ReplicaEvidence, ...])

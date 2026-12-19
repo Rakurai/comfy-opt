@@ -35,9 +35,11 @@ from comfy_opt.core.catalog import CatalogSource, NodeCatalog
 from comfy_opt.core.decomposition import is_connection
 from comfy_opt.core.goal import PinnedInput
 from comfy_opt.core.locations import control_location, node_location
+from comfy_opt.core.references import ReferencePlan
 from comfy_opt.core.seeds import replica_count, resolve_seed_inputs
 from comfy_opt.core.template import read_template
 from comfy_opt.core.workflow_format import ApiWorkflow
+from comfy_opt.runner import Staged
 
 type Code = Literal[
     "invalid_request",
@@ -75,6 +77,9 @@ class Plan:
     replicas: int
     outputs: int
     facts: dict[str, Any]
+    staged: Staged
+    """What this judgement read, for the execution that follows: it submits these and reads
+    the files, images and node catalog of the checkout no more."""
 
 
 class _Edit(BaseModel):
@@ -158,13 +163,37 @@ def plan_candidate(
             candidate.objections, candidate.blockers, candidate.difference
         )  # fmt: skip
     problems = [Problem("objection", message) for message in objections]
-    problems.extend(_problem(blocker) for blocker in blockers)
+    problems.extend(
+        _problem(blocker)
+        for blocker in blockers
+        # Working files name no change to review. An unreadable catalog then only costs the seed
+        # detection its catalog (it falls back to names and records so), as a run always did.
+        if not (base is None and blocker.kind == "discovery_failed")
+    )
     problems.extend(_changed_images(references, project))
     inputs = {reference.slot: reference.source for reference in references}
-    seed, replicas = _seed_policy(graph, catalog, pins, candidate_dir, configured_replicas)
+    template = read_template(candidate_dir) if graph else {}
+    seed, replicas = _seed_policy(graph, catalog, pins, template, configured_replicas)
     saves = len(expected_outputs(graph))
     if graph and not saves:
         problems.append(Problem("no_output", "The workflow saves no image."))
+    staged = Staged(
+        graph=graph,
+        template=template,
+        catalog=catalog,
+        pins=pins,
+        references=tuple(
+            ReferencePlan(
+                slot=r.slot,
+                node_id=r.node_id,
+                image=r.image,
+                path=candidate_dir / r.image,
+                content=r.content,
+                sha256=hashlib.sha256(r.content).hexdigest(),
+            )
+            for r in references
+        ),
+    )
     return Plan(
         problems=tuple(problems),
         inputs=inputs,
@@ -175,6 +204,7 @@ def plan_candidate(
         replicas=replicas if graph else 0,
         outputs=replicas * saves,
         facts={"graph_sha256": graph_sha256(graph)},
+        staged=staged,
     )
 
 
@@ -230,12 +260,12 @@ def _seed_policy(
     graph: ApiWorkflow,
     catalog: NodeCatalog | None,
     pins: tuple[PinnedInput, ...],
-    candidate_dir: Path,
+    template: ApiWorkflow,
     configured: int,
 ) -> tuple[SeedPolicy, int]:
     if not graph:
         return {}, 0
-    resolved, _ = resolve_seed_inputs(graph, read_template(candidate_dir), catalog, pins)
+    resolved, _ = resolve_seed_inputs(graph, template, catalog, pins)
     policy: SeedPolicy = {
         control_location(i.node_id, i.key): "draw" if i.resolution == "random" else i.value
         for i in resolved

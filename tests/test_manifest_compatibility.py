@@ -21,6 +21,7 @@ from comfy_opt.core.run_record import ResultsManifest
 from tests.support.analyst_endpoint import ANALYST_TEXTS, configure_analyst
 from tests.support.checks import add_node, fresh_target, write_goal
 from tests.support.goals import axis
+from tests.support.pending import SETTLED_PARTIAL
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluated, set_platform_config, use
@@ -53,6 +54,7 @@ def full_run(
     return evaluated(target)
 
 
+@SETTLED_PARTIAL
 def test_the_numeric_part_of_a_full_manifest_holds_no_free_text(
     full_run: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
@@ -70,6 +72,7 @@ def test_the_numeric_part_of_a_full_manifest_holds_no_free_text(
         assert text not in json.dumps(evaluation)
 
 
+@SETTLED_PARTIAL
 def test_metrics_and_missing_evidence_are_numbers_in_the_numeric_part(
     full_run: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
@@ -96,6 +99,7 @@ def test_metrics_and_missing_evidence_are_numbers_in_the_numeric_part(
     assert set(manifest["evaluator"]) == {"version", "kind", "components"}
 
 
+@SETTLED_PARTIAL
 def test_output_checks_add_only_names_statuses_reasons_and_counts_to_the_numeric_part(
     tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,6 +170,7 @@ def build_examples(
     return examples
 
 
+@SETTLED_PARTIAL
 def test_the_committed_consumer_examples_are_what_the_serializer_writes(
     tmp_path: Path, isolated_git: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

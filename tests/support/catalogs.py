@@ -46,10 +46,13 @@ KSAMPLER = node_spec(
 )
 VAE_DECODE = node_spec("VAEDecode", link("samples"), link("vae"))
 SAVE_IMAGE = node_spec("SaveImage", link("images"), widget("filename_prefix"))
+LOAD_IMAGE = node_spec("LoadImage", widget("image"))
 LATENT_UPSCALE = node_spec(
     "LatentUpscaleBy", link("samples"), widget("upscale_method"), widget("scale_by")
 )
 
 
 def t2i_catalog() -> NodeCatalog:
-    return catalog(CHECKPOINT, CLIP_TEXT, EMPTY_LATENT, KSAMPLER, VAE_DECODE, SAVE_IMAGE)
+    return catalog(
+        CHECKPOINT, CLIP_TEXT, EMPTY_LATENT, KSAMPLER, VAE_DECODE, SAVE_IMAGE, LOAD_IMAGE
+    )

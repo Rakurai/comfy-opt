@@ -10,6 +10,7 @@ the scripted service stand in for ComfyUI, and nothing is rendered.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ import pytest
 
 from comfy_opt.change import SetControl, inspect_version, prepare_change
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.directed_run import Refusal, approve, materialize
+from comfy_opt.domain_run import refusal as refuse
 from tests.support.checks import (
     add_image_loader,
     add_node,
@@ -28,8 +29,14 @@ from tests.support.checks import (
     write_workflow_inputs,
     write_yaml,
 )
-from tests.support.detached import detached, prepare, write_literal
-from tests.support.execution import REFERENCE_BYTES, TINT, Driver, Ids
+from tests.support.detached import (
+    approval_of,
+    detached,
+    plan,
+    prepare,
+    write_literal,
+)
+from tests.support.execution import REFERENCE_BYTES, SCOPE, TINT, Driver
 from tests.support.proposals import commit_parent, mentions, objections, set_surface
 from tests.support.targets import git
 
@@ -39,7 +46,6 @@ SLOT = ("subject", "11")
 ZERO = ("3", "seed", 0)
 IMAGE = "input/ref.png"
 DIGEST = hashlib.sha256(REFERENCE_BYTES).hexdigest()
-IDS = Ids()
 CFG_7 = SetControl(node_id="3", key="cfg", value=7)
 FILE = "workflow-inputs.yaml"
 
@@ -64,11 +70,6 @@ def bind(project: Path, *, in_git: bool = True) -> None:
     commit_parent(project)
     if not in_git:
         place_image(project)
-
-
-def terms(driver: Driver, **changes: Any) -> dict[str, Any]:
-    """The approved terms: the pinned seed of zero, unless `changes` say otherwise."""
-    return {**IDS.kwargs(), **driver.request(), "seeds": ({"3.seed": 0},), **changes}
 
 
 # Inspecting before the image is available, and after
@@ -306,37 +307,46 @@ def test_a_literal_and_an_equivalent_file_edit_prepare_alike_and_keep_the_protec
     assert [(r.slot, r.content) for r in literal.references] == [("subject", REFERENCE_BYTES)]
 
 
-def test_the_pinned_zero_and_the_reviewed_image_are_what_materialization_holds_on_a_repeat(
+def staged(driver: Driver) -> Any:
+    """The tint, written offline into a detached checkout and staged as the platform would."""
+    with detached(driver.target) as checkout:
+        assert write_literal(checkout, scope=SCOPE + ("3",), edits=[TINT]) == ()
+        return plan(checkout, driver.service, driver.target)
+
+
+def test_the_pinned_zero_and_the_reviewed_image_are_what_the_run_stages_on_a_repeat(
     driver: Driver,
 ) -> None:
     bind(driver.target)
-    wanted = terms(driver)
-    approval = approve(driver.candidate(), **wanted)
 
-    made = materialize(driver.target, driver.service, approval, edits=(TINT,), **wanted)
-    again = materialize(driver.target, driver.service, approval, edits=(TINT,), **wanted)
+    made = staged(driver)
+    again = staged(driver)
 
-    assert made.graph["3"]["inputs"]["seed"] == 0
-    assert type(made.graph["3"]["inputs"]["seed"]) is int
-    assert made.graph["20"]["inputs"]["strength"] == 0.15
-    assert [(c.node_id, c.key) for c in made.difference.controls] == [("20", "strength")]
-    (upload,) = made.uploads
+    assert made.problems == () and made.seed == {"3.seed": 0}
+    assert made.staged.graph["3"]["inputs"]["seed"] == 0
+    assert type(made.staged.graph["3"]["inputs"]["seed"]) is int  # a zero, not a draw
+    assert made.staged.graph["20"]["inputs"]["strength"] == 0.15
+    assert made.targets == ("20.strength",)
+    (upload,) = made.staged.references
     assert (upload.slot, upload.node_id, upload.content) == ("subject", "11", REFERENCE_BYTES)
-    assert again == made
+    assert (again.staged.graph, again.facts, again.seed) == (
+        made.staged.graph,
+        made.facts,
+        made.seed,
+    )
     assert git(driver.target, "status", "--porcelain") == ""
     assert driver.service.uploads == [] and driver.service.enqueue_calls == 0
 
 
 def test_an_approved_seed_cannot_replace_the_pin_and_nothing_is_uploaded(driver: Driver) -> None:
     bind(driver.target)
-    wanted = terms(driver, seeds=({"3.seed": 42},))
-    approval = approve(driver.candidate(), **wanted)
+    made = staged(driver)
+    approved = dataclasses.replace(approval_of(made), seed={"3.seed": 42})
 
-    with pytest.raises(Refusal) as raised:
-        materialize(driver.target, driver.service, approval, edits=(TINT,), **wanted)
+    reason = refuse(made, approved)
 
-    assert mentions(raised.value.objections, "3.seed")
-    assert not mentions(raised.value.objections, "goal")
+    assert reason is not None and mentions((reason,), "3.seed")
+    assert not mentions((reason,), "goal")
     assert driver.service.uploads == [] and driver.service.enqueue_calls == 0
 
 
