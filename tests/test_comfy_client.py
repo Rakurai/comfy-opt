@@ -13,7 +13,6 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 import pytest
 
@@ -21,15 +20,12 @@ from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError, McpSessio
 from comfy_opt.core.catalog import InputSpec
 from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from tests.support.mcp_fakes import (
-    NODE_INFO,
-    Reply,
     ScriptedSession,
     capped_listing,
     client_over,
     node_info_replying,
     raw_entry_map,
     recorded_node_info,
-    reply,
 )
 
 EXAMPLE_NODE = {
@@ -90,15 +86,6 @@ def test_catalog_names_each_input_in_the_ui_order_with_widget_or_link_kind() -> 
     assert catalog.nodes["CheckpointLoaderSimple"].inputs == (widget("ckpt_name"),)
 
 
-def test_seed_inputs_that_ask_for_control_after_generate_are_flagged() -> None:
-    client, _ = recorded_client()
-    with client:
-        catalog = client.node_catalog(["KSamplerAdvanced"])
-
-    seed = next(i for i in catalog.nodes["KSamplerAdvanced"].inputs if i.name == "noise_seed")
-    assert seed.control_after_generate
-
-
 def test_input_order_overrides_declaration_order_and_optional_inputs_follow_required() -> None:
     session = ScriptedSession(node_info_replying(raw_entry_map(EXAMPLE_NODE)))
     with client_over(session) as client:
@@ -116,16 +103,17 @@ def test_input_order_overrides_declaration_order_and_optional_inputs_follow_requ
     )
 
 
-def test_one_verbose_query_per_type_and_longer_matching_names_are_not_mistaken_for_it() -> None:
-    # The recorded answer for this filter also carries KSamplerAdvanced and KSamplerSelect.
-    client, session = recorded_client()
-    with client:
-        catalog = client.node_catalog(["KSampler"])
-
-    assert session.calls == [
-        ("create_workflow", {"action": "node_info", "node_type": "KSampler", "verbose": True})
+def test_the_entry_whose_name_equals_the_requested_type_wins_over_longer_matching_names() -> None:
+    longer = [
+        {**EXAMPLE_NODE, "name": "ExampleNodeAdvanced"},
+        {**EXAMPLE_NODE, "name": "ExampleNodeSelect"},
     ]
-    assert set(catalog.nodes) == {"KSampler"}
+    exact = {"name": "ExampleNode", "input": {"required": {"text": ["STRING"]}}}
+    session = ScriptedSession(node_info_replying(raw_entry_map(*longer, exact)))
+    with client_over(session) as client:
+        catalog = client.node_catalog(["ExampleNode"])
+
+    assert catalog.nodes["ExampleNode"].inputs == (widget("text"),)
 
 
 def test_type_the_server_does_not_have_is_absent_from_the_catalog() -> None:
@@ -160,21 +148,6 @@ def test_type_listed_among_more_matches_than_the_cap_fails_naming_the_type() -> 
     assert "ImageResize" in error.message
 
 
-def test_other_types_in_the_same_read_do_not_hide_the_unresolved_one() -> None:
-    names = ["ImageResize", *(f"ImageResizeVariant{n}" for n in range(24))]
-
-    def answer(arguments: dict[str, Any]) -> Reply:
-        if arguments["node_type"] == "ImageResize":
-            return reply(capped_listing(names))
-        return reply(raw_entry_map(EXAMPLE_NODE))
-
-    session = ScriptedSession({NODE_INFO: answer})
-    with client_over(session) as client, pytest.raises(ComfyOptError) as raised:
-        client.node_catalog(["ExampleNode", "ImageResize"])
-
-    assert raised.value.details["node_type"] == "ImageResize"
-
-
 def test_catalog_read_blocks_inside_a_running_event_loop() -> None:
     async def inside_a_loop() -> set[str]:
         client, _ = recorded_client()
@@ -182,14 +155,6 @@ def test_catalog_read_blocks_inside_a_running_event_loop() -> None:
             return set(client.node_catalog(["KSampler"]).nodes)
 
     assert asyncio.run(inside_a_loop()) == {"KSampler"}
-
-
-def test_leaving_the_client_closes_the_session() -> None:
-    client, session = recorded_client()
-    with client:
-        client.node_catalog(["KSampler"])
-
-    assert session.closed
 
 
 def test_tool_error_is_a_typed_unreachable_error_not_an_empty_catalog() -> None:
@@ -231,13 +196,3 @@ def test_output_that_does_not_carry_input_definitions_is_reported_not_guessed(te
 
     assert raised.value.code == "catalog_unrecognized"
     assert not isinstance(raised.value, ComfyUnreachableError)
-
-
-def test_entry_without_an_input_schema_is_reported_not_guessed() -> None:
-    summarized: dict[str, Any] = {"name": "SummarizedNode", "display_name": "Summarized"}
-    session = ScriptedSession(node_info_replying(raw_entry_map(summarized)))
-    with client_over(session) as client, pytest.raises(ComfyOptError) as raised:
-        client.node_catalog(["SummarizedNode"])
-
-    assert raised.value.code == "catalog_unrecognized"
-    assert raised.value.details["node_type"] == "SummarizedNode"

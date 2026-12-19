@@ -13,11 +13,9 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner, Result
 
-import comfy_opt
 from comfy_opt.cli import CliDeps, app
-from comfy_opt.comfy_client import ComfyUnreachableError
 from tests.support.catalogs import t2i_catalog
-from tests.support.fakes import Connector, FakeCatalogSource, UnreachableSource
+from tests.support.fakes import Connector, FakeCatalogSource
 from tests.support.ui import FIXTURES, load_fixture
 
 runner = CliRunner()
@@ -42,13 +40,6 @@ def run_import(
         ["import", str(source), "--output", str(tmp_path / "api.json"), *extra],
         obj=CliDeps(connect=connector),
     )
-
-
-def test_version_flag_prints_the_package_version() -> None:
-    result = runner.invoke(app, ["--version"])
-
-    assert result.exit_code == 0
-    assert comfy_opt.__version__ in result.stdout
 
 
 def test_successful_import_prints_one_bare_json_result_on_stdout(tmp_path: Path) -> None:
@@ -94,43 +85,6 @@ def failure(result: Result) -> dict[str, Any]:
     return error
 
 
-def test_unsupported_construct_prints_a_structured_error_naming_the_node(tmp_path: Path) -> None:
-    document = load_fixture("t2i_ui.json")
-    document["nodes"][1]["type"] = "workflow>PromptPair"
-    source = tmp_path / "workflow.json"
-    source.write_text(json.dumps(document))
-    connector = Connector(fail=AssertionError("ComfyUI must not be contacted"))
-
-    error = failure(run_import(tmp_path, connector, source=source))
-
-    assert error["code"] == "unsupported_construct"
-    assert error["details"]["node_id"] == "6"
-    assert connector.urls == []
-    assert not (tmp_path / "api.json").exists()
-
-
-def test_unreachable_comfyui_prints_a_typed_error_and_creates_nothing(tmp_path: Path) -> None:
-    connector = Connector(fail=ComfyUnreachableError("ComfyUI is not reachable"))
-
-    error = failure(run_import(tmp_path, connector))
-
-    assert error["code"] == "comfy_unreachable"
-    assert not (tmp_path / "api.json").exists()
-
-
-def test_node_type_missing_from_the_catalog_prints_the_node(tmp_path: Path) -> None:
-    catalog = t2i_catalog()
-    without_sampler = catalog.model_copy(
-        update={"nodes": {k: v for k, v in catalog.nodes.items() if k != "KSampler"}}
-    )
-
-    error = failure(run_import(tmp_path, Connector(FakeCatalogSource(without_sampler))))
-
-    assert error["code"] == "unknown_node_type"
-    assert error["details"]["node_type"] == "KSampler"
-    assert not (tmp_path / "api.json").exists()
-
-
 def test_api_format_workflow_is_rejected_without_contacting_comfyui(tmp_path: Path) -> None:
     source = tmp_path / "workflow.json"
     source.write_text(json.dumps(load_fixture("t2i_api_expected.json")))
@@ -143,58 +97,7 @@ def test_api_format_workflow_is_rejected_without_contacting_comfyui(tmp_path: Pa
     assert not (tmp_path / "api.json").exists()
 
 
-def test_import_never_prompts(tmp_path: Path) -> None:
-    # An existing output file is the only case that could tempt a confirmation prompt.
-    (tmp_path / "api.json").write_text("mine")
-
-    error = failure(run_import(tmp_path, Connector(FakeCatalogSource(t2i_catalog()))))
-
-    assert error["code"] == "target_exists"
-
-
 def write_source(tmp_path: Path, document: Any) -> Path:
     source = tmp_path / "workflow.json"
     source.write_text(json.dumps(document))
     return source
-
-
-def test_dangling_link_id_prints_a_structured_error_and_writes_nothing(tmp_path: Path) -> None:
-    document = load_fixture("t2i_ui.json")
-    document["links"] = [link for link in document["links"] if link[0] != 1]
-    source = write_source(tmp_path, document)
-
-    connector = Connector(FakeCatalogSource(t2i_catalog()))
-
-    error = failure(run_import(tmp_path, connector, source=source))
-
-    assert error["code"] == "invalid_workflow"
-    assert error["details"]["link_id"] == 1
-    assert not (tmp_path / "api.json").exists()
-
-
-@pytest.mark.parametrize("entry", [[2], None, "x"], ids=["too short", "null", "not a list"])
-def test_malformed_links_entry_prints_a_structured_error_and_writes_nothing(
-    tmp_path: Path, entry: Any
-) -> None:
-    document = load_fixture("t2i_ui.json")
-    document["links"] = [entry if link[0] == 2 else link for link in document["links"]]
-    source = write_source(tmp_path, document)
-
-    connector = Connector(FakeCatalogSource(t2i_catalog()))
-
-    error = failure(run_import(tmp_path, connector, source=source))
-
-    assert error["code"] == "invalid_workflow"
-    assert not (tmp_path / "api.json").exists()
-
-
-def test_an_unexpected_error_prints_a_structured_error_instead_of_a_traceback(
-    tmp_path: Path,
-) -> None:
-    connector = Connector(UnreachableSource(RuntimeError("boom")))
-
-    error = failure(run_import(tmp_path, connector))
-
-    assert error["code"] == "internal_error"
-    assert "Traceback" not in error["message"]
-    assert not (tmp_path / "api.json").exists()

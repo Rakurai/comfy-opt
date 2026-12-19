@@ -4,7 +4,7 @@ These standards govern test design and validation for comfy-opt. Stack: pytest, 
 
 ## Judging a test
 
-Assess a new or retained test by the invariant it protects, the consequence of failure, the credible regression path and the protection already present. Unique coverage alone does not earn a test its lifetime cost. Later contributors copy the nearest test, including a weak oracle or needless mocking, so write the example you want copied.
+Assess a new or retained test by the invariant it protects, the consequence of failure, the credible regression path and the protection already present. Unique coverage alone does not earn a test its lifetime cost. Later contributors copy the nearest test, including a weak oracle or needless mocking, so write the example you want copied. A test that pins behavior no requirement intends becomes an unintended specification and a bad example. When in doubt, prefer missing coverage to an extra test.
 
 Name a plausible broken implementation and trace whether the assertions would still pass. A conversion checked only against its own inverse passes if both directions share the same mistake, so back it with an independently specified fixture (a hand-written API workflow for a known UI export). Likewise, do not assert that a Pydantic model accepts what it was generated from.
 

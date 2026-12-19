@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 
-from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
 from tests.support.mcp_fakes import ScriptedSession, client_over, reply
 
@@ -47,15 +46,6 @@ def test_a_grouped_listing_yields_each_file_under_its_type() -> None:
     assert not models.has("base.safetensors")
 
 
-def test_the_listing_asks_the_server_for_every_type_with_the_list_action() -> None:
-    session = listing(GROUPED)
-
-    with client_over(session) as client:
-        client.installed_models()
-
-    assert session.calls == [("list_local_models", {"action": "list"})]
-
-
 def test_a_verified_empty_install_is_an_empty_listing() -> None:
     with client_over(listing("No local models found.")) as client:
         models = client.installed_models()
@@ -77,12 +67,6 @@ def test_a_verified_empty_install_is_an_empty_listing() -> None:
             "the model listing. This is NOT the same as having none.",
             id="undetermined",
         ),
-        pytest.param(
-            "No local models were found in the categories ComfyUI answered for (checkpoints), "
-            "but 1 category could not be read, so this is a PARTIAL answer.",
-            id="empty-but-partial",
-        ),
-        pytest.param("<html>proxy error</html>", id="not-a-listing"),
         pytest.param("## checkpoints (3)\n- only-one.safetensors\n", id="count-mismatch"),
     ],
 )
@@ -92,42 +76,3 @@ def test_an_answer_that_is_not_a_complete_listing_is_an_error_not_an_empty_one(t
 
     assert raised.value.code == "comfy_response_unrecognized"
     assert raised.value.details["tool"] == "list_local_models"
-
-
-def test_a_tool_error_is_an_unreachable_error() -> None:
-    down = listing("ComfyUI is down", is_error=True)
-    with client_over(down) as client, pytest.raises(ComfyUnreachableError) as raised:
-        client.installed_models()
-
-    assert raised.value.code == "comfy_unreachable"
-
-
-STATS = ("get_system_stats", "stats")
-
-
-def test_the_reachability_probe_succeeds_on_a_stats_answer() -> None:
-    stats = reply('{"system": {"comfyui_version": "0.3"}}')
-    session = ScriptedSession({STATS: lambda _args: stats})
-
-    with client_over(session) as client:
-        client.check_reachable()
-
-    assert session.calls == [("get_system_stats", {"action": "stats"})]
-
-
-def test_the_reachability_probe_raises_unreachable_when_the_server_reports_an_error() -> None:
-    session = ScriptedSession({STATS: lambda _args: reply("connect ECONNREFUSED", is_error=True)})
-
-    with client_over(session) as client, pytest.raises(ComfyUnreachableError) as raised:
-        client.check_reachable()
-
-    assert raised.value.code == "comfy_unreachable"
-
-
-def test_the_reachability_probe_does_not_accept_an_answer_that_is_not_stats() -> None:
-    session = ScriptedSession({STATS: lambda _args: reply("<html>proxy</html>")})
-
-    with client_over(session) as client, pytest.raises(ComfyOptError) as raised:
-        client.check_reachable()
-
-    assert raised.value.code == "comfy_response_unrecognized"

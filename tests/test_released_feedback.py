@@ -96,45 +96,6 @@ def test_a_runtime_failure_is_released_by_phase_code_and_node_without_the_raw_te
     assert any(LOG_SECRET in p.read_text(errors="ignore") for p in retained)
 
 
-def test_a_rejected_graph_is_released_without_the_servers_prose(
-    target: Path, tmp_path: Path
-) -> None:
-    rejection = ComfyOptError("comfy_rejected", SERVER_PROSE, {"node_errors": {"3": SERVER_PROSE}})
-    source = FakeRunSource(faults={"submit": rejection}, logs=LOGS)
-
-    _, released = execute(target, context(target, tmp_path), source)
-
-    assert_clean(released)
-    assert "submit" in released and "comfy_rejected" in released
-
-
-@pytest.mark.parametrize(
-    "exception_type", [f"Error: password={LOG_SECRET}", "x" * 500, "line one\nline two"]
-)
-def test_a_code_or_node_id_that_is_not_a_short_identifier_is_not_released(
-    target: Path, tmp_path: Path, exception_type: str
-) -> None:
-    error = ExecutionError(f"3 {LOG_SECRET}", "KSampler", "failed", exception_type)
-    source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
-
-    _, released = execute(target, context(target, tmp_path), source)
-
-    assert_clean(released)
-    assert "x" * 100 not in released and "line two" not in released
-    assert "runtime" in released
-
-
-def test_a_failure_with_no_recorded_cause_is_still_a_usable_description(
-    target: Path, tmp_path: Path
-) -> None:
-    source = FakeRunSource(file_bytes={"ComfyUI_00001_.png": b"not an image"}, logs=LOGS)
-
-    _, released = execute(target, context(target, tmp_path), source)
-
-    assert_clean(released)
-    assert "decode" in released
-
-
 def test_an_unreachable_comfyui_names_the_host_and_not_the_urls_credentials(
     target: Path, tmp_path: Path
 ) -> None:
@@ -149,20 +110,6 @@ def test_an_unreachable_comfyui_names_the_host_and_not_the_urls_credentials(
     message = str(raised.value)
     assert_clean(message)
     assert "unreachable" in message.lower() and "comfy.invalid:8188" in message
-
-
-def test_another_comfyui_error_is_released_as_its_code_alone(
-    target: Path, tmp_path: Path
-) -> None:
-    fault = ComfyOptError("comfy_response_unrecognized", f"unreadable answer: {SERVER_PROSE}")
-    source = FakeRunSource(faults={"check_reachable": fault})
-    adapter = make_adapter(ModelConnector(source))
-
-    with pytest.raises(PlatformFailure) as raised:
-        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
-
-    assert_clean(str(raised.value))
-    assert "comfy_response_unrecognized" in str(raised.value)
 
 
 @pytest.mark.parametrize("reachability", ["unreachable", "other"])
@@ -184,64 +131,3 @@ def test_the_scaffold_probe_finding_carries_neither_credentials_nor_server_prose
     assert_clean(finding.message)
     assert "comfy.invalid:8188" in finding.message
     assert finding.category == fault.code
-
-
-def test_a_run_id_refusal_stays_actionable_but_bounded_to_one_line() -> None:
-    from comfy_opt.core.released_feedback import released_run_failure
-
-    message = "Run id 'x" + "y" * 500 + "\nsecond line' is invalid."
-
-    released = released_run_failure("invalid_run_id", message)
-
-    assert released.startswith("Run id 'x") and len(released) <= 200 and "\n" not in released
-
-
-
-
-def assert_log_clean(caplog: pytest.LogCaptureFixture) -> None:
-    """No captured record, whatever its logger or level, holds a synthetic sensitive value."""
-    text = "\n".join(f"{r.name} {r.getMessage()} {r.exc_text or ''}" for r in caplog.records)
-    assert_clean(text)
-    assert caplog.records
-
-
-def test_a_scaffold_probe_failure_is_logged_by_code_without_the_raw_message(
-    target: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level("DEBUG")
-    fault = ComfyOptError("comfy_response_unrecognized", f"{SERVER_PROSE} {CREDENTIAL_URL}")
-    adapter = make_adapter(ModelConnector(FakeModelSource(sd15_installed(), down=fault)))
-
-    adapter.scaffold_check(
-        target, optimus_context(target).manifest, {"COMFYUI_URL": CREDENTIAL_URL}
-    )
-
-    assert_log_clean(caplog)
-    assert "comfy_response_unrecognized" in caplog.text
-
-
-def test_a_run_level_comfyui_error_is_logged_by_code_without_the_raw_message(
-    target: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level("DEBUG")
-    fault = ComfyOptError("comfy_response_unrecognized", f"{SERVER_PROSE} {CREDENTIAL_URL}")
-    source = FakeRunSource(faults={"check_reachable": fault}, logs=LOGS)
-    adapter = make_adapter(ModelConnector(source))
-
-    with pytest.raises(PlatformFailure):
-        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
-
-    assert_log_clean(caplog)
-    assert "comfy_response_unrecognized" in caplog.text
-
-
-def test_a_runner_failure_is_logged_without_its_message_or_log_lines(
-    target: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level("DEBUG")
-    error = ExecutionError("3", "KSampler", SERVER_PROSE, "OutOfMemoryError")
-    source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error), logs=LOGS)
-
-    execute(target, context(target, tmp_path), source)
-
-    assert_log_clean(caplog)

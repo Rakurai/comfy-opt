@@ -27,13 +27,6 @@ def evaluate(target: Path) -> Any:
     return runner.invoke(clo_app, ["evaluate", "-d", str(target), "-o", "json"])
 
 
-def set_platform_config(target: Path, **config: Any) -> None:
-    path = target / "clo" / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["platform_config"] = config
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
-
-
 def evaluated(target: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run `clo evaluate` once: the evaluation `clo` printed and the manifest the run left."""
     result = evaluate(target)

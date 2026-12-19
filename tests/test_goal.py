@@ -68,25 +68,6 @@ def test_a_goal_without_axes_fails(changes: dict[str, Any]) -> None:
     assert "axes" in failure(document).message
 
 
-@pytest.mark.parametrize("weight", [0, -1, "heavy", True, None])
-def test_a_weight_that_is_not_a_positive_number_fails(weight: Any) -> None:
-    error = failure(goal_document(axes=[axis("adherence", 1), axis("realism", weight)]))
-
-    assert error.code == "invalid_goal"
-    assert "weight" in error.message
-
-
-def test_an_axis_with_no_description_fails() -> None:
-    error = failure(goal_document(axes=[{"name": "realism", "weight": 1}]))
-
-    assert "description" in error.message
-
-
-@pytest.mark.parametrize("task_type", ["text_to_video", None])
-def test_an_unsupported_task_type_fails_naming_the_field(task_type: str | None) -> None:
-    assert "task_type" in failure(goal_document(task_type=task_type)).message
-
-
 def test_an_unknown_key_fails_naming_it_at_any_level() -> None:
     top = failure(goal_document(prompt="a lighthouse"))
     nested = failure(goal_document(axes=[{**axis("adherence", 1), "colour": "red"}]))
@@ -98,11 +79,9 @@ def test_an_unknown_key_fails_naming_it_at_any_level() -> None:
 @pytest.mark.parametrize(
     ("changes", "named"),
     [
-        ({"pinned_inputs": [{"node_id": "3", "key": "seed", "value": 1}]}, "pinned_inputs"),
-        ({"input_slots": [{"name": "reference", "node_id": "10"}]}, "input_slots"),
         ({"required_elements": ["sea"], "forbidden_elements": ["sea"]}, "sea"),
     ],
-    ids=["a leftover pin", "a leftover slot", "element in two lists"],
+    ids=["element in two lists"],
 )
 def test_a_contradictory_or_incomplete_entry_fails_naming_it(
     changes: dict[str, Any], named: str

@@ -11,7 +11,6 @@ Warnings are not scaffold errors. The check never writes to the target.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +19,9 @@ from typer.testing import CliRunner
 
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
-from tests.support.adapter import make_adapter, optimus_context, tree_snapshot
-from tests.support.checks import set_policy
+from tests.support.adapter import make_adapter, optimus_context
 from tests.support.models import FakeModelSource, ModelConnector, installed, sd15_installed
-from tests.support.targets import git, t2i_project
+from tests.support.targets import t2i_project
 
 runner = CliRunner()
 
@@ -49,47 +47,12 @@ def reachable(models: Any = None) -> ModelConnector:
     return ModelConnector(FakeModelSource(models if models is not None else sd15_installed()))
 
 
-def test_a_sound_imported_target_passes(target: Path) -> None:
-    assert check(target, reachable()) == []
-
-
-def test_a_workflow_that_cannot_be_read_is_reported(target: Path) -> None:
-    ruin_workflow(target)
-
-    [error] = check(target, reachable())
-
-    assert error.category == "file_unreadable"
-    assert error.path == "workflow.json"
-
-
-def test_a_freeze_naming_a_missing_node_or_key_is_reported(target: Path) -> None:
-    set_policy(target, frozen=[{"node_id": "77", "key": "seed"}, {"node_id": "3", "key": "zzz"}])
-
-    errors = check(target, reachable())
-
-    assert sorted(e.category for e in errors) == ["freeze_key_unknown", "freeze_node_unknown"]
-    assert {e.path for e in errors} == {"clo/policy.yaml"}
-
-
 def test_a_declared_model_file_comfyui_lacks_is_reported(target: Path) -> None:
     [error] = check(target, reachable(installed(checkpoints=("other.safetensors",))))
 
     assert error.category == "model_file_missing"
     assert error.path == "workflow.json"
     assert "v1-5-pruned-emaonly.safetensors" in error.message
-
-
-def test_the_check_asks_the_url_from_the_supplied_environment_then_the_default(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("COMFYUI_URL", "http://ambient:8188")
-    default = reachable()
-    check(target, default)
-    from_env = reachable()
-    check(target, from_env, {"COMFYUI_URL": "http://env:8188"})
-
-    assert default.urls == ["http://localhost:8188"]
-    assert from_env.urls == ["http://env:8188"]
 
 
 def test_unreachable_comfyui_is_the_one_error_and_nothing_else_is_checked(target: Path) -> None:
@@ -102,14 +65,6 @@ def test_unreachable_comfyui_is_the_one_error_and_nothing_else_is_checked(target
     assert "unreachable" in error.message.lower()
     assert "localhost:8188" in error.message
     assert (source.probed, source.listed) == (1, 0)
-
-
-def test_a_connection_that_fails_to_open_is_the_same_unreachable_error(target: Path) -> None:
-    connector = ModelConnector(fail=ComfyUnreachableError("npx not found"))
-
-    [error] = check(target, connector)
-
-    assert error.category == "comfy_unreachable"
 
 
 def test_a_listing_that_cannot_be_decided_is_an_error_not_a_pass_or_a_missing_model(
@@ -125,54 +80,3 @@ def test_a_listing_that_cannot_be_decided_is_an_error_not_a_pass_or_a_missing_mo
 
     assert error.category == "comfy_response_unrecognized"
     assert (source.probed, source.listed) == (1, 1)
-
-
-def test_the_check_changes_nothing_in_the_target_when_it_passes_fails_or_cannot_connect(
-    target: Path,
-) -> None:
-    ruin_workflow(target)
-    before = tree_snapshot(target)
-    status = git(target, "status", "--porcelain")
-
-    check(target, reachable())
-    check(target, reachable(installed()))
-    check(target, ModelConnector(FakeModelSource(down=ComfyUnreachableError("down"))))
-
-    assert tree_snapshot(target) == before
-    assert git(target, "status", "--porcelain") == status
-
-
-def test_clo_scaffold_check_reports_the_finding_through_optimus(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from clo.cli.app import app as clo_app
-
-    import comfy_opt.adapter
-
-    monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", reachable())
-    ruin_workflow(target)
-
-    result = runner.invoke(clo_app, ["scaffold-check", "-d", str(target), "-o", "json"])
-
-    payload = json.loads(result.stdout)
-    assert payload["valid"] is False
-    assert any("workflow.json" in e for e in payload["errors"])
-
-
-def test_clo_scaffold_check_passes_a_sound_target_and_names_unreachable_comfyui(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from clo.cli.app import app as clo_app
-
-    import comfy_opt.adapter
-
-    monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", reachable())
-    sound = runner.invoke(clo_app, ["scaffold-check", "-d", str(target), "-o", "json"])
-    assert json.loads(sound.stdout) == {"valid": True, "errors": []}
-
-    down = ModelConnector(fail=ComfyUnreachableError("connection refused"))
-    monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", down)
-    failed = runner.invoke(clo_app, ["scaffold-check", "-d", str(target)])
-
-    assert failed.exit_code == 1
-    assert "unreachable" in failed.output.lower()

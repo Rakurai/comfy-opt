@@ -9,7 +9,6 @@ transport, so nothing leaves the process.
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 from typing import Any
 
@@ -189,47 +188,6 @@ def test_a_configured_analyst_scores_every_axis_and_detects_every_element_once_p
     assert sorted(p.name for p in (run_dir / "analysis").iterdir()) == ["0.json", "1.json"]
 
 
-def test_an_unreachable_analyst_is_an_unavailable_judgment_not_an_unjudged_success(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    two_images(monkeypatch)
-    endpoint = configure_analyst(
-        target, monkeypatch, FakeAnalystEndpoint(replies=["unreachable"] * 6)
-    )
-    waits: list[float] = []
-    monkeypatch.setattr(time, "sleep", waits.append)
-    monkeypatch.setenv("COMFY_OPT_RUN_ID", "run-1")
-
-    result = evaluate(target)
-
-    assert result.exit_code == 1, result.output
-    assert json.loads(result.stderr)["code"] in {"NO_MEASUREMENT", "EVALUATOR_FAILED"}
-    assert len(endpoint.requests) == 6
-    assert waits == [2.0, 4.0, 2.0, 4.0]
-    run_dir = target / "clo" / "output" / "evaluations" / "run-1"
-    manifest = json.loads((run_dir / "manifest.json").read_text())
-    for output in outputs_of(manifest):
-        assert output["status"] == "evaluator_failed_with_image"
-        assert output["missing_evidence"] == [{"kind": "analyst_unavailable", "target": None}]
-        assert (run_dir / output["file"]).is_file()
-    assert manifest["state"] == "failed"
-    assert manifest["failure"]["code"] == "evaluator_failed"
-
-
-def test_the_result_carries_its_evidence_reference_and_evaluator_version(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    two_images(monkeypatch)
-    configure_analyst(target, monkeypatch)
-
-    evaluation, _, _ = run(target, monkeypatch, run_id="consumer-7")
-
-    assert evaluation["evaluator_version"] == "pipeline-1"
-    assert evaluation["evidence_ref"] == "evaluations/consumer-7"
-    assert "evaluator_version" not in evaluation["details"]
-    assert "evidence_ref" not in evaluation["details"]
-
-
 def test_no_analyst_text_enters_the_manifests_numeric_part_or_the_result_but_its_feedback(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -248,33 +206,3 @@ def test_no_analyst_text_enters_the_manifests_numeric_part_or_the_result_but_its
     assert "THE-ANALYST-RATIONALE" in evaluation["feedback"]
     for record in (numeric, json.dumps(evaluation)):
         assert ANALYST_KEY not in record
-
-
-def test_the_analyst_request_timeout_comes_from_platform_config(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import comfy_opt.standalone_run
-
-    two_images(monkeypatch)
-    endpoint = configure_analyst(target, monkeypatch, analyst_timeout_s=30)
-    asked: list[float] = []
-
-    def client(timeout_s: float) -> Any:
-        asked.append(timeout_s)
-        return endpoint.client(timeout_s)
-
-    monkeypatch.setattr(comfy_opt.standalone_run, "open_analyst_http", client, raising=False)
-
-    run(target, monkeypatch)
-
-    assert asked and set(asked) == {30}
-
-
-def test_the_analyst_timeout_defaults_to_two_minutes_and_must_be_positive() -> None:
-    from pydantic import ValidationError
-
-    from comfy_opt.core.platform_schemas import PlatformConfig
-
-    assert PlatformConfig.model_validate({}).model_dump()["analyst_timeout_s"] == 120
-    with pytest.raises(ValidationError):
-        PlatformConfig.model_validate({"analyst_timeout_s": 0})

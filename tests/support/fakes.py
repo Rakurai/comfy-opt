@@ -20,16 +20,6 @@ class FakeCatalogSource:
         )
 
 
-class UnreachableSource:
-    """Stands in for a facade whose ComfyUI is down."""
-
-    def __init__(self, error: Exception) -> None:
-        self._error = error
-
-    def node_catalog(self, class_types: Collection[str]) -> NodeCatalog:
-        raise self._error
-
-
 class Connector:
     """A `CliDeps.connect` that hands out `source` and records the URL it was given."""
 

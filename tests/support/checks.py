@@ -12,8 +12,6 @@ import yaml
 from comfy_opt.core.checks import Finding, FindingTarget
 from tests.support.targets import load_yaml, t2i_project
 
-LONG_TEXT = "A sentence that keeps going and going so it reads as prose. " * 8
-
 
 def fresh_target(tmp_path: Path) -> Path:
     """A project holding the text-to-image fixture: node 3 is the sampler."""
@@ -80,16 +78,6 @@ def add_image_loader(
     target: Path, node_id: str = "10", image: str = "example.png", class_type: str = "LoadImage"
 ) -> None:
     add_node(target, node_id, class_type, {"image": image})
-
-
-def place_image(target: Path, relative: str = "input/ref.png") -> None:
-    path = target / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\x89PNG not a real image")
-
-
-def rules(findings: Iterable[Finding]) -> list[str]:
-    return sorted(f.rule for f in findings)
 
 
 def sole(findings: Iterable[Finding]) -> Finding:

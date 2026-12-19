@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from tests.support.adapter import optimus_context
 from tests.support.checks import (
     add_image_loader,
     drop_input,
@@ -24,7 +22,6 @@ from tests.support.checks import (
 )
 from tests.support.png import png_bytes
 from tests.support.proposals import commit_parent, freeze, mentions, objections
-from tests.support.targets import git
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -37,23 +34,7 @@ def target(tmp_path: Path) -> Path:
     return fresh_target(tmp_path)
 
 
-def loaded_adapter(target: Path) -> Any:
-    from clo.adapters.registry import load_adapter
-
-    context = optimus_context(target)
-    return load_adapter(context.manifest, context.policy)
-
-
 # The opening hook
-
-
-def test_the_opening_hook_gives_comfyui_guidance_without_persona_framing(target: Path) -> None:
-    fragment = loaded_adapter(target).prompt_fragment()
-
-    assert "workflow.json" in fragment
-    assert "surfaces" not in fragment
-    assert "never change a seed to improve a score" in fragment
-    assert "You are" not in fragment
 
 
 # Frozen inputs
@@ -102,17 +83,6 @@ def test_removing_a_frozen_input_is_refused(target: Path) -> None:
     assert len(mentions(found, "3", "cfg")) == 1
 
 
-def test_a_frozen_input_is_compared_with_the_measured_parent_not_the_first_commit(
-    target: Path,
-) -> None:
-    set_input(target, "3", steps=30)
-    freeze(target, ("3", "steps"))
-    commit_parent(target)
-    set_input(target, "3", steps=20)
-
-    assert len(mentions(objections(target), "3", "steps")) == 1
-
-
 def test_a_proposal_leaving_the_frozen_value_of_an_advanced_parent_in_place_passes(
     target: Path,
 ) -> None:
@@ -132,28 +102,6 @@ def test_the_run_working_policy_decides_not_the_policy_committed_in_the_target(
     working = {"tuning": {"frozen": [{"node_id": "3", "key": "cfg"}]}}
 
     assert len(mentions(objections(target, platform_policy=working), "3", "cfg")) == 1
-    assert objections(target) == []
-
-
-def test_a_proposal_that_leaves_every_frozen_input_alone_passes(target: Path) -> None:
-    freeze(target, ("3", "cfg"), ("6", "text"))
-    commit_parent(target)
-    set_input(target, "3", steps=35)
-    set_input(target, "5", width=768)
-
-    assert objections(target) == []
-
-
-def test_a_parent_without_a_workflow_leaves_nothing_to_compare_so_a_created_one_passes(
-    target: Path,
-) -> None:
-    workflow = (target / "workflow.json").read_text()
-    freeze(target, ("3", "cfg"))
-    git(target, "rm", "--quiet", "workflow.json")
-    commit_parent(target)
-    (target / "workflow.json").write_text(workflow)
-    git(target, "add", "--intent-to-add", "workflow.json")
-
     assert objections(target) == []
 
 

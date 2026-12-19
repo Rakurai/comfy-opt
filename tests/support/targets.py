@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import yaml
-from typer.testing import Result
 
 from comfy_opt.adapter import starting_manifest
 from tests.support.ui import FIXTURES
@@ -64,27 +62,6 @@ def load_yaml(path: Path) -> dict[str, Any]:
     document = yaml.safe_load(path.read_text())
     assert isinstance(document, dict)
     return document
-
-
-def is_connection(value: object) -> bool:
-    """A node reference and slot index, as the API format writes a connection."""
-    return (
-        isinstance(value, list)
-        and len(value) == 2
-        and isinstance(value[0], str)
-        and isinstance(value[1], int)
-        and not isinstance(value[1], bool)
-    )
-
-
-def stderr_error(result: Result) -> dict[str, Any]:
-    """The structured error of a failed command, after checking the contract's shape."""
-    assert result.exit_code != 0
-    assert result.stdout == ""
-    error: dict[str, Any] = json.loads(result.stderr)
-    assert set(error) == {"code", "message", "details"}
-    assert isinstance(error["message"], str) and error["message"]
-    return error
 
 
 def commit_all(repo: Path) -> None:

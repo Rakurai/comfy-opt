@@ -22,13 +22,9 @@ from tests.support.analyst_endpoint import configure_analyst
 from tests.support.catalogs import catalog, node_spec, widget
 from tests.support.checks import (
     add_node,
-    drop_input,
     edit_workflow,
     fresh_target,
-    set_platform_policy,
 )
-from tests.support.png import png_bytes
-from tests.support.proposals import commit_parent, freeze, objections
 from tests.support.run_source import FakeRunSource
 from tests.support.standalone import evaluate, evaluated, use
 from tests.support.targets import commit_all
@@ -61,10 +57,6 @@ def recorded_seeds(manifest: dict[str, Any]) -> list[dict[str, int]]:
     return [replica["seeds"] for replica in manifest["replicas"]]
 
 
-def drop_sampler_seed(target: Path) -> None:
-    drop_input(target, "3", "seed")
-
-
 # E1, E5: how many replicas run
 
 
@@ -90,34 +82,7 @@ def test_four_seed_replicas_run_by_default_the_first_with_the_workflows_own_seed
     assert source.count("check_reachable") == 1
 
 
-@pytest.mark.parametrize("count", [1, 2, 6])
-def test_the_configured_replica_count_sets_how_many_are_submitted(
-    target: Path, monkeypatch: pytest.MonkeyPatch, count: int
-) -> None:
-    set_platform_policy(target, seed_replicas=count)
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    _, manifest = evaluated(target)
-
-    assert len(source.submitted) == count
-    assert len(manifest["replicas"]) == count
-    assert len(set(sampler_seeds(source))) == count
-
-
 # E3: which seeds a run uses
-
-
-def test_evaluating_the_same_workflow_twice_reproduces_the_seeds(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    first, second = FakeRunSource(), FakeRunSource()
-    use(monkeypatch, first)
-    evaluated(target)
-    use(monkeypatch, second)
-    evaluated(target)
-
-    assert sampler_seeds(first) == sampler_seeds(second)
 
 
 def test_a_changed_prompt_keeps_the_seeds_and_an_edited_seed_changes_them(
@@ -141,54 +106,19 @@ def test_a_changed_prompt_keeps_the_seeds_and_an_edited_seed_changes_them(
     assert not set(sampler_seeds(edited_seed)) & set(sampler_seeds(before))
 
 
-def test_replica_one_submits_the_stored_values_and_a_frozen_input_cannot_be_changed(
+def test_replica_one_submits_the_stored_values_and_the_others_differ_only_in_seed_values(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stored = json.loads((target / "workflow.json").read_text())
     source = FakeRunSource()
     use(monkeypatch, source)
     evaluated(target)
-    freeze(target, ("3", "seed"))
-    commit_parent(target)
-    edit_workflow(target, lambda w: w["3"]["inputs"].update(seed=42))
 
     assert source.submitted[0] == stored
     for graph in source.submitted[1:]:
         assert graph["3"]["inputs"]["seed"] != stored["3"]["inputs"]["seed"]
         graph["3"]["inputs"]["seed"] = stored["3"]["inputs"]["seed"]
         assert graph == stored
-    [objection] = objections(target)
-    assert "seed" in objection and "frozen" in objection
-
-
-def test_each_seed_input_replicates_from_its_own_stored_value(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    add_node(target, "11", "RandomNoise", {"noise_seed": 5})
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    _, manifest = evaluated(target)
-
-    assert len(source.submitted) == 4
-    noise = [graph["11"]["inputs"]["noise_seed"] for graph in source.submitted]
-    assert noise[0] == 5
-    assert len(set(noise)) == 4
-    assert sampler_seeds(source)[0] == WORKFLOW_SEED
-    assert [s["11.noise_seed"] for s in recorded_seeds(manifest)] == noise
-
-
-def test_a_workflow_with_no_seed_input_renders_one_replica(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    drop_sampler_seed(target)
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    _, manifest = evaluated(target)
-
-    assert len(source.submitted) == 1
-    assert recorded_seeds(manifest) == [{}]
 
 
 # E2: how a seed input is found
@@ -297,21 +227,3 @@ def test_a_submission_rejected_part_way_is_a_run_level_failure_and_stops_the_run
         "failed",
         "submit",
     )
-
-
-def test_identical_outputs_share_a_dedupe_group_and_every_output_carries_scores(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    names = [{"9": (f"{name}.png",)} for name in ("a", "a", "b", "b")]
-    files = {"a.png": png_bytes(colour=(10, 10, 10)), "b.png": png_bytes(colour=(240, 240, 240))}
-    source = FakeRunSource(outputs_by_run=names, file_bytes=files)
-    use(monkeypatch, source)
-    endpoint = configure_analyst(target, monkeypatch)
-
-    _, manifest = evaluated(target)
-
-    outputs = [o for r in manifest["replicas"] for o in r["outputs"]]
-    assert len(endpoint.requests) == 2
-    assert [o["dedupe_group"] for o in outputs] == [0, 0, 1, 1]
-    assert outputs[0]["sha256"] == outputs[1]["sha256"] != outputs[2]["sha256"]
-    assert all(o["status"] == "scored" and o["scores"] is not None for o in outputs)

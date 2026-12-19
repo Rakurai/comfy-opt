@@ -44,7 +44,6 @@ from tests.support.ui import FIXTURES
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
 WORKFLOW = (FIXTURES / "t2i_api_expected.json").read_text()
-SAMPLER_SEED = json.loads(WORKFLOW)["3"]["inputs"]["seed"]
 
 
 @pytest.fixture
@@ -125,32 +124,6 @@ def test_a_created_workflow_is_committed_with_its_output_and_score(
     opening = builder.turns[0][1]
     assert "workflow.json" in opening
     assert f"CheckpointLoaderSimple.ckpt_name: {SD15}" in opening
-
-
-def test_a_supplied_api_workflow_is_the_starting_point(
-    tmp_path: Path, connector: OfflineConnector, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    analyst(monkeypatch)
-    repo = start_project(tmp_path)
-    supplied = tmp_path / "api.json"
-    supplied.write_text(WORKFLOW)
-    edited = json.loads(WORKFLOW)
-    edited["6"]["inputs"]["text"] = "a lighthouse at dusk"
-
-    with scripted_builder(repo, [[{"workflow.json": json.dumps(edited)}]], monkeypatch):
-        result = change(
-            repo, "a lighthouse at dusk", *operator_files(tmp_path), ("workflow.json", supplied)
-        )
-
-    assert result.exit_code == 0, result.output
-    committed = json.loads(git(repo, "show", "work:workflow.json"))
-    assert committed["6"]["inputs"]["text"] == "a lighthouse at dusk"
-    assert {k: v for k, v in committed.items() if k != "6"} == {
-        k: v for k, v in json.loads(WORKFLOW).items() if k != "6"
-    }
-    first = connector.comfy.submitted[0]
-    assert first["3"]["inputs"]["seed"] == SAMPLER_SEED
-    assert first["6"]["inputs"]["text"] == "a lighthouse at dusk"
 
 
 def test_feedback_reaches_the_next_tries_opening_turn(

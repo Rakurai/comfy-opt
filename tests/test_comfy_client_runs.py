@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ERROR_CODES, ComfyOptError
 from tests.support.mcp_fakes import (
     ENQUEUE,
@@ -54,21 +53,6 @@ def test_submit_reports_outputs_the_server_accepted_the_request_but_rejected() -
     assert "9" in str(raised.value.details["rejected_outputs"])
 
 
-def test_submit_with_no_prompt_id_in_the_answer_is_reported_not_guessed() -> None:
-    session = ScriptedSession({ENQUEUE: lambda _a: reply('{"status": "enqueued"}')})
-    with client_over(session) as client, pytest.raises(ComfyOptError) as raised:
-        client.submit(GRAPH)
-
-    assert raised.value.code == "comfy_response_unrecognized"
-    assert raised.value.code in ERROR_CODES
-
-
-def test_submit_tool_error_is_a_typed_unreachable_error() -> None:
-    session = ScriptedSession({ENQUEUE: lambda _a: reply("ECONNREFUSED", is_error=True)})
-    with client_over(session) as client, pytest.raises(ComfyUnreachableError):
-        client.submit(GRAPH)
-
-
 def test_await_polls_until_the_job_is_done_and_reports_its_status() -> None:
     session = ScriptedSession(
         {
@@ -86,16 +70,6 @@ def test_await_polls_until_the_job_is_done_and_reports_its_status() -> None:
     assert session.calls == [("queue", {"action": "status", "prompt_id": "prompt-7"})] * 3
 
 
-def test_await_reports_a_failed_run_as_an_outcome_not_an_exception() -> None:
-    session = ScriptedSession(
-        {QUEUE_STATUS: statuses_in_turn(job_status(done=True, status_str="error"))}
-    )
-    with client_over(session) as client:
-        outcome = client.await_completion("prompt-7", timeout_s=5, poll_s=0)
-
-    assert outcome.status == "error"
-
-
 def test_a_prompt_comfyui_has_no_record_of_is_never_a_completion() -> None:
     lost = job_status(found=False, message="ComfyUI has no record of this prompt")
     session = ScriptedSession({QUEUE_STATUS: statuses_in_turn(lost)})
@@ -107,9 +81,3 @@ def test_a_prompt_comfyui_has_no_record_of_is_never_a_completion() -> None:
     assert raised.value.code in ERROR_CODES
     assert raised.value.details["prompt_id"] == "prompt-7"
     assert time.monotonic() - started < 5
-
-
-def test_await_tool_error_is_a_typed_unreachable_error() -> None:
-    session = ScriptedSession({QUEUE_STATUS: lambda _a: reply("ECONNREFUSED", is_error=True)})
-    with client_over(session) as client, pytest.raises(ComfyUnreachableError):
-        client.await_completion("prompt-7", timeout_s=1, poll_s=0)

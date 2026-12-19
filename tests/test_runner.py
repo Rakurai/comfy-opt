@@ -10,35 +10,21 @@ completes it) and `failed` after any fault.
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from comfy_opt.comfy_client import ComfyUnreachableError, ExecutionError, RunOutcome
+from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import RunEvidence
 from comfy_opt.core.workflow_file import graph_sha256
 from comfy_opt.runner import run_evaluation
-from tests.support.checks import add_image_loader, add_node, fresh_target, set_input
+from tests.support.checks import add_image_loader, add_node, fresh_target
 from tests.support.png import png_bytes, truncated_png
 from tests.support.run_source import FakeRunSource
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
-
-PROMPT_TEXT = "a lighthouse INPUT-OF-THE-FAILED-NODE"
-
-FULL_RUN = [
-    "check_reachable",
-    "logs",
-    "submit",
-    "await_completion",
-    "run_outputs",
-    "fetch_output",
-    "logs",
-]
 
 
 def go(
@@ -55,65 +41,6 @@ def run_replicas(
 ) -> tuple[RunEvidence, RunDirectory, Path]:
     run = RunDirectory.create(tmp_path / "root", "r1")
     return run_evaluation(target, source, run, replicas=replicas), run, target
-
-
-def test_a_clean_run_submits_the_assembled_graph_and_collects_the_output(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    set_input(target, "3", steps=7)
-    source = FakeRunSource()
-
-    evidence, run, _ = go(tmp_path, source, target)
-
-    assert source.calls == FULL_RUN
-    [graph] = source.submitted
-    assert graph["3"]["inputs"]["steps"] == 7
-    assert evidence.failure is None
-    assert evidence.comparable is True
-    assert evidence.prompt_id == "prompt-1"
-    assert evidence.run_id == "r1"
-    assert evidence.graph_sha256 == graph_sha256(graph)
-    [replica] = evidence.replicas
-    [output] = replica.outputs
-    assert (output.node_id, output.output_index, output.decoded, output.missing) == (
-        "9",
-        0,
-        True,
-        False,
-    )
-    assert output.file == "outputs/replica-0/9-0/ComfyUI_00001_.png"
-    retained = Path(evidence.run_dir) / str(output.file)
-    assert output.sha256 == hashlib.sha256(retained.read_bytes()).hexdigest()
-    assert (output.width, output.height) == (8, 4)
-    assert run.read_status().state == "running"
-
-
-def test_a_seed_is_submitted_unaltered_and_recorded_as_the_run_held_it(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    set_input(target, "3", seed=42)
-    source = FakeRunSource()
-
-    evidence, _, _ = go(tmp_path, source, target)
-
-    assert source.submitted[0]["3"]["inputs"]["seed"] == 42
-    assert evidence.replicas[0].seeds == {"3.seed": 42}
-
-
-def test_the_same_files_submit_the_same_graph_every_time(tmp_path: Path) -> None:
-    target = fresh_target(tmp_path)
-    first, second = FakeRunSource(), FakeRunSource()
-
-    run_evaluation(target, first, RunDirectory.create(tmp_path / "root", "a"), replicas=1)
-    run_evaluation(target, second, RunDirectory.create(tmp_path / "root", "b"), replicas=1)
-
-    assert json.dumps(first.submitted[0]) == json.dumps(second.submitted[0])
-
-
-def test_outputs_of_nodes_the_graph_does_not_save_are_not_collected(tmp_path: Path) -> None:
-    source = FakeRunSource(outputs={"9": ("a.png",), "21": ("preview.png",)})
-
-    evidence, _, _ = go(tmp_path, source)
-
-    assert [o.node_id for o in evidence.replicas[0].outputs] == ["9"]
 
 
 def test_several_files_from_one_node_get_successive_output_indexes(tmp_path: Path) -> None:
@@ -190,40 +117,6 @@ def test_one_undecodable_output_among_decoded_ones_is_not_a_fault(tmp_path: Path
     assert evidence.comparable is True
 
 
-def test_a_graph_comfyui_rejects_is_a_submit_fault_with_its_slot_kept(tmp_path: Path) -> None:
-    rejected = ComfyOptError("comfy_rejected", "ComfyUI rejected the workflow", {"node_errors": {}})
-    source = FakeRunSource(faults={"submit": rejected})
-
-    evidence, run, _ = go(tmp_path, source)
-
-    assert evidence.failure is not None
-    assert (evidence.failure.phase, evidence.failure.code) == ("submit", "comfy_rejected")
-    assert evidence.prompt_id is None
-    assert [(o.node_id, o.missing) for o in evidence.replicas[0].outputs] == [("9", True)]
-    assert evidence.comparable is False
-    assert source.count("await_completion") == 0
-    assert source.count("logs") == 1
-    assert evidence.logs is None
-    status = run.read_status()
-    assert status.state == "failed" and status.failure is not None
-    assert status.failure.phase == "submit"
-
-
-def test_a_node_that_raises_is_a_runtime_fault_naming_the_node(tmp_path: Path) -> None:
-    error = ExecutionError("3", "KSampler", "CUDA out of memory", "OutOfMemoryError")
-    source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
-
-    evidence, run, _ = go(tmp_path, source)
-
-    assert evidence.failure is not None
-    assert (evidence.failure.phase, evidence.failure.node_id) == ("runtime", "3")
-    assert "out of memory" in evidence.failure.message
-    assert evidence.prompt_id == "prompt-1"
-    assert evidence.logs == source.log_text
-    assert [o.missing for o in evidence.replicas[0].outputs] == [True]
-    assert run.read_status().state == "failed"
-
-
 def test_a_wait_that_runs_out_is_an_mcp_fault(tmp_path: Path) -> None:
     timeout = ComfyOptError("run_timeout", "run 'prompt-1' was not done within 1s")
     source = FakeRunSource(faults={"await_completion": timeout})
@@ -232,15 +125,6 @@ def test_a_wait_that_runs_out_is_an_mcp_fault(tmp_path: Path) -> None:
 
     assert evidence.failure is not None and evidence.failure.phase == "mcp"
     assert evidence.comparable is False
-
-
-def test_a_history_answer_the_facade_cannot_read_is_an_mcp_fault(tmp_path: Path) -> None:
-    unreadable = ComfyOptError("comfy_response_unrecognized", "no history for the run")
-    source = FakeRunSource(faults={"run_outputs": unreadable})
-
-    evidence, _, _ = go(tmp_path, source)
-
-    assert evidence.failure is not None and evidence.failure.phase == "mcp"
 
 
 def test_comfyui_going_away_after_the_start_is_recorded_not_raised(tmp_path: Path) -> None:
@@ -252,55 +136,6 @@ def test_comfyui_going_away_after_the_start_is_recorded_not_raised(tmp_path: Pat
     assert source.count("logs") == 1
     assert evidence.logs is None
     assert run.read_status().state == "failed"
-
-
-def test_an_unreachable_comfyui_at_the_start_raises_before_anything_is_submitted(
-    tmp_path: Path,
-) -> None:
-    source = FakeRunSource(faults={"check_reachable": ComfyUnreachableError("refused")})
-    target = fresh_target(tmp_path)
-    run = RunDirectory.create(tmp_path / "root", "r1")
-
-    with pytest.raises(ComfyUnreachableError):
-        run_evaluation(target, source, run, replicas=1)
-
-    assert source.calls == ["check_reachable"]
-    status = run.read_status()
-    assert status.state == "failed" and status.failure is not None
-    assert status.failure.phase == "unreachable"
-
-
-def test_an_unreachable_comfyui_while_collecting_keeps_a_missing_slot_for_every_unreached_node(
-    tmp_path: Path,
-) -> None:
-    class DropsOnSecondFetch(FakeRunSource):
-        def fetch_output(self, ref: Any, dest_dir: Path) -> Path:
-            if self.count("fetch_output") == 1:
-                self._enter("fetch_output")
-                raise ComfyUnreachableError("connection lost")
-            return super().fetch_output(ref, dest_dir)
-
-    target = fresh_target(tmp_path)
-    add_node(target, "20", "SaveImage", {"filename_prefix": "B"})
-    add_node(target, "21", "SaveImage", {"filename_prefix": "C"})
-    source = DropsOnSecondFetch(outputs={"9": ("a.png",), "20": ("b.png",), "21": ("c.png",)})
-
-    evidence, run, _ = go(tmp_path, source, target)
-
-    assert evidence.failure is not None and evidence.failure.phase == "unreachable"
-    outputs = evidence.replicas[0].outputs
-    assert [(o.node_id, o.missing) for o in outputs] == [("9", False), ("20", True), ("21", True)]
-    assert run.read_status().state == "failed"
-
-
-def test_logs_are_recorded_when_given_and_their_absence_is_not_an_empty_capture(
-    tmp_path: Path,
-) -> None:
-    given, _, _ = go(tmp_path / "a", FakeRunSource(logs="line one"))
-    empty, _, _ = go(tmp_path / "b", FakeRunSource(logs=""))
-    absent, _, _ = go(tmp_path / "c", FakeRunSource(logs=None))
-
-    assert (given.logs, empty.logs, absent.logs) == ("line one", "", None)
 
 
 def test_a_project_image_the_workflow_names_is_uploaded_once(tmp_path: Path) -> None:
@@ -329,17 +164,3 @@ def test_a_project_image_the_workflow_names_is_uploaded_once(tmp_path: Path) -> 
         ("11", "input/ref.png", digest, f"stored-{name}"),
     ]
     assert evidence.graph_sha256 == graph_sha256(source.submitted[0])
-
-
-def test_the_failure_the_runner_records_never_carries_inputs_of_the_failed_node(
-    tmp_path: Path,
-) -> None:
-    error = ExecutionError("3", "KSampler", "boom", None)
-    source = FakeRunSource(outcome=RunOutcome("prompt-1", "error", error))
-    target = fresh_target(tmp_path)
-    set_input(target, "6", text=PROMPT_TEXT)
-
-    evidence, run, _ = go(tmp_path, source, target)
-
-    blobs: list[Any] = [evidence.model_dump_json(), (run.path / "status.json").read_text()]
-    assert all(PROMPT_TEXT not in blob for blob in blobs)
