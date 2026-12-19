@@ -20,8 +20,9 @@ from clo.core.directed import discover
 from typer.testing import CliRunner
 
 import comfy_opt.adapter
-from tests.support.execution import Driver, Ids, Interrupted, ScriptedComfy
+from tests.support.execution import Driver, Ids, Interrupted, ScriptedComfy, Seen
 from tests.support.fakes import Connector
+from tests.support.png import png_bytes
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
@@ -144,25 +145,58 @@ def test_a_listing_with_fewer_images_keeps_every_known_slot_and_proves_nothing(
     assert service.enqueue_calls == 1
 
 
+def test_an_image_changed_before_recovery_is_left_untouched_and_never_shown_as_verified(
+    tmp_path: Path,
+) -> None:
+    driver = interrupted_second_job(tmp_path, distinct_fetches=True)
+    (png,) = driver.store.rglob("*.png")
+    changed = png_bytes(8, 4, (200, 0, 0))
+    png.write_bytes(changed)  # someone replaced the retained image after it was recorded
+
+    recovered = driver.recover()
+
+    seen = driver.reopen()
+    assert recovered.state != "completed" and seen.state != "completed"
+    assert png.read_bytes() == changed  # recovery did not put its own bytes over it
+    assert png not in {p for p, _ in verified(driver)}
+    assert seen.slots[0].status != "verified"
+    assert driver.service.enqueue_calls == 2
+
+
 # Recovery that overlaps or is itself interrupted leaves one whole, settled record
 
 
-def test_two_overlapping_recoveries_settle_one_record_and_never_overwrite_its_bytes(
+def images(driver: Driver) -> dict[Path, bytes]:
+    return {p: p.read_bytes() for p in driver.store.rglob("*.png")}
+
+
+def test_two_overlapping_recoveries_settle_one_attempt_and_never_overwrite_its_bytes(
     tmp_path: Path,
 ) -> None:
     service = ScriptedComfy(die_on_first_await=True, distinct_fetches=True)
     driver = Driver(tmp_path, service)
     driver.run()
     ids = driver.last
-    during = []
-    service.on_fetch = lambda: during.append(driver.recover(ids))  # another process settles
+    during: list[tuple[Seen, dict[Path, bytes]]] = []
+
+    def another_process_recovers() -> None:
+        done = driver.recover(ids)
+        during.append((done, images(driver)))
+
+    service.on_fetch = another_process_recovers
 
     recovered = driver.recover(ids)
 
     seen = driver.reopen(ids)
-    assert [d.state for d in during] == ["completed"]
     assert recovered.state == seen.state == "completed"
-    assert [s.status for s in seen.slots] == ["verified"]  # the later fetch replaced nothing
+    [(overlapping, then)] = during
+    assert overlapping.state in {"completed", "uncertain", "refused"}  # one may wait or decline
+    assert [s.status for s in seen.slots] == ["verified"]
+    assert len(images(driver)) == 1
+    if overlapping.state == "completed":  # what it settled stands: the later fetch replaced nothing
+        assert images(driver) == then
+    [settled] = discover(driver.target)
+    assert settled.outcome == "succeeded"
     assert service.enqueue_calls == 1
 
 
@@ -297,7 +331,9 @@ def test_a_known_failure_beside_an_interrupted_job_is_uncertain_until_recovery_s
     slots = {s.replica: s for s in driver.reopen().slots}
     assert (slots[0].status, slots[1].status) == ("gap", "verified")
     failures = {o["replica"]: o["failure"] for o in done.outputs}
-    assert "out of memory" in str(failures[0]) and failures[1] is None
+    assert isinstance(failures[0], str) and failures[0].strip() and failures[1] is None
+    held = driver.reopen()  # the actionable detail is the retained evidence's, not the summary's
+    assert any("out of memory" in m for m in (held.failure, *held.failures) if m)
 
 
 def test_a_batch_with_any_job_still_unknown_stays_uncertain(tmp_path: Path) -> None:

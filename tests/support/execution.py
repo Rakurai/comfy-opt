@@ -357,6 +357,8 @@ class Seen:
     """Each replica's realized seeds, as the retained leaf records them."""
     outputs: tuple[dict[str, Any], ...] = ()
     """Each slot the engine recorded for the attempt, with the platform's explanation of a gap."""
+    failures: tuple[str | None, ...] = ()
+    """Each replica's own fault message as the retained leaf records it, `None` for none."""
     graph_sha256: str | None = None
     failure: str | None = None
     slots: tuple[SlotSeen, ...] = ()
@@ -518,7 +520,8 @@ class Driver:
         evidence = found.evidence
         accepted = [r.prompt_id for r in found.receipts if r.state == "accepted"]
         states: dict[str, State] = {
-            "succeeded": "completed", "failed": "failed", "uncertain": "uncertain",
+            "succeeded": "completed", "partial": "partial", "failed": "failed",
+            "uncertain": "uncertain",
         }  # fmt: skip
         return Seen(
             state=states[found.state],
@@ -528,6 +531,10 @@ class Driver:
             prompt_id=accepted[0] if accepted else None,
             receipts=tuple((r.replica, r.prompt_id, r.state) for r in found.receipts),
             seeds=tuple(r.seeds for r in sorted(evidence.replicas, key=lambda r: r.index)),
+            failures=tuple(
+                None if r.failure is None else r.failure.message
+                for r in sorted(evidence.replicas, key=lambda r: r.index)
+            ),
             graph_sha256=evidence.graph_sha256,
             failure=found.failure,
             slots=tuple(
