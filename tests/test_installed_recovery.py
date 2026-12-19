@@ -20,6 +20,7 @@ from clo.core.directed import discover
 from typer.testing import CliRunner
 
 import comfy_opt.adapter
+from comfy_opt.comfy_client import OutputRef
 from tests.support.execution import Driver, Ids, Interrupted, ScriptedComfy, Seen
 from tests.support.fakes import Connector
 from tests.support.png import png_bytes
@@ -365,3 +366,75 @@ def test_two_replicas_submitted_with_the_second_rejected_settle_as_a_partial_bat
     failures = {o["replica"]: o["failure"] for o in ran.outputs}
     assert failures[0] is None and failures[1]
     assert service.enqueue_calls == 2 and service.submissions == 1
+
+
+# What the platform kept before the process died, whatever step it died in
+
+
+class DiesInSecondFetch(ScriptedComfy):
+    """The process ends as the second image of the job is being fetched."""
+
+    dies = True
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        if self.fetches == 1 and self.dies:
+            self.dies = False
+            raise Interrupted
+        return super().fetch_output(ref, dest_dir)
+
+
+def test_an_image_kept_before_the_process_died_fetching_the_next_is_the_evidence_recovery_keeps(
+    tmp_path: Path,
+) -> None:
+    service = DiesInSecondFetch(distinct_fetches=True)
+    driver = Driver(tmp_path, service, savers=2)
+    assert driver.run().state == "interrupted"
+    [(path, sha256)] = verified(driver)
+    assert path is not None
+    kept = path.read_bytes()
+    asked = list(service.queries)
+    held = driver.reopen()
+    assert held.state == "uncertain" and [s.status for s in held.slots].count("gap") == 1
+    assert service.queries == asked
+
+    recovered = driver.recover()
+
+    seen = driver.reopen()
+    assert recovered.state == seen.state == "completed"
+    assert [s.status for s in seen.slots] == ["verified", "verified"]
+    assert (path, sha256) in verified(driver) and path.read_bytes() == kept
+    assert service.enqueue_calls == 1 and service.submissions == 1
+
+
+def test_an_acknowledgement_that_never_arrived_stays_uncertain_and_asks_the_server_nothing(
+    tmp_path: Path,
+) -> None:
+    service = ScriptedComfy(enqueue=("lose_acknowledgement",))
+    driver = Driver(tmp_path, service)
+    assert driver.run().state == "uncertain"
+    before, files = list(service.queries), snapshot(driver)
+
+    recovered = driver.recover()
+
+    assert recovered.state == "uncertain"
+    assert recovered.receipts == ((0, None, "unknown"),)
+    assert service.queries == before  # a job that was never acknowledged is not looked up
+    assert service.enqueue_calls == 1 and service.submissions == 1  # and never sent again
+    assert snapshot(driver) == files
+
+
+def test_a_fresh_authorized_attempt_after_a_recovery_keeps_its_own_identity_and_leaf(
+    tmp_path: Path,
+) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(die_on_first_await=True))
+    driver.run()
+    first = driver.last
+    assert driver.recover(first).state == "completed"
+    settled = snapshot(driver)
+
+    second = driver.run("op-2")
+
+    assert second.state == "completed"
+    assert (second.iteration_id, second.attempt_id) != (first.iteration_id, first.attempt_id)
+    assert driver.service.enqueue_calls == 2  # the second operation was its own submission
+    assert {p: b for p, b in snapshot(driver).items() if p in settled} == settled

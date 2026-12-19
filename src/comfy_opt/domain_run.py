@@ -21,9 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from comfy_opt.core.assembler import expected_outputs
 from comfy_opt.core.locations import node_location
-from comfy_opt.core.run_record import Receipt, RunEvidence
+from comfy_opt.core.run_record import UNFINISHED_CODE, Receipt, RunEvidence
 from comfy_opt.core.seeds import SeedPlan
 from comfy_opt.domain_prepare import Plan, SeedPolicy
 
@@ -128,23 +127,26 @@ def seed_refusal(plan: SeedPlan, approved: Approved) -> str | None:
 
 
 def report(
-    plan: Plan,
     evidence: RunEvidence,
     receipts: tuple[Receipt, ...],
     *,
+    replicas: int,
+    expected: tuple[str, ...],
+    settings: Mapping[str, Any],
+    seed: SeedPolicy,
     run_dir: Path,
     root: Path,
 ) -> Report:
-    """How the execution ended. `root` is what reported paths are relative to: the project for an
-    assigned leaf, the run directory for a standalone run."""
+    """How the execution ended, for `replicas` replicas each filling the `expected` saver nodes
+    under the `settings` and `seed` policy it ran with. `root` is what reported paths are
+    relative to: the project for an assigned leaf, the run directory for a standalone run."""
     kinds: dict[str, ReceiptKind] = {
         "accepted": "accepted", "rejected": "rejected", "intent": "unknown", "unknown": "unknown",
     }  # fmt: skip
-    expected = tuple(expected_outputs(plan.staged.graph))
     by_replica = {replica.index: replica for replica in evidence.replicas}
     outputs: list[Slot] = []
     seeds: list[Seed] = []
-    for index in range(plan.replicas):
+    for index in range(replicas):
         replica = by_replica.get(index)
         if replica is None:
             outputs.extend(Slot(f"{node_location(node)}-0", index, None) for node in expected)
@@ -155,9 +157,9 @@ def report(
             slot = f"{node_location(output.node_id)}-{output.output_index}"
             outputs.append(Slot(slot, index, None if kept is None else _relative(kept, root)))
     return Report(
-        outcome=outcome_of(plan.replicas, evidence, receipts),
-        settings=dict(plan.settings),
-        seed=dict(plan.seed),
+        outcome=outcome_of(replicas, evidence, receipts),
+        settings=dict(settings),
+        seed=dict(seed),
         receipts=tuple((r.replica, r.prompt_id, kinds[r.state]) for r in receipts),
         seeds=tuple(seeds),
         outputs=tuple(outputs),
@@ -174,8 +176,10 @@ def outcome_of(replicas: int, evidence: RunEvidence, receipts: tuple[Receipt, ..
            for r in receipts):  # fmt: skip
         return "uncertain"
     failure = evidence.failure
-    if failure is not None and failure.phase in ("unreachable", "mcp"):
-        return "uncertain"
+    if failure is not None and (
+        failure.phase in ("unreachable", "mcp") or failure.code == UNFINISHED_CODE
+    ):
+        return "uncertain"  # a journal that never settled is not a verdict
     kept = {r.index: r for r in evidence.replicas}
     whole = (
         failure is None

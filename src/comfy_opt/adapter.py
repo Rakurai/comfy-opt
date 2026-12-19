@@ -43,6 +43,7 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 
 from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
+from comfy_opt.core.assembler import expected_outputs
 from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
@@ -55,14 +56,21 @@ from comfy_opt.core.released_feedback import (
 )
 from comfy_opt.core.result_mapping import map_evaluation, replica_count
 from comfy_opt.core.run_files import STATUS_FILE, RunDirectory
-from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
+from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence, RunState
 from comfy_opt.core.scaffold_check import check_scaffold
 from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.domain_prepare import Plan, Problem, plan_candidate, write_request
 from comfy_opt.domain_run import Approved, Report, refusal, report, seed_refusal
 from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.proposal_check import GUIDANCE, proposal_objections
-from comfy_opt.runner import REFUSED, ReplicaSettings, RunSource, run_staged
+from comfy_opt.runner import (
+    REFUSED,
+    RecoveryRefused,
+    ReplicaSettings,
+    RunSource,
+    recover_staged,
+    run_staged,
+)
 from comfy_opt.standalone_run import claim_standalone_run, output_root, select_analyst
 
 _LOG = logging.getLogger(__name__)
@@ -202,7 +210,16 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         if not executed.receipts and failure is not None and failure.phase == "unreachable":
             raise ComfyUnreachableError(failure.message)  # nothing was submitted: halt, no verdict
         root = run_dir.path if standalone else project
-        account = report(plan, evidence, executed.receipts, run_dir=run_dir.path, root=root)
+        account = report(
+            evidence,
+            executed.receipts,
+            replicas=plan.replicas,
+            expected=tuple(expected_outputs(plan.staged.graph)),
+            settings=plan.settings,
+            seed=plan.seed,
+            run_dir=run_dir.path,
+            root=root,
+        )
         if account.outcome == "succeeded" and not standalone:
             # Settled before the engine digests the directory: a later measurement must not
             # rewrite a file the execution already advertised as its evidence. A standalone run
@@ -216,6 +233,45 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             stderr=None,
             artifacts=evidence.to_artifacts(),
             execution=_facts(account, run_dir.path.resolve() if standalone else None),
+        )
+
+    def recover(self, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
+        """Resume the attempt `config` names from its own journal and ask the server only about
+        the jobs it acknowledged. Nothing is rendered, uploaded or submitted, and no approval is
+        made again: the execution, its leaf and what was approved are the original's. An attempt
+        whose journal, retained bytes or job cannot be established is refused and left as it was;
+        a lookup that cannot finish reports what it retained and stays uncertain."""
+        context, leaf, project = config.domain, config.output_dir, config.project_dir
+        if context is None or leaf is None or project is None:
+            raise PlatformFailure("the recovery carries no approval, output location or project")
+        platform = PlatformConfig.model_validate(manifest.platform_config or {})
+        url = _url(platform, config.env)
+        run_dir = RunDirectory.open(leaf, _execution_identity(config))
+        try:
+            executed = recover_staged(
+                lambda: self._connect(url), run_dir, timeout_s=float(platform.run_timeout_s)
+            )
+        except RecoveryRefused as refused:
+            code = f" ({safe_code(refused.code)})" if refused.code else ""
+            raise PlatformFailure(f"{refused}{code}") from None
+        evidence = executed.evidence
+        account = report(
+            evidence,
+            executed.receipts,
+            replicas=executed.replicas,
+            expected=executed.expected,
+            settings=context.settings,
+            seed=context.seed,
+            run_dir=leaf,
+            root=project,
+        )
+        _settle_status(run_dir, account, evidence)
+        return RunnerOutput(
+            exit_code=0 if evidence.failure is None else 1,
+            stdout=evidence.logs,
+            stderr=None,
+            artifacts=evidence.to_artifacts(),
+            execution=_facts(account, None),
         )
 
     def apply_request(self, request: dict[str, object], candidate_dir: Path) -> list[Blocker]:
@@ -305,6 +361,20 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         """The failed run as phase, code and failed node with a fixed sentence. The recorded
         message and the log capture stay in the run's local records and are never released."""
         return describe_failure(_evidence(output).failure)
+
+
+def _settle_status(run_dir: RunDirectory, account: Report, evidence: RunEvidence) -> None:
+    """The status a recovered attempt ends with, written before the engine digests the
+    directory and only when it differs: a settled status is never rewritten. An attempt that is
+    still uncertain keeps the status it had."""
+    if account.outcome == "succeeded":
+        state: RunState = "complete"
+    elif account.outcome == "failed" and evidence.failure is not None:
+        state = "failed"
+    else:
+        return
+    if run_dir.read_status().state != state:
+        run_dir.write_status(state, evidence.failure)
 
 
 def _preparation(plan: Plan) -> DomainPreparation:

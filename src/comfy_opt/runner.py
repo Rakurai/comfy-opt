@@ -6,14 +6,20 @@ Emits raw evidence and interprets nothing. It never imports optimus; the adapter
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import hashlib
 import logging
+import os
 import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+
+from pydantic import ValidationError
 
 from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef, RunOutcome
 from comfy_opt.core.assembler import (
@@ -31,6 +37,7 @@ from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
 from comfy_opt.core.references import ReferencePlan, plan_references
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import (
+    UNFINISHED_CODE,
     ExecutionJournal,
     Failure,
     OutputEvidence,
@@ -70,6 +77,14 @@ class RunSource(Protocol):
     def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path: ...
 
     def logs(self, max_lines: int = ...) -> str | None: ...
+
+
+class OutputSource(Protocol):
+    """What collecting one job's outputs asks of the facade: the listing and the files."""
+
+    def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]: ...
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path: ...
 
 
 @dataclass(frozen=True)
@@ -113,6 +128,14 @@ class Executed:
 
     evidence: RunEvidence
     receipts: tuple[Receipt, ...]
+
+
+@dataclass(frozen=True)
+class Recovered(Executed):
+    """What `recover_staged` found, with the shape of the execution it resumed."""
+
+    replicas: int
+    expected: tuple[str, ...]
 
 
 def run_evaluation(
@@ -186,7 +209,7 @@ def run_staged(
         settings.run_identity,
         settings.count,
     )
-    journal = _Journal(run, plan.replica_count, tuple(expected_outputs(staged.graph)))
+    journal = _Journal(run, plan.replica_count, tuple(expected_outputs(staged.graph)), plan)
     reason = None if authorize is None else authorize(plan)
     if reason is not None:
         refusal = Failure(code=REFUSED, message=reason)
@@ -209,23 +232,95 @@ def run_staged(
     return Executed(evidence, journal.receipts)
 
 
-class _Journal:
-    """The execution's receipts, rewritten whole and atomically at each step."""
+UNFINISHED = Failure(
+    code=UNFINISHED_CODE, message="the execution ended before it recorded its evidence"
+)
 
-    def __init__(self, run: RunDirectory, replicas: int, expected: tuple[str, ...]) -> None:
+
+def is_unfinished(evidence: RunEvidence | None) -> bool:
+    """Whether `evidence` is an execution's progress so far rather than its settled account."""
+    return evidence is None or (
+        evidence.failure is not None and evidence.failure.code == UNFINISHED_CODE
+    )
+
+
+def unfinished_evidence(leaf: Path, journal: ExecutionJournal) -> RunEvidence:
+    """What an execution that ended before it wrote any evidence still shows: every slot a gap."""
+    empty = tuple(
+        ReplicaEvidence(
+            index=r.replica, seeds={}, outputs=missing_slots(list(journal.expected)),
+            graph_sha256=r.graph_sha256, prompt_id=r.prompt_id,
+        )
+        for r in journal.receipts
+    )  # fmt: skip
+    return RunEvidence(
+        run_id=journal.run_id,
+        run_dir=str(leaf),
+        graph_sha256=None,
+        prompt_id=None,
+        replicas=empty,
+        references=(),
+        failure=UNFINISHED,
+        logs=None,
+        execution=journal.execution,
+    )
+
+
+class _Journal:
+    """The execution's receipts and the evidence gathered so far, rewritten whole and atomically
+    at each step: a replica's seeds when its submission is intended, its job when acknowledged and
+    each output as it is retained, so a process that ends anywhere leaves what it had.
+
+    Another observer may settle the same attempt meanwhile. A write that finds the file changed
+    since this journal last saw it, and settled, adopts that account and writes nothing more."""
+
+    def __init__(
+        self,
+        run: RunDirectory,
+        replicas: int,
+        expected: tuple[str, ...],
+        plan: SeedPlan | None = None,
+    ) -> None:
         self._run = run
         self._replicas = replicas
         self._expected = expected
+        self._plan = plan
         self._receipts: list[Receipt] = []
+        self._tracked: dict[int, ReplicaEvidence] = {}
+        self._references: tuple[ReferenceRecord, ...] = ()
+        self._base: RunEvidence | None = None
+        self._seen: bytes | None = None
+        self.adopted: ExecutionJournal | None = None
+
+    @classmethod
+    def resume(
+        cls, run: RunDirectory, held: ExecutionJournal, evidence: RunEvidence, data: bytes
+    ) -> _Journal:
+        """The journal of an execution that already ran, as `data` (its file) holds it."""
+        journal = cls(run, held.replicas, held.expected)
+        journal._receipts = list(held.receipts)
+        journal._tracked = {r.index: r for r in evidence.replicas}
+        journal._references = evidence.references
+        journal._base = evidence
+        journal._seen = data
+        return journal
 
     @property
     def receipts(self) -> tuple[Receipt, ...]:
         return tuple(self._receipts)
 
-    def intend(self, replica: int, digest: str) -> None:
-        """Durable before the replica's one enqueue: a process that ends there left `intent`."""
+    def begin(self, references: Sequence[ReferenceRecord]) -> None:
+        self._references = tuple(references)
+
+    def intend(self, replica: int, digest: str, seeds: Mapping[str, int]) -> None:
+        """Durable before the replica's one enqueue: a process that ends there left `intent`, and
+        the seeds this replica was to realize."""
         self._receipts.append(Receipt(replica=replica, graph_sha256=digest, state="intent"))
-        self._write(None)
+        self._tracked[replica] = ReplicaEvidence(
+            index=replica, seeds=dict(seeds), outputs=missing_slots(list(self._expected)),
+            graph_sha256=digest,
+        )  # fmt: skip
+        self._write(self._progress())
 
     def settle(self, replica: int, state: ReceiptState, prompt_id: str | None = None) -> None:
         self._receipts = [
@@ -234,7 +329,10 @@ class _Journal:
             else r
             for r in self._receipts
         ]
-        self._write(None)
+        held = self._tracked.get(replica)
+        if held is not None and prompt_id is not None:
+            self._tracked[replica] = held.model_copy(update={"prompt_id": prompt_id})
+        self._write(self._progress())
 
     def complete(self, replica: int) -> None:
         """The server answered for the job: it ended, whatever came of it."""
@@ -242,23 +340,223 @@ class _Journal:
             r.model_copy(update={"completed": True}) if r.replica == replica else r
             for r in self._receipts
         ]
-        self._write(None)
+        self._write(self._progress())
+
+    def track(self, replica: ReplicaEvidence) -> None:
+        """Keep `replica` as the latest evidence of its index."""
+        self._tracked[replica.index] = replica
+        self._write(self._progress())
+
+    def progress(self, replica: int, outputs: tuple[OutputEvidence, ...]) -> None:
+        """The replica's outputs retained so far, durable before the next one is fetched."""
+        held = self._tracked.get(replica)
+        if held is not None:
+            self.track(held.model_copy(update={"outputs": outputs}))
 
     def finish(self, evidence: RunEvidence) -> None:
         self._write(evidence)
 
+    def _progress(self) -> RunEvidence | None:
+        if not self._tracked:
+            return None
+        base = self._base
+        replicas = [self._tracked[i] for i in sorted(self._tracked)]
+        if base is not None:
+            return base.model_copy(update={"replicas": tuple(replicas), "failure": UNFINISHED})
+        return _evidence(
+            self._run, references=list(self._references), failure=UNFINISHED, logs=None,
+            replicas=replicas, plan=self._plan,
+        )  # fmt: skip
+
     def _write(self, evidence: RunEvidence | None) -> None:
-        self._run.write_record(
-            JOURNAL_FILE,
-            ExecutionJournal(
-                run_id=self._run.run_id,
-                execution=self._run.execution,
-                replicas=self._replicas,
-                expected=self._expected,
-                receipts=tuple(self._receipts),
-                evidence=evidence,
-            ),
+        if self.adopted is not None:
+            return
+        path = self._run.path / JOURNAL_FILE
+        found = _read_bytes(path)
+        if found != self._seen and found is not None:
+            theirs = _parse(found)
+            if theirs is not None and not is_unfinished(theirs.evidence):
+                self.adopted = theirs  # settled by another observer meanwhile: it stands
+                return
+        record = ExecutionJournal(
+            run_id=self._run.run_id,
+            execution=self._run.execution,
+            replicas=self._replicas,
+            expected=self._expected,
+            receipts=tuple(self._receipts),
+            evidence=evidence,
         )
+        if self._seen is not None and (record.model_dump_json(indent=2).encode() == self._seen):
+            return  # nothing new to say
+        self._run.write_record(JOURNAL_FILE, record)
+        self._seen = _read_bytes(path)
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _parse(data: bytes) -> ExecutionJournal | None:
+    try:
+        return ExecutionJournal.model_validate_json(data)
+    except ValidationError:
+        return None
+
+
+class RecoveryRefused(Exception):  # noqa: N818 -- a refusal, not a fault: the record stays
+    """The job an attempt was acknowledged cannot be established from what the attempt kept and
+    what the server answers, so nothing may be concluded and nothing was changed. `code` names
+    the ComfyUI fault, when there was one."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+type OpenSource = Callable[[], AbstractContextManager[RunSource]]
+
+
+class _Lookup:
+    """The service of a recovery, opened on the first question and closed with the recovery. A
+    failed question about a job is a refusal, never a verdict; fetching keeps its own faults."""
+
+    def __init__(self, stack: contextlib.ExitStack, open_source: OpenSource) -> None:
+        self._stack = stack
+        self._open = open_source
+        self._source: RunSource | None = None
+
+    def _service(self) -> RunSource:
+        if self._source is None:
+            try:
+                self._source = self._stack.enter_context(self._open())
+            except ComfyOptError as error:
+                raise RecoveryRefused("the service could not be reached", error.code) from None
+        return self._source
+
+    def await_completion(self, prompt_id: str, *, timeout_s: float = 600.0) -> RunOutcome:
+        try:
+            return self._service().await_completion(prompt_id, timeout_s=timeout_s)
+        except ComfyOptError as error:
+            raise RecoveryRefused(f"job {prompt_id} could not be established", error.code) from None
+
+    def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]:
+        try:
+            return self._service().run_outputs(prompt_id)
+        except ComfyOptError as error:
+            raise RecoveryRefused(f"job {prompt_id} could not be listed", error.code) from None
+
+    def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        return self._service().fetch_output(ref, dest_dir)
+
+
+def read_journal(run: RunDirectory) -> tuple[ExecutionJournal, bytes]:
+    """The attempt's own journal and the bytes it was read from, or a refusal: one that is
+    missing, unreadable or belongs to another execution is no account of this one."""
+    data = _read_bytes(run.path / JOURNAL_FILE)
+    journal = None if data is None else _parse(data)
+    if journal is None or data is None:
+        raise RecoveryRefused("the attempt has no readable journal")
+    if journal.execution is None or journal.execution != run.execution:
+        raise RecoveryRefused("the journal belongs to another attempt")
+    return journal, data
+
+
+def intact(leaf: Path, output: OutputEvidence) -> bool:
+    """Whether the file an output records is still the one under the leaf, byte for byte."""
+    if output.file is None or output.missing:
+        return True
+    path = (leaf / output.file).resolve()
+    if output.sha256 is None or not path.is_relative_to(leaf.resolve()) or not path.is_file():
+        return False
+    return hashlib.sha256(path.read_bytes()).hexdigest() == output.sha256
+
+
+def _settled(receipt: Receipt, replica: ReplicaEvidence) -> bool:
+    """Whether the replica's job is known to have ended and everything it produced is kept, or it
+    failed outright: nothing is left to ask the server."""
+    kept = all(o.file is not None and not o.missing for o in replica.outputs)
+    return receipt.completed and (replica.failure is not None or kept)
+
+
+def recover_staged(
+    open_source: OpenSource,
+    run: RunDirectory,
+    *,
+    timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
+) -> Recovered:
+    """Resume an execution that ended before it settled, from what its own journal kept.
+
+    Only a job the server acknowledged to this execution is asked about: its end, then its output
+    list, then each output not yet retained. Nothing is rendered, uploaded or submitted, and no
+    receipt is invented: an intent or an enqueue of unknown outcome stays as it was. Evidence
+    already retained is kept as recorded and never fetched again; a retained file that is no
+    longer the bytes recorded refuses the recovery. Each output is journaled as it is retained.
+    A question about a job the server cannot answer refuses, leaving the journal untouched. A fault
+    while fetching leaves the evidence gathered so far and the attempt unfinished.
+    """
+    held, data = read_journal(run)
+    evidence = held.evidence or unfinished_evidence(run.path, held)
+    if not all(intact(run.path, o) for r in evidence.replicas for o in r.outputs):
+        raise RecoveryRefused("a retained output is no longer the bytes that were recorded")
+    journal = _Journal.resume(run, held, evidence, data)
+    expected = list(held.expected)
+    by_replica = {r.index: r for r in evidence.replicas}
+    unsure = any(r.state in ("intent", "unknown") for r in held.receipts)
+    carried = evidence.failure
+    fatal = carried if carried is not None and (carried.phase == "submit" or unsure) else None
+    if fatal is not None and fatal.code == UNFINISHED_CODE:
+        fatal = None
+    with contextlib.ExitStack() as stack:
+        lookup = _Lookup(stack, open_source)
+        for receipt in sorted(held.receipts, key=lambda r: r.replica):
+            if receipt.state != "accepted" or receipt.prompt_id is None:
+                continue
+            index, prompt_id = receipt.replica, receipt.prompt_id
+            replica = by_replica.get(index) or ReplicaEvidence(
+                index=index, seeds={}, outputs=missing_slots(expected),
+                graph_sha256=receipt.graph_sha256, prompt_id=prompt_id,
+            )  # fmt: skip
+            if _settled(receipt, replica):
+                continue
+            outcome = lookup.await_completion(prompt_id, timeout_s=timeout_s)
+            journal.complete(index)
+            outputs, failure, fatal_here = replica.outputs, outcome_failure(outcome), False
+            if failure is None:
+                outputs, failure, fatal_here = collect_outputs(
+                    lookup, run, index, prompt_id, expected, replica.outputs,
+                    on_progress=_progress_of(journal, index),
+                )  # fmt: skip
+            if fatal_here:
+                fatal, failure = failure, None
+            by_replica[index] = replica.model_copy(
+                update={"outputs": outputs, "failure": failure, "prompt_id": prompt_id}
+            )
+            journal.track(by_replica[index])
+            if fatal_here:
+                break
+    replicas = tuple(by_replica[i] for i in sorted(by_replica))
+    if fatal is None and replicas and not any(o.decoded for r in replicas for o in r.outputs):
+        fatal = replicas[0].failure
+    settled = evidence.model_copy(update={"replicas": replicas, "failure": fatal})
+    journal.finish(settled)
+    if journal.adopted is not None:
+        theirs = journal.adopted
+        return Recovered(theirs.evidence or settled, theirs.receipts, held.replicas, held.expected)
+    return Recovered(settled, journal.receipts, held.replicas, held.expected)
+
+
+def _progress_of(
+    journal: _Journal, replica: int
+) -> Callable[[tuple[OutputEvidence, ...]], None]:
+    """The journal's note of one replica's outputs as each is retained."""
+
+    def note(outputs: tuple[OutputEvidence, ...]) -> None:
+        journal.progress(replica, outputs)
+
+    return note
 
 
 def _since(started: float) -> float:
@@ -371,6 +669,7 @@ def _execute(
             replicas=[_unrun_replica(0, graph, plan.replicas[0])], plan=plan,
         )  # fmt: skip
     wired = wire_references(graph, uploaded)
+    journal.begin(references)
     before = _read_tail(source)
     replicas: list[ReplicaEvidence] = []
     first_prompt: str | None = None
@@ -379,7 +678,7 @@ def _execute(
     for index, seeds in enumerate(plan.replicas):
         replica_graph = _with_seeds(wired, seeds, plan.identities)
         digest = graph_sha256(replica_graph)
-        journal.intend(index, digest)
+        journal.intend(index, digest, seeds)
         try:
             prompt_id = source.submit(replica_graph)
         except ComfyOptError as error:
@@ -406,8 +705,9 @@ def _execute(
             failure, fatal_here = outcome_failure(outcome), False
             if failure is None:
                 outputs, failure, fatal_here = collect_outputs(
-                    source, run, index, prompt_id, expected
-                )
+                    source, run, index, prompt_id, expected,
+                    on_progress=_progress_of(journal, index),
+                )  # fmt: skip
         if fatal_here:
             fatal = failure
             failure = None
@@ -471,12 +771,13 @@ def _capture_logs(source: RunSource, run: RunDirectory, before: str | None) -> s
 
 
 def collect_outputs(
-    source: RunSource,
+    source: OutputSource,
     run: RunDirectory,
     replica: int,
     prompt_id: str,
     expected: list[str],
     retained: Sequence[OutputEvidence] = (),
+    on_progress: Callable[[tuple[OutputEvidence, ...]], None] | None = None,
 ) -> tuple[tuple[OutputEvidence, ...], Failure | None, bool]:
     """The replica's outputs, its failure, and whether that failure is run-level.
 
@@ -508,6 +809,8 @@ def collect_outputs(
             continue
         try:
             slots[(node_id, index)] = _retain(source, run, replica, ref, index)
+            if on_progress is not None:
+                on_progress(_in_order(slots, expected))
         except ComfyUnreachableError as error:
             for later_node, later_index, _ in listed:  # unreached outputs are explicit gaps
                 slots.setdefault(
@@ -547,9 +850,22 @@ def _in_order(
 
 
 def _retain(
-    source: RunSource, run: RunDirectory, replica: int, ref: OutputRef, index: int
+    source: OutputSource, run: RunDirectory, replica: int, ref: OutputRef, index: int
 ) -> OutputEvidence:
-    saved = source.fetch_output(ref, run.output_dir(replica, ref.node_id, index))
+    """Fetch one output and keep it under its slot. The file arrives whole in a staging directory
+    and is linked into place only when nothing is there: bytes already held for the slot stand,
+    whoever put them there, and are what the evidence describes."""
+    held = run.output_dir(replica, ref.node_id, index)
+    with tempfile.TemporaryDirectory(dir=run.path, prefix=".incoming-") as staging:
+        fetched = source.fetch_output(ref, Path(staging))
+        saved = held / fetched.name
+        try:
+            os.link(fetched, saved)
+        except FileExistsError:
+            if saved.is_symlink() or not saved.is_file():
+                raise ComfyOptError(
+                    "retained_conflict", f"{saved.name!r} is held by something that is not a file"
+                ) from None
     probe = probe_image(saved)
     return OutputEvidence(
         node_id=ref.node_id,

@@ -76,6 +76,10 @@ class Failure(_Record):
     node_id: str | None = None
 
 
+UNFINISHED_CODE = "unfinished"
+"""The code of the failure a journal's evidence carries until its execution settles it."""
+
+
 class ReferenceRecord(_Record):
     """One bound reference image: the slot it fed and the name ComfyUI stored it under."""
 

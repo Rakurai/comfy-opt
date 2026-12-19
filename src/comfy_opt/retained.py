@@ -28,7 +28,6 @@ from comfy_opt.core.run_files import MANIFEST_FILE, RunDirectory, validate_run_i
 from comfy_opt.core.run_record import (
     ExecutionIdentity,
     ExecutionJournal,
-    Failure,
     OutputEvidence,
     Receipt,
     ReplicaEvidence,
@@ -37,7 +36,7 @@ from comfy_opt.core.run_record import (
 )
 from comfy_opt.domain_run import Outcome, outcome_of
 from comfy_opt.evaluator import MediaCritic, evaluate_goal
-from comfy_opt.runner import JOURNAL_FILE, missing_slots
+from comfy_opt.runner import JOURNAL_FILE, missing_slots, unfinished_evidence
 
 OUTPUT_ROOT = ("clo", "output")
 """Where Optimus assigns leaves, under the original project."""
@@ -112,7 +111,7 @@ def read(
         raise RetainedError(
             f"The journal held for {operation_id}/{iteration_id}/{attempt_id} belongs to {named}."
         )
-    evidence = journal.evidence or _unfinished(leaf, journal)
+    evidence = journal.evidence or unfinished_evidence(leaf, journal)
     return Retained(
         state=outcome_of(journal.replicas, evidence, journal.receipts),
         leaf=leaf,
@@ -120,26 +119,6 @@ def read(
         receipts=journal.receipts,
         evidence=evidence,
         slots=_slots(project, leaf, journal, evidence),
-    )
-
-
-def _unfinished(leaf: Path, journal: ExecutionJournal) -> RunEvidence:
-    """The evidence of an execution that ended before it could write any: every slot a gap."""
-    empty = tuple(
-        ReplicaEvidence(index=r.replica, seeds={}, outputs=missing_slots(list(journal.expected)),
-                        graph_sha256=r.graph_sha256, prompt_id=r.prompt_id)
-        for r in journal.receipts
-    )  # fmt: skip
-    return RunEvidence(
-        run_id=journal.run_id,
-        run_dir=str(leaf),
-        graph_sha256=None,
-        prompt_id=None,
-        replicas=empty,
-        references=(),
-        failure=Failure(message="the execution ended before it recorded its evidence"),
-        logs=None,
-        execution=journal.execution,
     )
 
 
