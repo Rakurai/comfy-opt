@@ -2,9 +2,9 @@
 
 A proposal is the worktree's `workflow.json`; the parent is the same file at `HEAD`. A frozen
 input is compared by value between the two. When the parent has no workflow there is nothing to
-compare, so the freeze rule is skipped. Objections name the node and key, never a value, and a
-malformed file is reported by name with a fixed sentence. Pure of optimus: the adapter wraps the
-messages.
+compare, so the freeze rule is skipped. Objections name the node and key, never a value, except
+a catalog objection, which names the class or model file to correct. A malformed file is reported
+by name with a fixed sentence. Pure of optimus: the adapter wraps the messages.
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -25,20 +26,12 @@ from comfy_opt.core.project_images import missing_project_images
 from comfy_opt.core.workflow_file import WORKFLOW_FILE, parse_workflow, read_workflow
 from comfy_opt.core.workflow_format import ApiWorkflow
 
-GUIDANCE = (
-    f"The workflow is a ComfyUI graph kept as one file, `{WORKFLOW_FILE}`, in API format: node "
-    "IDs map to `{\"class_type\": ..., \"inputs\": {...}}`, and an input is a value or a "
-    "connection `[\"<node id>\", <output index>]`. If the file is missing, write the whole "
-    "workflow; if it exists, change only what the request needs. Edit only this file: "
-    "`goal.yaml` and `clo/policy.yaml` belong to the operator. Inputs frozen by the run's "
-    "policy must keep their value, wiring included. An image-loader node's `image` may be the "
-    "path of a file in this project, such as `input/photo.png`; the file is uploaded when the "
-    "workflow runs. Find the path with Glob and never invent one.\n"
-    "Seeds in the workflow are the seeds used: the same seeds render again with every change. "
-    "To give a different image, change the seed. Otherwise leave seeds alone, and never change "
-    "a seed to improve a score. Each proposal is checked before it is rendered, and an "
-    "objection names the node and key to correct."
-)
+
+def guidance() -> str:
+    """The builder's guidance, `skills/system/builder-guidance.md`."""
+    path = resources.files("comfy_opt") / "skills" / "system" / "builder-guidance.md"
+    return path.read_text(encoding="utf-8").strip()
+
 
 _UNSET = object()
 _UNCHECKABLE_PARENT = (
@@ -57,8 +50,13 @@ _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.:'\" ,/-]{1,200}")
 _Pair = tuple[str, str]
 
 
-def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | None) -> list[str]:
-    """Every objection to the worktree's workflow against its state at `HEAD`, in one list."""
+def proposal_objections(
+    worktree: Path,
+    platform_policy: Mapping[str, Any] | None,
+    catalog: Callable[[ApiWorkflow], list[str]] | None = None,
+) -> list[str]:
+    """Every objection to the worktree's workflow against its state at `HEAD`, in one list.
+    `catalog` adds the objections ComfyUI's own catalog gives a workflow that can be read."""
     try:
         frozen = _frozen(platform_policy)
     except ValidationError:
@@ -84,6 +82,8 @@ def proposal_objections(worktree: Path, platform_policy: Mapping[str, Any] | Non
             f"Input image of node {node_id} names a file under input/ that this project lacks; "
             "use a path found with Glob."
         )
+    if catalog is not None:
+        found.extend(catalog(graph))
     return found
 
 

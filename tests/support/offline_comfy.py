@@ -26,8 +26,7 @@ DIAGNOSTIC = "comfyui-mcp: connecting"
 
 class OfflineComfy(FakeRunSource):
     def __init__(self, models: InstalledModels, **script: Any) -> None:
-        super().__init__(**script)
-        self.models = models
+        super().__init__(models=models, **script)
         self.url = ""
 
     def check_reachable(self) -> None:
@@ -35,9 +34,6 @@ class OfflineComfy(FakeRunSource):
             self._enter("check_reachable")
             raise ComfyUnreachableError("connection refused")
         super().check_reachable()
-
-    def installed_models(self) -> InstalledModels:
-        return self.models
 
     def submit(self, graph: Mapping[str, Any]) -> str:
         installed = {name for names in self.models.by_type.values() for name in names}

@@ -20,6 +20,7 @@ def test_a_goal_file_loads_with_normalized_weights(tmp_path: Path) -> None:
 
     goal = load_goal(tmp_path)
 
+    assert goal is not None
     assert goal.axes[0].description == "Follows the prompt"
     assert [a.weight for a in goal.axes] == pytest.approx([0.75, 0.25])
 
@@ -35,8 +36,5 @@ def test_a_malformed_goal_fails_naming_its_file(tmp_path: Path, content: str) ->
     assert raised.value.details["file"] == GOAL
 
 
-def test_a_missing_goal_fails_with_its_own_code(tmp_path: Path) -> None:
-    with pytest.raises(ComfyOptError) as raised:
-        load_goal(tmp_path)
-
-    assert raised.value.code == "goal_not_found"
+def test_a_missing_goal_is_no_goal(tmp_path: Path) -> None:
+    assert load_goal(tmp_path) is None

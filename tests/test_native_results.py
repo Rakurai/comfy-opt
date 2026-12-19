@@ -52,7 +52,7 @@ def two_images(monkeypatch: pytest.MonkeyPatch) -> None:
 def evaluated(target: Path) -> tuple[dict[str, Any], dict[str, Any], Path]:
     result = evaluate(target)
     assert result.exit_code == 0, result.output
-    run_dir = target / "output" / "evaluations" / RUN_ID
+    run_dir = target / "clo" / "output" / "evaluations" / RUN_ID
     manifest = json.loads((run_dir / "manifest.json").read_text())
     return json.loads(result.stdout), manifest, run_dir
 

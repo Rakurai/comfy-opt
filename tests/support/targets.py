@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 from typer.testing import Result
 
+from comfy_opt.adapter import starting_manifest
 from tests.support.ui import FIXTURES
 
 
@@ -34,33 +35,16 @@ def starting_files(repo: Path, name: str) -> None:
     ignore rule for run output."""
     clo = repo / "clo"
     clo.mkdir(exist_ok=True)
-    manifest = {
-        "id": name,
-        "name": name,
-        "platform": "comfy-opt",
-        "secrets": {
-            "optional": ["COMFYUI_URL"],
-            "scaffold": ["COMFYUI_URL"],
-            "standalone_run_id": "COMFY_OPT_RUN_ID",
-        },
-        "surface": [
-            {
-                "id": "workflow",
-                "kind": "workflow",
-                "path": "workflow.json",
-                "directory": False,
-                "description": "API-format workflow",
-            }
-        ],
-    }
+    manifest = starting_manifest(name)
     policy = {
         "objective": {"primary_metric": "weighted_blend", "direction": "maximize"},
         "platform_policy": {"tuning": {"frozen": []}},
     }
-    (clo / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_json = manifest.model_dump_json(indent=2, exclude_none=True)
+    (clo / "manifest.json").write_text(manifest_json + "\n")
     (clo / "policy.yaml").write_text(yaml.safe_dump(policy, sort_keys=False))
     (repo / "goal.yaml").write_text(GOAL)
-    (repo / ".gitignore").write_text("output/\n")
+    (repo / ".gitignore").write_text("clo/output/\n")
 
 
 def t2i_project(tmp_path: Path) -> Path:

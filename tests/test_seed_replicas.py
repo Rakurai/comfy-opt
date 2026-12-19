@@ -48,7 +48,7 @@ def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def state_of(target: Path) -> dict[str, Any]:
     """The `status.json` of the one run the target holds."""
-    [run] = (target / "output" / "evaluations").iterdir()
+    [run] = (target / "clo" / "output" / "evaluations").iterdir()
     status: dict[str, Any] = json.loads((run / "status.json").read_text())
     return status
 

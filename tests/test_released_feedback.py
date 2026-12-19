@@ -51,7 +51,7 @@ def context(
 ) -> ExecutionConfig:
     experiment_dir = target / "clo" / "output" / "run-1" / "exp-1"
     return ExecutionConfig(
-        policy_path=tmp_path / "policy.yaml",
+        policy_path=target / "clo" / "policy.yaml",
         trace_dir=tmp_path / "traces",
         project_dir=target,
         run_id="run-1",

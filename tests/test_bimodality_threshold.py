@@ -73,7 +73,9 @@ def test_the_adapter_passes_the_manifest_threshold_to_the_evaluator(
         exit_code=0, stdout=evidence.logs, stderr=None, artifacts=evidence.to_artifacts()
     )
 
-    config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
+    config = ExecutionConfig(
+        policy_path=target / "clo" / "policy.yaml", trace_dir=tmp_path / "traces"
+    )
 
     result = make_adapter().evaluate(output, target, optimus_context(target).manifest, config)
 

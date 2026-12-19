@@ -23,7 +23,9 @@ from typing import Any
 
 from comfy_opt.comfy_client import OutputRef, RunOutcome
 from comfy_opt.core.catalog import NodeCatalog
+from comfy_opt.core.models import InstalledModels
 from tests.support.catalogs import t2i_catalog
+from tests.support.models import sd15_installed
 from tests.support.png import png_bytes
 
 LOG_BEFORE = (
@@ -47,6 +49,7 @@ class FakeRunSource:
         outputs_by_run: Sequence[Mapping[str, tuple[str, ...]]] | None = None,
         fault_at: Mapping[str, tuple[int, Exception]] | None = None,
         catalog: NodeCatalog | None = None,
+        models: InstalledModels | None = None,
     ) -> None:
         self.outputs = {"9": ("ComfyUI_00001_.png",)} if outputs is None else dict(outputs)
         self.file_bytes = dict(file_bytes or {})
@@ -59,6 +62,7 @@ class FakeRunSource:
         self.outputs_by_run = [dict(run) for run in outputs_by_run or []]
         self.fault_at = dict(fault_at or {})
         self.catalog = catalog if catalog is not None else t2i_catalog()
+        self.models = models if models is not None else sd15_installed()
         self.catalog_requests: list[frozenset[str]] = []
         self.calls: list[str] = []
         self.submitted: list[dict[str, Any]] = []
@@ -92,6 +96,9 @@ class FakeRunSource:
 
     def check_reachable(self) -> None:
         self._enter("check_reachable")
+
+    def installed_models(self) -> InstalledModels:
+        return self.models
 
     def upload_reference(self, source: Path, name: str) -> str:
         self._enter("upload_reference")

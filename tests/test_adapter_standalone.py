@@ -6,7 +6,8 @@ takes one the consumer supplies in `COMFY_OPT_RUN_ID`, which the manifest declar
 standalone runner), claims `<output_root>/evaluations/<id>`, and reports the id in the
 evaluation's `details`. A run that cannot execute ends in optimus's `PLATFORM_FAILED` or
 `RUN_FAILED` error, and the adapter's own message makes the cause clear. The output root is
-`platform_config.output_root` and defaults to the target's gitignored `output/`.
+`platform_config.output_root` and defaults to `clo/output`, which a started project excludes
+from Git.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ def test_clo_evaluate_scores_the_target_once_and_leaves_status_and_manifest(
     }
     assert evaluation["evaluator_version"] == "pipeline-1"
     assert evaluation["details"]["run_id"] == "consumer-1"
-    run_dir = target / "output" / "evaluations" / "consumer-1"
+    run_dir = target / "clo" / "output" / "evaluations" / "consumer-1"
     assert evaluation["details"]["run_dir"] == str(run_dir)
     status = json.loads((run_dir / "status.json").read_text())
     assert (status["layout_version"], status["run_id"], status["state"]) == (
@@ -86,7 +87,7 @@ def test_a_run_with_no_supplied_id_mints_one_and_names_it_in_the_result(
 
     ids = [json.loads(r.stdout)["details"]["run_id"] for r in (first, second)]
     assert ids[0] != ids[1]
-    assert [p.name for p in runs(target / "output")] == sorted(ids)
+    assert [p.name for p in runs(target / "clo" / "output")] == sorted(ids)
 
 
 def test_a_reused_id_is_refused_the_second_time_and_the_first_run_is_untouched(
@@ -96,7 +97,7 @@ def test_a_reused_id_is_refused_the_second_time_and_the_first_run_is_untouched(
     source = FakeRunSource()
     use(monkeypatch, source)
     assert evaluate(target).exit_code == 0
-    run_dir = target / "output" / "evaluations" / "once"
+    run_dir = target / "clo" / "output" / "evaluations" / "once"
     before = {p.name: p.read_bytes() for p in run_dir.iterdir() if p.is_file()}
 
     again = evaluate(target)
@@ -122,7 +123,7 @@ def test_a_malformed_supplied_id_is_refused_before_anything_is_written(
     error = json.loads(result.stderr)
     assert error["code"] == "PLATFORM_FAILED"
     assert "run id" in error["message"].lower() and "../escape" in error["message"]
-    assert not (target / "output").exists()
+    assert not (target / "clo" / "output").exists()
     assert source.calls == []
 
 
@@ -137,7 +138,7 @@ def test_a_graph_comfyui_rejects_ends_failed_with_the_phase_and_retains_no_image
 
     assert result.exit_code == 1
     assert json.loads(result.stderr)["code"] == "RUN_FAILED"
-    run_dir = target / "output" / "evaluations" / "rejected"
+    run_dir = target / "clo" / "output" / "evaluations" / "rejected"
     status = json.loads((run_dir / "status.json").read_text())
     assert status["state"] == "failed"
     assert status["failure"]["phase"] == "submit"
@@ -158,7 +159,8 @@ def test_an_unreachable_comfyui_fails_the_run_before_submission_with_a_clear_err
     assert error["code"] == "PLATFORM_FAILED"
     assert "unreachable" in error["message"].lower() and "localhost:8188" in error["message"]
     assert source.submitted == []
-    status = json.loads((target / "output" / "evaluations" / "down" / "status.json").read_text())
+    down = target / "clo" / "output" / "evaluations" / "down"
+    status = json.loads((down / "status.json").read_text())
     assert status["state"] == "failed"
     assert status["failure"]["phase"] == "unreachable"
 
@@ -177,7 +179,7 @@ def test_the_output_root_is_configurable_relative_to_the_target_or_absolute(
 
     assert (target / "results" / "evaluations" / "a" / "status.json").is_file()
     assert (absolute / "evaluations" / "b" / "status.json").is_file()
-    assert not (target / "output").exists()
+    assert not (target / "clo" / "output").exists()
 
 
 def test_the_run_timeout_comes_from_platform_config_with_a_default(
@@ -248,7 +250,9 @@ def test_the_runner_output_is_strings_with_the_logs_on_stdout_and_exit_code_by_f
     bad_source = FakeRunSource(
         logs=None, faults={"submit": ComfyOptError("comfy_rejected", "rejected")}
     )
-    config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
+    config = ExecutionConfig(
+        policy_path=target / "clo" / "policy.yaml", trace_dir=tmp_path / "traces"
+    )
     manifest = optimus_context(target).manifest
     outputs = []
     for source in (ok_source, bad_source):
@@ -268,7 +272,9 @@ def test_comparable_output_is_the_runner_evidence_and_nothing_else(
 ) -> None:
     from clo.models.evaluation import ExecutionConfig, RunnerOutput
 
-    config = ExecutionConfig(policy_path=tmp_path / "p.yaml", trace_dir=tmp_path / "traces")
+    config = ExecutionConfig(
+        policy_path=target / "clo" / "policy.yaml", trace_dir=tmp_path / "traces"
+    )
     manifest = optimus_context(target).manifest
     good = make_adapter(ModelConnector(FakeRunSource())).run(target, manifest, config)
     rejected = make_adapter(

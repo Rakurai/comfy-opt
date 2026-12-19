@@ -40,7 +40,7 @@ MISSING_MODEL = "comfy-opt-smoke-no-such-model.safetensors"
 
 
 def run_dir(target: Path, run_id: str) -> Path:
-    return target / "output" / "evaluations" / run_id
+    return target / "clo" / "output" / "evaluations" / run_id
 
 
 def new_run_id() -> str:

@@ -21,12 +21,12 @@ from comfy_opt.core.run_record import AnalystSkipped
 from comfy_opt.evaluator import MediaCritic
 from comfy_opt.vision_analyst import ChatVisionAnalyst
 
-DEFAULT_OUTPUT_ROOT = "output"
+DEFAULT_OUTPUT_ROOT = "clo/output"
 
 
 def output_root(plugin_dir: Path, platform: PlatformConfig) -> Path:
     """The directory holding the target's runs: `platform_config.output_root` against the target,
-    `output` by default."""
+    `clo/output` by default, which a started project excludes from Git."""
     return plugin_dir / (platform.output_root or DEFAULT_OUTPUT_ROOT)
 
 

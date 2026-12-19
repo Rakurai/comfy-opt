@@ -34,7 +34,7 @@ class AnalystEndpoint(BaseModel):
 
 
 class PlatformConfig(BaseModel):
-    """`output_root` is resolved against the target when relative and defaults to `output/`;
+    """`output_root` is resolved against the target when relative and defaults to `clo/output`;
     `run_timeout_s` bounds the wait for one run, in seconds.
     `bimodality_threshold` is the instability flag cutoff in (0, 1].
     `analyst_timeout_s` bounds one visual-analyst request, in seconds."""
@@ -60,10 +60,9 @@ class PlatformPolicy(BaseModel):
     seed_replicas: StrictInt = Field(default=DEFAULT_SEED_REPLICAS, ge=1)
 
 
-def load_platform_policy(project: Path) -> PlatformPolicy:
-    """The `platform_policy` block of `project/clo/policy.yaml`; defaults when the file or the
-    block is absent."""
-    path = project / POLICY_FILE
+def load_platform_policy(path: Path) -> PlatformPolicy:
+    """The `platform_policy` block of the policy file at `path`, the one optimus passes as
+    `config.policy_path`; defaults when the file or the block is absent."""
     if not path.is_file():
         return PlatformPolicy()
     block = read_mapping(path, "invalid_policy", POLICY_FILE).get("platform_policy") or {}

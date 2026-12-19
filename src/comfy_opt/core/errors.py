@@ -14,7 +14,6 @@ ERROR_CODES = frozenset(
         "comfy_unreachable",
         "endpoint_key_missing",
         "git_failed",
-        "goal_not_found",
         "internal_error",
         "invalid_goal",
         "invalid_policy",

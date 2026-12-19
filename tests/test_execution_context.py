@@ -36,7 +36,7 @@ def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def context(target: Path, tmp_path: Path, experiment: str, attempt: str) -> ExecutionConfig:
     experiment_dir = target / "clo" / "output" / "run-1" / experiment
     return ExecutionConfig(
-        policy_path=tmp_path / "policy.yaml",
+        policy_path=target / "clo" / "policy.yaml",
         trace_dir=tmp_path / "traces",
         project_dir=target,
         run_id="run-1",

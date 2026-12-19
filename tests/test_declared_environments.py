@@ -87,7 +87,7 @@ def drop_declarations(target: Path) -> None:
 
 
 def runs_of(target: Path) -> list[str]:
-    root = target / "output" / "evaluations"
+    root = target / "clo" / "output" / "evaluations"
     return sorted(p.name for p in root.iterdir()) if root.exists() else []
 
 

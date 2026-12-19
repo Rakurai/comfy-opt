@@ -270,10 +270,10 @@ class EvaluatorInfo(_Record):
 
 
 class AnalystSkipped(_Record):
-    """Why no analyst ran: it was not configured, or the variable holding its key was unset or
-    empty (`variable` names it, never its value)."""
+    """Why no analyst ran: the project has no goal, none was configured, or the variable holding
+    its key was unset or empty (`variable` names it, never its value)."""
 
-    reason: Literal["analyst_not_configured", "analyst_key_missing"]
+    reason: Literal["goal_missing", "analyst_not_configured", "analyst_key_missing"]
     variable: str | None = None
 
 

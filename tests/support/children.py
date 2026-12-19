@@ -66,8 +66,13 @@ def install_recording_programs(
 
     `secrets` maps each synthetic secret name to its synthetic value; a child records the names
     that are set and every variable holding one of the values. `names` lists further synthetic
-    variables, such as an address, whose values are recorded too.
+    variables, such as an address, whose values are recorded too. The adapter reaches ComfyUI
+    through the real client again, so the `npx` it starts is the recorder.
     """
+    import comfy_opt.adapter
+    from comfy_opt.comfy_client import ComfyClient
+
+    monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", ComfyClient.connect)
     real_git = shutil.which("git")
     assert real_git is not None
     programs = tmp_path / "programs"
