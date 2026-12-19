@@ -22,6 +22,7 @@ from typing import Any, Literal, cast
 
 from clo.adapters.base import PlatformAdapter
 from clo.core.directed import DirectedError, discover, review, run
+from clo.core.directed_recovery import recover
 from clo.models.directed import Budget, DirectedReview, Grant, Iteration, Resources
 from clo.models.manifest import Manifest
 
@@ -50,6 +51,7 @@ from tests.support.fakes import Connector
 from tests.support.png import png_bytes
 from tests.support.proposals import commit_parent, edit_template
 from tests.support.recorded import CHECKPOINT_CHOICES, recorded_catalog
+from tests.support.standalone import set_platform_config
 from tests.support.targets import git
 
 REFERENCE_BYTES = b"\x89PNG not a real image"
@@ -89,9 +91,26 @@ class ScriptedComfy:
         die_on_first_await: bool = False,
         checkpoints: tuple[str, ...] = CHECKPOINT_CHOICES,
         withhold: Collection[str] = (),
+        await_dies_at: Collection[int] = (),
+        lose_fetch_at: Collection[int] = (),
+        listings: Sequence[int] = (),
+        distinct_fetches: bool = False,
     ) -> None:
         self.withhold = set(withhold)
         """Saver nodes whose image the server says it has but never produced."""
+        self.await_dies_at = set(await_dies_at)
+        """The n-th accepted jobs (0-based) whose first wait ends in the process dying."""
+        self.lose_fetch_at = set(lose_fetch_at)
+        """The n-th fetches (1-based, over the service's life) the connection drops during."""
+        self.listings = tuple(listings)
+        """How many images each saver lists on the n-th output query, the last one repeating."""
+        self.distinct_fetches = distinct_fetches
+        """Every fetch that arrives returns another valid image, so a replaced file shows."""
+        self.fetches = 0
+        self.on_fetch: Callable[[], None] | None = None
+        """Runs once as the next fetch begins, so an overlap needs no threads or timing."""
+        self.queries: list[tuple[str, str]] = []
+        """Each wait or output query the server answered, as (kind, job)."""
         self.enqueue = list(enqueue)
         self.runtime_error_at = set(runtime_error_at)
         self.die_on_first_await = die_on_first_await
@@ -115,6 +134,10 @@ class ScriptedComfy:
     def forget_jobs(self) -> None:
         """The server restarted and its history is gone."""
         self._jobs.clear()
+
+    def forget_job(self, prompt_id: str) -> None:
+        """The server no longer holds this one job."""
+        del self._jobs[prompt_id]
 
     # The catalog a review reads
 
@@ -177,30 +200,48 @@ class ScriptedComfy:
         return job.prompt_id
 
     def await_completion(self, prompt_id: str, *, timeout_s: float = 600.0) -> RunOutcome:
+        self.queries.append(("wait", prompt_id))
         if self.die_on_first_await:
             self.die_on_first_await = False
             raise Interrupted
         job = self._known(prompt_id)
+        if self.accepted.index(job) in self.await_dies_at:
+            self.await_dies_at.discard(self.accepted.index(job))
+            raise Interrupted
         return RunOutcome(prompt_id, "error" if job.error else "success", job.error)
 
     def run_outputs(self, prompt_id: str) -> tuple[OutputRef, ...]:
+        self.queries.append(("outputs", prompt_id))
         job = self._known(prompt_id)
         if job.error:
             return ()
         savers = sorted(
             node for node, spec in job.graph.items() if spec["class_type"] == "SaveImage"
         )
+        asked = sum(1 for kind, job_id in self.queries if (kind, job_id) == ("outputs", prompt_id))
+        count = self.listings[min(asked, len(self.listings)) - 1] if self.listings else 1
+        tails = [f"{_SPLIT}{n}" if self.listings else "" for n in range(count)]
         return tuple(
-            OutputRef(node, "images", "", f"{prompt_id}{_SPLIT}{node}.png", "output")
+            OutputRef(node, "images", "", f"{prompt_id}{_SPLIT}{node}{tail}.png", "output")
             for node in savers
             if node not in self.withhold
+            for tail in tails
         )
 
     def fetch_output(self, ref: OutputRef, dest_dir: Path) -> Path:
+        event, self.on_fetch = self.on_fetch, None
+        if event is not None:
+            event()
+        self.fetches += 1
+        if self.fetches in self.lose_fetch_at:
+            raise ComfyUnreachableError("the connection dropped during the fetch")
         dest_dir.mkdir(parents=True, exist_ok=True)
         path = dest_dir / ref.filename
         prompt_id = ref.filename.removesuffix(".png").split(_SPLIT)[0]
-        path.write_bytes(_render(self._known(prompt_id).graph))
+        graph = self._known(prompt_id).graph
+        path.write_bytes(
+            png_bytes(8, 4, (self.fetches % 256, 0, 0)) if self.distinct_fetches else _render(graph)
+        )
         return path
 
     def logs(self, max_lines: int = 2000) -> str | None:
@@ -218,6 +259,12 @@ class ScriptedComfy:
 
 
 _SPLIT = "__"
+
+
+def _by_replica(seeds: Sequence[Any]) -> tuple[dict[str, int], ...]:
+    """The engine's realized seeds as one mapping per replica."""
+    replicas = sorted({s.replica for s in seeds})
+    return tuple({s.location: s.value for s in seeds if s.replica == r} for r in replicas)
 
 
 def _copy(graph: Mapping[str, Any]) -> dict[str, Any]:
@@ -278,7 +325,7 @@ def tint_target(
 
 # What a person or a scripted service can observe of a run
 
-type State = Literal["completed", "failed", "refused", "uncertain", "interrupted"]
+type State = Literal["completed", "partial", "failed", "refused", "uncertain", "interrupted"]
 
 
 @dataclass(frozen=True)
@@ -306,6 +353,10 @@ class Seen:
     prompt_id: str | None = None
     receipts: tuple[tuple[int, str | None, str], ...] = ()
     """Each replica's (replica, job, state) as the engine recorded the platform's receipt."""
+    seeds: tuple[dict[str, int], ...] = ()
+    """Each replica's realized seeds, as the retained leaf records them."""
+    outputs: tuple[dict[str, Any], ...] = ()
+    """Each slot the engine recorded for the attempt, with the platform's explanation of a gap."""
     graph_sha256: str | None = None
     failure: str | None = None
     slots: tuple[SlotSeen, ...] = ()
@@ -355,11 +406,15 @@ class Driver:
         savers: int = 1,
         tracked: bool = True,
         seed: int | None = APPROVED_SEED,
+        replicas: int | None = None,
     ) -> None:
         self.savers = savers
         self.target = tint_target(
             tmp_path, reference=reference, savers=savers, tracked=tracked, seed=seed
         )
+        if replicas is not None:  # a drawn seed runs this many replicas
+            set_platform_config(self.target, seed_replicas=replicas)
+            commit_parent(self.target)
         self.service = service or ScriptedComfy()
         self.store = self.target / "clo" / "output"
         """The leaves the engine assigns, where every execution's evidence lives."""
@@ -424,6 +479,7 @@ class Driver:
         accepted = [s.reference for s in attempt.submissions if s.state == "accepted"]
         states: dict[str, State] = {
             "succeeded": "completed",
+            "partial": "partial",
             "failed": "failed",
             "uncertain": "uncertain",
             "not_submitted": "refused",
@@ -437,8 +493,20 @@ class Driver:
             attempt_id=attempt.attempt_id,
             prompt_id=accepted[0] if accepted else None,
             receipts=tuple((s.replica, s.reference, s.state) for s in attempt.submissions),
+            seeds=_by_replica(attempt.seeds),
+            outputs=tuple(o.model_dump(mode="json") for o in attempt.outputs),
             iteration=done,
         )
+
+    def recover(self, ids: Ids | None = None) -> Seen:
+        """Ask the installed engine to resolve an attempt from the platform's own record of its
+        job: no candidate checkout, and the platform may look up but never submit."""
+        ids = ids or self.last
+        try:
+            done = recover(self.target, ids.iteration_id, self.load)
+        except DirectedError as error:
+            return Seen(state="refused", objections=(f"{error.code}: {error}",))
+        return self._seen(done)
 
     def reopen(self, ids: Ids | None = None) -> Seen:
         """An attempt's evidence read from its leaf alone: no checkout, service or evaluator."""
@@ -459,6 +527,7 @@ class Driver:
             attempt_id=ids.attempt_id,
             prompt_id=accepted[0] if accepted else None,
             receipts=tuple((r.replica, r.prompt_id, r.state) for r in found.receipts),
+            seeds=tuple(r.seeds for r in sorted(evidence.replicas, key=lambda r: r.index)),
             graph_sha256=evidence.graph_sha256,
             failure=found.failure,
             slots=tuple(

@@ -1,0 +1,331 @@
+"""Explicit recovery and settlement of an attempt whose process ended, on the installed engine.
+
+The engine is Optimus's own `review`, `run` and `recover`; the platform is `ComfyOptPlatformAdapter`
+on the scripted ComfyUI service of `tests.support.execution`, which counts every enqueue, wait,
+output query and fetch itself. Optimus owns the attempt's identity, the one retained iteration and
+the refusal of a lookup it cannot trust. These cases read what the platform adds: the images and
+realized seeds it kept before the process ended, the job it looks up and never submits again, and
+the bytes it never replaces. Reading evidence (`Driver.reopen`) never asks the service anything.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from clo.cli.app import app as clo_app
+from clo.core.directed import discover
+from typer.testing import CliRunner
+
+import comfy_opt.adapter
+from tests.support.execution import Driver, Ids, Interrupted, ScriptedComfy
+from tests.support.fakes import Connector
+
+pytestmark = pytest.mark.usefixtures("isolated_git")
+
+
+def snapshot(driver: Driver) -> dict[Path, bytes]:
+    """Every file the engine's leaves hold now."""
+    return {p: p.read_bytes() for p in driver.store.rglob("*") if p.is_file()}
+
+
+def jobs(driver: Driver) -> tuple[str, ...]:
+    return tuple(job.prompt_id for job in driver.service.accepted)
+
+
+def verified(driver: Driver) -> list[tuple[Path | None, str | None]]:
+    return [(s.path, s.sha256) for s in driver.reopen().slots if s.status == "verified"]
+
+
+# The platform keeps what a finished replica produced when the process dies waiting for the next
+
+
+def interrupted_second_job(tmp_path: Path, **service: object) -> Driver:
+    """Two drawn replicas: the first finished and was fetched, the process died waiting on the
+    second, whose acknowledgement was already durable."""
+    scripted = ScriptedComfy(await_dies_at={1}, **service)  # type: ignore[arg-type]
+    driver = Driver(tmp_path, scripted, seed=None, replicas=2)
+    assert driver.run().state == "interrupted"
+    return driver
+
+
+def test_a_replica_that_finished_before_the_process_died_keeps_its_image_and_seeds(
+    tmp_path: Path,
+) -> None:
+    driver = interrupted_second_job(tmp_path)
+    first, second = driver.service.accepted
+    (png,) = driver.store.rglob("*.png")  # the first replica's image is on disk
+    asked = list(driver.service.queries)
+
+    held = driver.reopen()
+
+    assert held.state == "uncertain"
+    assert held.receipts == (
+        (0, first.prompt_id, "accepted"),
+        (1, second.prompt_id, "accepted"),
+    )
+    assert [(s.replica, s.status) for s in held.slots] == [(0, "verified"), (1, "gap")]
+    assert held.slots[0].path == png
+    assert png.read_bytes() == driver.service.rendered(first.prompt_id)
+    assert held.seeds == tuple({"3.seed": j.graph["3"]["inputs"]["seed"]} for j in (first, second))
+    assert driver.service.queries == asked  # reading looked nothing up
+    assert driver.service.enqueue_calls == 2
+
+
+def test_recovery_after_a_finished_replica_adds_the_acknowledged_job_and_keeps_the_first(
+    tmp_path: Path,
+) -> None:
+    driver = interrupted_second_job(tmp_path, distinct_fetches=True)
+    first, second = driver.service.accepted
+    (png,) = driver.store.rglob("*.png")
+    kept = png.read_bytes()
+
+    recovered = driver.recover()
+    seen = driver.reopen()
+
+    assert recovered.state == seen.state == "completed"
+    assert recovered.receipts == (
+        (0, first.prompt_id, "accepted"),
+        (1, second.prompt_id, "accepted"),
+    )
+    assert [(s.replica, s.status) for s in seen.slots] == [(0, "verified"), (1, "verified")]
+    assert seen.slots[0].path == png and png.read_bytes() == kept  # never fetched again
+    assert driver.service.fetches == 2
+    assert driver.service.enqueue_calls == 2  # recovery submitted nothing
+
+
+# An image retained before a fetch failed stays the evidence; recovery fills only the gap
+
+
+@pytest.mark.parametrize("lost_again", [0, 1], ids=["one_lost_fetch", "recovery_loses_one_too"])
+def test_recovery_keeps_the_image_retained_before_a_fetch_failed_and_fills_only_the_gap(
+    tmp_path: Path, lost_again: int
+) -> None:
+    lost = {2, *range(3, 3 + lost_again)}
+    service = ScriptedComfy(lose_fetch_at=lost, distinct_fetches=True)
+    driver = Driver(tmp_path, service, savers=2)
+    assert driver.run().state == "uncertain"
+    [(path, sha256)] = verified(driver)
+    assert path is not None
+    original = path.read_bytes()
+    asked = list(service.queries)
+    assert driver.reopen().state == "uncertain" and service.queries == asked
+
+    for _ in range(lost_again):
+        assert driver.recover().state == "uncertain"
+        assert verified(driver) == [(path, sha256)] and path.read_bytes() == original
+    recovered = driver.recover()
+
+    seen = driver.reopen()
+    assert recovered.state == seen.state == "completed"
+    assert [s.status for s in seen.slots] == ["verified", "verified"]
+    assert (path, sha256) in verified(driver) and path.read_bytes() == original
+    assert service.enqueue_calls == 1 and service.submissions == 1
+
+
+def test_a_listing_with_fewer_images_keeps_every_known_slot_and_proves_nothing(
+    tmp_path: Path,
+) -> None:
+    service = ScriptedComfy(listings=(3, 1), lose_fetch_at={3}, distinct_fetches=True)
+    driver = Driver(tmp_path, service)
+    driver.run()
+    held = driver.reopen()
+    assert [s.status for s in held.slots] == ["verified", "verified", "gap"]
+    known = [(s.path, s.sha256) for s in held.slots[:2]]
+
+    again = driver.recover()  # the server now lists one image of the three it listed before
+
+    seen = driver.reopen()
+    assert again.state == seen.state == "uncertain"
+    assert [s.status for s in seen.slots] == ["verified", "verified", "gap"]
+    assert [(s.path, s.sha256) for s in seen.slots[:2]] == known
+    assert service.enqueue_calls == 1
+
+
+# Recovery that overlaps or is itself interrupted leaves one whole, settled record
+
+
+def test_two_overlapping_recoveries_settle_one_record_and_never_overwrite_its_bytes(
+    tmp_path: Path,
+) -> None:
+    service = ScriptedComfy(die_on_first_await=True, distinct_fetches=True)
+    driver = Driver(tmp_path, service)
+    driver.run()
+    ids = driver.last
+    during = []
+    service.on_fetch = lambda: during.append(driver.recover(ids))  # another process settles
+
+    recovered = driver.recover(ids)
+
+    seen = driver.reopen(ids)
+    assert [d.state for d in during] == ["completed"]
+    assert recovered.state == seen.state == "completed"
+    assert [s.status for s in seen.slots] == ["verified"]  # the later fetch replaced nothing
+    assert service.enqueue_calls == 1
+
+
+def test_a_recovery_the_process_dies_in_does_not_hold_the_attempt_against_the_next(
+    tmp_path: Path,
+) -> None:
+    service = ScriptedComfy(die_on_first_await=True, distinct_fetches=True)
+    driver = Driver(tmp_path, service)
+    driver.run()
+    ids = driver.last
+
+    def die() -> None:
+        raise Interrupted
+
+    service.on_fetch = die
+    with pytest.raises(Interrupted):
+        driver.recover(ids)
+    later = driver.recover(ids)
+
+    seen = driver.reopen(ids)
+    assert later.state == seen.state == "completed"
+    assert [s.status for s in seen.slots] == ["verified"]
+    assert service.enqueue_calls == 1
+
+
+# A job the platform cannot establish is refused and the attempt stays as recorded
+
+
+def forget_the_job(driver: Driver, _attempt: Ids) -> None:
+    driver.service.forget_jobs()
+
+
+def lose_the_journal(driver: Driver, attempt: Ids) -> None:
+    (driver.store / attempt.iteration_id / attempt.attempt_id / "execution.json").unlink()
+
+
+def swap_in_another_attempts_journal(driver: Driver, attempt: Ids) -> None:
+    driver.run("op-2")
+    other = driver.last
+    leaf = driver.store / attempt.iteration_id / attempt.attempt_id
+    (leaf / "execution.json").write_bytes(
+        (driver.store / other.iteration_id / other.attempt_id / "execution.json").read_bytes()
+    )
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(forget_the_job, id="job_lost_by_the_server"),
+        pytest.param(lose_the_journal, id="journal_missing"),
+        pytest.param(swap_in_another_attempts_journal, id="journal_of_another_attempt"),
+    ],
+)
+def test_recovery_that_cannot_establish_the_job_is_refused_and_changes_nothing(
+    tmp_path: Path, damage: Callable[[Driver, Ids], None]
+) -> None:
+    driver = Driver(tmp_path, ScriptedComfy(die_on_first_await=True))
+    driver.run()
+    attempt = driver.last
+    (job,) = jobs(driver)
+    damage(driver, attempt)
+    recorded, enqueued = discover(driver.target), driver.service.enqueue_calls
+    files, asked = snapshot(driver), len(driver.service.queries)
+
+    refused = driver.recover(attempt)
+
+    assert refused.state == "refused"
+    assert refused.objections[0].startswith("RECOVERY_REFUSED")
+    assert discover(driver.target) == recorded
+    assert snapshot(driver) == files
+    assert driver.service.enqueue_calls == enqueued
+    assert {j for _, j in driver.service.queries[asked:]} <= {job}  # no other job was asked about
+
+
+# The installed command resolves the job the attempt was given, with no checkout
+
+
+def test_the_recover_command_resolves_the_acknowledged_job_under_the_same_identities(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = ScriptedComfy(die_on_first_await=True)
+    driver = Driver(tmp_path, service)
+    driver.run()
+    ids = driver.last
+    (job,) = jobs(driver)
+    monkeypatch.setattr(comfy_opt.adapter, "connect_comfy", Connector(service))
+
+    result = CliRunner().invoke(
+        clo_app,
+        ["direct", "recover", "--iteration", ids.iteration_id]
+        + ["-d", str(driver.target), "-o", "json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    done = json.loads(result.stdout)
+    [attempt] = done["attempts"]
+    assert (done["operation_id"], done["iteration_id"]) == (ids.operation_id, ids.iteration_id)
+    assert attempt["attempt_id"] == ids.attempt_id and done["outcome"] == "succeeded"
+    assert attempt["submissions"] == [{"replica": 0, "reference": job, "state": "accepted"}]
+    assert {f["status"] for f in attempt["files"]} == {"verified"}
+    assert service.enqueue_calls == 1
+    driver.assert_no_checkout()
+
+
+# A batch that ends with some members failed settles as a partial batch, never as success
+
+
+def mixed_batch(tmp_path: Path) -> Driver:
+    """Two drawn replicas: the first job ended in a node error, and the process died waiting on
+    the second job, which the server had acknowledged."""
+    service = ScriptedComfy(runtime_error_at={0}, await_dies_at={1})
+    driver = Driver(tmp_path, service, seed=None, replicas=2)
+    assert driver.run().state == "interrupted"
+    return driver
+
+
+def test_a_known_failure_beside_an_interrupted_job_is_uncertain_until_recovery_settles_it(
+    tmp_path: Path,
+) -> None:
+    driver = mixed_batch(tmp_path)
+    first, second = driver.service.accepted
+    receipts = ((0, first.prompt_id, "accepted"), (1, second.prompt_id, "accepted"))
+    [pending] = discover(driver.target)
+    assert pending.outcome == "uncertain"  # not assessable while a job's end is unknown
+    assert driver.reopen().receipts == receipts
+
+    done = driver.recover()
+
+    assert done.state == "partial"
+    assert done.receipts == receipts
+    assert driver.service.enqueue_calls == 2 and len(done.seeds) == 2  # nothing more submitted
+    slots = {s.replica: s for s in driver.reopen().slots}
+    assert (slots[0].status, slots[1].status) == ("gap", "verified")
+    failures = {o["replica"]: o["failure"] for o in done.outputs}
+    assert "out of memory" in str(failures[0]) and failures[1] is None
+
+
+def test_a_batch_with_any_job_still_unknown_stays_uncertain(tmp_path: Path) -> None:
+    driver = mixed_batch(tmp_path)
+    _, second = driver.service.accepted
+    driver.service.forget_job(second.prompt_id)
+    recorded = discover(driver.target)
+
+    refused = driver.recover()
+
+    assert refused.state == "refused" and refused.objections[0].startswith("RECOVERY_REFUSED")
+    assert discover(driver.target) == recorded and recorded[0].outcome == "uncertain"
+    assert driver.service.enqueue_calls == 2
+
+
+def test_two_replicas_submitted_with_the_second_rejected_settle_as_a_partial_batch(
+    tmp_path: Path,
+) -> None:
+    service = ScriptedComfy(enqueue=("accept", "reject"))
+    driver = Driver(tmp_path, service, seed=None, replicas=2)
+
+    ran = driver.run()
+
+    (job,) = driver.service.accepted
+    assert ran.state == "partial"  # every replica has a receipt; one image, one explained gap
+    assert ran.receipts == ((0, job.prompt_id, "accepted"), (1, None, "rejected"))
+    slots = {s.replica: s for s in driver.reopen().slots}
+    assert (slots[0].status, slots[1].status) == ("verified", "gap")
+    failures = {o["replica"]: o["failure"] for o in ran.outputs}
+    assert failures[0] is None and failures[1]
+    assert service.enqueue_calls == 2 and service.submissions == 1
