@@ -381,12 +381,22 @@ def test_a_last_replica_rejected_after_the_others_settled_is_measured_as_a_parti
     assert source.count("submit") == 2
     assert len(endpoint.requests) == 1  # the one verified image is measured when asked
     assert (manifest["state"], manifest["failure"]) == ("complete", None)
-    assert state_of(target)["state"] == "failed"  # the runner's terminal status is not rewritten
+    assert state_of(target)["state"] == "complete"  # never failed before the manifest it reads
     accepted, rejected = manifest["replicas"]
     assert [o["status"] for o in accepted["outputs"]] == ["scored"]
     assert [o["status"] for o in rejected["outputs"]] == ["missing"]  # the gap stays a gap
     assert rejected["outputs"][0]["missing_evidence"]
     assert "weighted_blend" in evaluation["aggregate_metrics"]
+    [run] = (target / "output" / "evaluations").iterdir()
+    journal = json.loads((run / "execution.json").read_text())
+    assert [(r["replica"], r["state"]) for r in journal["receipts"]] == [
+        (0, "accepted"), (1, "rejected")
+    ]  # no receipt is invented for the rejected slot
+    held = journal["evidence"]
+    assert held["failure"] is None
+    refused = held["replicas"][1]
+    assert refused["prompt_id"] is None and refused["graph_sha256"]
+    assert refused["failure"]["message"] == "ComfyUI rejected the workflow"
 
 
 def test_a_rejection_that_stopped_later_replicas_is_not_measured_even_with_one_image(

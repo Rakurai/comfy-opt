@@ -181,10 +181,11 @@ def run_staged(
     code `approval_refused` with nothing uploaded or submitted), upload references once from the
     staged bytes and wire them, then per replica write its seeds into a copy of the graph, hash,
     journal the intent, submit, journal the receipt, wait, read the history, fetch and probe each
-    expected output. A replica-level fault (runtime error, decode failure, missing output) stays
-    on its replica and the next one runs; a run-level fault (rejection, unreachability, a wait
-    that runs out, an upload failure, an unreadable answer) stops the run and is its failure. When
-    no replica decoded, the run's failure is the first replica's. The status stays `running` on a
+    expected output. A replica-level fault (runtime error, decode failure, missing output, the
+    rejection of the last replica after the others settled) stays on its replica and the next one
+    runs; a run-level fault (any other rejection, unreachability, a wait that runs out, an upload
+    failure, an unreadable answer) stops the run and is its failure. When no replica decoded, the
+    run's failure is the first replica's. The status stays `running` on a
     clean run until the evaluator completes it. The journal holds the evidence before the function
     returns.
 
@@ -630,7 +631,6 @@ def _evidence(
         logs=logs,
         seed_strategy=None if plan is None else SeedStrategy(**plan.strategy.as_mapping()),
         seed_detection=None if plan is None else plan.detection,
-        planned=None if plan is None else len(plan.replicas),
         execution=run.execution,
     )
 
@@ -685,12 +685,19 @@ def _execute(
         except ComfyOptError as error:
             rejected = error.code == "comfy_rejected"
             journal.settle(index, "rejected" if rejected else "unknown")
-            fatal = (
+            refusal = (
                 Failure(phase="submit", code=error.code, message=error.message)
                 if rejected
                 else fault_of(error)
             )
-            replicas.append(_unrun_replica(index, graph, seeds, digest=digest))
+            unrun = _unrun_replica(index, graph, seeds, digest=digest)
+            if rejected and submitted and index == len(plan.replicas) - 1:
+                # The last replica of a batch whose earlier ones all settled: its own failure,
+                # like a runtime error, so the batch can still be measured.
+                replicas.append(unrun.model_copy(update={"failure": refusal}))
+                break
+            fatal = refusal
+            replicas.append(unrun)
             break
         journal.settle(index, "accepted", prompt_id)
         submitted = True

@@ -112,7 +112,6 @@ def read(
             f"The journal held for {operation_id}/{iteration_id}/{attempt_id} belongs to {named}."
         )
     evidence = journal.evidence or unfinished_evidence(leaf, journal)
-    evidence = evidence.model_copy(update={"planned": journal.replicas})
     return Retained(
         state=outcome_of(journal.replicas, evidence, journal.receipts),
         leaf=leaf,
@@ -237,13 +236,6 @@ def assess(
             criteria=criteria,
         ),
     )
-    original = {r.index: r for r in attempt.evidence.replicas}
-    unlisted = {
-        (r.index, o.node_id, o.output_index)
-        for r in attempt.evidence.replicas
-        for o in r.outputs
-        if o.unlisted
-    }
     outputs: dict[int, list[OutputEvidence]] = {}
     for number, (slot, data) in enumerate(zip(attempt.slots, held, strict=True)):
         outputs.setdefault(slot.replica, []).append(
@@ -257,22 +249,11 @@ def assess(
                 height=slot.height,
             )
             if data is not None
-            else OutputEvidence(
-                node_id=slot.node_id,
-                output_index=slot.output_index,
-                missing=True,
-                unlisted=(slot.replica, slot.node_id, slot.output_index) in unlisted,
-            )
+            else OutputEvidence(node_id=slot.node_id, output_index=slot.output_index, missing=True)
         )
     seeds = {r.index: r.seeds for r in attempt.evidence.replicas}
     replicas = tuple(
-        ReplicaEvidence(
-            index=index,
-            seeds=dict(seeds.get(index, {})),
-            outputs=tuple(found),
-            prompt_id=original[index].prompt_id if index in original else None,
-            failure=original[index].failure if index in original else None,
-        )
+        ReplicaEvidence(index=index, seeds=dict(seeds.get(index, {})), outputs=tuple(found))
         for index, found in sorted(outputs.items())
     )
     evaluate_goal(
@@ -286,7 +267,6 @@ def assess(
             references=(),
             failure=attempt.evidence.failure,
             logs=None,
-            planned=attempt.evidence.planned,
         ),
         critic,
     )

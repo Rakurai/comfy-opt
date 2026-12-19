@@ -230,12 +230,11 @@ def outcome_of(replicas: int, evidence: RunEvidence, receipts: tuple[Receipt, ..
 
 
 def _partial(replicas: int, evidence: RunEvidence, receipts: tuple[Receipt, ...]) -> bool:
-    """Whether every replica has a receipt and has settled, at least one output decoded, and each
-    output without a decoded image has an explicit terminal reason. Only a rejection of the last
-    replica may stand beside the accepted ones: a rejection that stopped later replicas leaves
-    them with no receipt."""
-    failure = evidence.failure
-    if failure is not None and not (failure.phase == "submit" and failure.code == "comfy_rejected"):
+    """Whether no run-level failure stopped the batch, every replica has a receipt and has
+    settled, at least one output decoded, and each output without a decoded image has an explicit
+    terminal reason. A rejection that stopped later replicas is run-level and leaves them with no
+    receipt."""
+    if evidence.failure is not None:
         return False
     states = {r.replica: r.state for r in receipts}
     kept = {r.index: r for r in evidence.replicas}

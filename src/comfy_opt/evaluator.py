@@ -173,8 +173,7 @@ def evaluate_goal(
         if o.status == "scored" and o.scores is not None
     ]
     total = sum(len(r.outputs) for r in replicas)
-    rejection = evidence.failure if evidence.settled_partial else None
-    failure = None if rejection is not None else evidence.failure  # a gap, not a failed run
+    failure = evidence.failure
     if not rows and failure is None and skipped is None:
         failure = Failure(code=EVALUATOR_FAILED, message="No output could be scored.")
     weights = {a.name: a.weight for a in axes}
@@ -185,9 +184,8 @@ def evaluate_goal(
         prose["replicas"] = replica_faults
     if judge.faults:
         prose["analysis"] = judge.faults
-    stated = failure or rejection
-    if stated is not None:
-        prose["failure"] = stated.message
+    if failure is not None:
+        prose["failure"] = failure.message
     manifest = ResultsManifest(
         run_id=evidence.run_id,
         state="complete" if failure is None else "failed",

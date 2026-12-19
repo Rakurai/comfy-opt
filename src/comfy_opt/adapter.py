@@ -220,7 +220,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             run_dir=run_dir.path,
             root=root,
         )
-        if account.outcome in ("succeeded", "partial") and failure is None and not standalone:
+        if account.outcome in ("succeeded", "partial") and not standalone:
             # Settled before the engine digests the directory: a later measurement must not
             # rewrite a file the execution already advertised as its evidence. A standalone run
             # has no digest; its evaluation publishes the manifest and then settles the status.
@@ -367,7 +367,7 @@ def _settle_status(run_dir: RunDirectory, account: Report, evidence: RunEvidence
     """The status a recovered attempt ends with, written before the engine digests the
     directory and only when it differs: a settled status is never rewritten. An attempt that is
     still uncertain keeps the status it had."""
-    if account.outcome in ("succeeded", "partial") and evidence.failure is None:
+    if account.outcome in ("succeeded", "partial"):
         state: RunState = "complete"
     elif account.outcome == "failed" and evidence.failure is not None:
         state = "failed"

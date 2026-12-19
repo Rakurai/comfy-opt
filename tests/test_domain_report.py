@@ -121,10 +121,11 @@ def test_a_job_whose_end_is_unknown_keeps_the_batch_uncertain_beside_a_known_fai
 def test_two_planned_and_both_settled_with_the_second_rejected_is_partial(tmp_path: Path) -> None:
     rejection = Failure(phase="submit", code="comfy_rejected", message="PRIVATE-SERVER-TEXT")
 
+    refused = replica(1, GAP, rejection).model_copy(update={"prompt_id": None})
+
     account = reported(
-        2, [receipt(0), receipt(1, "rejected")], [replica(0, IMAGE), replica(1, GAP)], rejection,
-        tmp_path,
-    )  # fmt: skip
+        2, [receipt(0), receipt(1, "rejected")], [replica(0, IMAGE), refused], None, tmp_path
+    )
 
     assert account.outcome == "partial"
     assert account.receipts == ((0, "job-0", "accepted"), (1, None, "rejected"))
