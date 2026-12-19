@@ -16,7 +16,7 @@ Import optimus's wire types (`RunnerOutput`, `EvaluationResult` and the SDK plat
 
 ## Types and validation
 
-Give each closed vocabulary (failure `phase`, import-finding `rule`, task type, seed-strategy source) one declaration that consumers import, and keep persisted and wire values stable. Validate foreign input where it enters: `goal.yaml`, `policy.yaml`, `manifest.platform_config`, ComfyUI responses, and model output. Trust the declared shape afterward. Do not invent a missing required field or drop a malformed item to keep going; that turns a contract violation into plausible data.
+Give each closed vocabulary (failure `phase`, scaffold-finding `rule`, task type) one declaration that consumers import, and keep persisted and wire values stable. Validate foreign input where it enters: `goal.yaml`, `policy.yaml`, `manifest.platform_config`, ComfyUI responses, and model output. Trust the declared shape afterward. Do not invent a missing required field or drop a malformed item to keep going; that turns a contract violation into plausible data.
 
 Use explicit public types and discriminated unions for closed sets (`Goal` on `task_type`). Give absence a contract: `None` and `""` mean different things for captured logs, so do not use sentinels. Prefer immutable values across module seams.
 

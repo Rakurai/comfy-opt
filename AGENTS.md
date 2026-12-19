@@ -1,6 +1,6 @@
 # Project guidance
 
-comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows, plus the workflow-shape `comfy-opt` CLI. Read `CONTEXT.md` for the domain vocabulary before editing docs or code; its disambiguation rules are binding.
+comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows: a project holds one `workflow.json` and one operation changes it and measures the result. The `comfy-opt` CLI only converts a UI export. Read `CONTEXT.md` for the domain vocabulary before editing docs or code; its disambiguation rules are binding.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
@@ -10,7 +10,7 @@ At assignment start, apply published and local-only entries in `docs/agents/over
 
 - `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
 - `docs/architecture.md` owns approved engineering structure and architectural constraints, including the optimus contract comfy-opt targets.
-- `docs/model.md`, when present, owns distinctive computational semantics (metric aggregation, seed handling, run and evidence semantics).
+- `docs/model.md`, when present, owns distinctive computational semantics (seeds, run evidence, scoring and the results manifest).
 - `docs/primer-comfyui-mcp.md` owns upstream facts about the `comfyui-mcp` server and plugin: the tool surface, the facade's tool mapping and verified behavior. It records no comfy-opt decisions.
 - `CONTEXT.md` owns the glossary. Use its canonical terms.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.

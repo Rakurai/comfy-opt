@@ -1,6 +1,6 @@
 # Evaluation is a staged pipeline split at the router seam
 
-The evaluation chain is not a single agent and not a single script. It is an ordered pipeline of stages split across two adapter modules (ADR-0017) and configured through `manifest.platform_config`.
+The evaluation chain is not a single agent and not a single script. It is an ordered pipeline of stages split across two adapter modules (ADR-0017) and configured through `platform_policy` and `platform_config`.
 
 **Plugin runner** (produces `RunnerOutput`): workflow execution — assemble, submit to ComfyUI, poll, collect and decode-probe artifacts. It records raw evidence and does no interpretation.
 
