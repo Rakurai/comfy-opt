@@ -55,6 +55,15 @@ def describe_failure(failure: Failure | None) -> str:
     return "\n".join(lines)
 
 
+def describe_runtime_gap(failure: Failure) -> str:
+    """One line for the outputs a job's runtime error left missing: the code and failed node where
+    each is a short identifier. The recorded message stays in the run's own records."""
+    code, node = _identifier(failure.code), _node_id(failure.node_id)
+    where = f" at node {node}" if node else ""
+    named = f" ({code})" if code else ""
+    return f"the job ended with a runtime error{where}{named}"
+
+
 def safe_code(code: str) -> str:
     """`code` when it is one the commands emit, else `internal_error`."""
     return code if code in ERROR_CODES else "internal_error"

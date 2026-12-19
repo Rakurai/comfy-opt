@@ -123,7 +123,7 @@ def test_a_slot_that_never_produced_an_image_is_a_gap_beside_a_scored_one(
     tmp_path: Path,
 ) -> None:
     driver = Driver(tmp_path, ScriptedComfy(withhold={"12"}), savers=2)
-    rendered = rendered_once(driver, "failed")  # an unexplained gap is a known failure
+    rendered = rendered_once(driver, "partial")  # the final listing names the saver it lacks
     driver.assert_no_checkout()
     critic = RecordingCritic({"quality": 0.6})
 

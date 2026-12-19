@@ -220,7 +220,7 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
             run_dir=run_dir.path,
             root=root,
         )
-        if account.outcome == "succeeded" and not standalone:
+        if account.outcome in ("succeeded", "partial") and failure is None and not standalone:
             # Settled before the engine digests the directory: a later measurement must not
             # rewrite a file the execution already advertised as its evidence. A standalone run
             # has no digest; its evaluation publishes the manifest and then settles the status.
@@ -367,7 +367,7 @@ def _settle_status(run_dir: RunDirectory, account: Report, evidence: RunEvidence
     """The status a recovered attempt ends with, written before the engine digests the
     directory and only when it differs: a settled status is never rewritten. An attempt that is
     still uncertain keeps the status it had."""
-    if account.outcome == "succeeded":
+    if account.outcome in ("succeeded", "partial") and evidence.failure is None:
         state: RunState = "complete"
     elif account.outcome == "failed" and evidence.failure is not None:
         state = "failed"
@@ -415,7 +415,10 @@ def _facts(account: Report, standalone_root: Path | None) -> ExecutionFacts:
         ],
         seeds=[RealizedSeed(replica=s.replica, location=s.location, value=s.value)
                for s in account.seeds],
-        outputs=[OutputSlot(slot=o.slot, replica=o.replica, file=o.file) for o in account.outputs],
+        outputs=[
+            OutputSlot(slot=o.slot, replica=o.replica, file=o.file, failure=o.failure)
+            for o in account.outputs
+        ],
         files=[f for f in account.files if standalone_root is None or f != STATUS_FILE],
         standalone_root=standalone_root,
     )  # fmt: skip

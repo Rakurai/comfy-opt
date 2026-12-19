@@ -343,18 +343,22 @@ def test_missing_or_altered_bytes_are_reported_and_never_replaced(
     assert driver.service.enqueue_calls == 1
 
 
-def test_an_unexplained_gap_keeps_the_other_image_and_is_a_known_failure(tmp_path: Path) -> None:
+def test_a_saver_the_final_listing_lacks_keeps_the_other_image_and_settles_as_partial(
+    tmp_path: Path,
+) -> None:
     driver = Driver(tmp_path, ScriptedComfy(withhold={"12"}), savers=2)
 
     ran = driver.run()
     seen = driver.reopen()
 
-    assert ran.state == seen.state == "failed"  # a missing slot is no success, and no assessment
+    assert ran.state == seen.state == "partial"  # the missing saver is explained, never success
     by_node = {s.node_id: s for s in seen.slots}
     assert {n: s.status for n, s in by_node.items()} == {"12": "gap", "9": "verified"}
     gap, kept = by_node["12"], by_node["9"]
     assert gap.file is None and gap.path is None and gap.sha256 is None
     assert kept.path is not None and kept.path.read_bytes()
+    [named] = [o["failure"] for o in ran.outputs if o["failure"]]
+    assert "12" in named  # the terminal report names the output the listing lacks
 
 
 def test_a_runtime_error_is_a_known_failure_with_its_gap_and_the_next_attempt_is_new(

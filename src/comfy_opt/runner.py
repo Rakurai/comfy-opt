@@ -822,6 +822,12 @@ def collect_outputs(
             slots[(node_id, index)] = OutputEvidence(
                 node_id=node_id, output_index=index, missing=True, error=error.message
             )
+    evidenced = {n for (n, _), o in known.items() if o.file is not None or o.error is not None}
+    for node_id in expected:  # a final listing without a saver that nothing earlier showed
+        if node_id not in evidenced and not any(n == node_id for n, _, _ in listed):
+            slots[(node_id, 0)] = OutputEvidence(
+                node_id=node_id, output_index=0, missing=True, unlisted=True
+            )
     outputs = _in_order(slots, expected)
     kept = {(n, i) for n, i, _ in listed}
     lost = [k for k, o in known.items() if o.file is not None and not o.missing and k not in kept]

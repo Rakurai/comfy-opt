@@ -102,6 +102,9 @@ class OutputEvidence(_Record):
     height: int | None = None
     error: str | None = None
     missing: bool = False
+    unlisted: bool = False
+    """The server's final listing for the finished job holds nothing for this saver, and no earlier
+    listing or fetch of it was recorded: a terminal gap, unlike a fetch that did not finish."""
     rendered_run_id: str | None = None
     """The run that rendered this file, when it is not the run being evaluated (re-scoring)."""
 
