@@ -180,7 +180,6 @@ def evaluate_run(
         if failure is None
         else ManifestFailure(phase=failure.phase, code=failure.code),
         prose=prose,
-        seed_strategy=evidence.seed_strategy,
         seed_detection=evidence.seed_detection,
         metrics=_median_metrics(
             [o.metrics for r in replicas for o in r.outputs if o.metrics is not None]
@@ -188,7 +187,6 @@ def evaluate_run(
         missing_evidence=_count_missing(replicas),
         analyst_skipped=skipped,
         checks=_aggregate_checks(specs, replicas),
-        source_run=evidence.source_run,
         execution=evidence.execution,
     )
     run.write_manifest(manifest)
@@ -206,8 +204,6 @@ def evaluate_run(
     }
     if skipped is not None:
         details["analyst_skipped"] = skipped.model_dump()
-    if evidence.seed_strategy is not None:
-        details["seed_strategy"] = evidence.seed_strategy.model_dump()
     if len(rows) >= 2:
         details["instability"] = _instability(rows, weights, total, bimodality_threshold)
     if failure is not None:
@@ -313,7 +309,7 @@ def _result(
         metrics = _metrics(run, raw.file, group, judge.groups)
     return OutputResult(
         identity=OutputIdentity(
-            run_id=raw.rendered_run_id or run_id,
+            run_id=run_id,
             replica_index=replica_index,
             node_id=raw.node_id,
             output_index=raw.output_index,

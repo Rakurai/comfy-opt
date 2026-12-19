@@ -33,7 +33,6 @@ from tests.support.png import png_bytes
 
 URL = "http://local.example/v1"
 MODEL = "local-model"
-KEY_ENV = "TEST_LOCAL_KEY"
 KEY = "local-key-value"
 VIEW = AnalystView(
     axes=(
@@ -54,7 +53,7 @@ class Harness:
         self.image.write_bytes(png_bytes())
         self.sleeps: list[float] = []
         self.analyst = ChatVisionAnalyst(
-            AnalystEndpoint(base_url=URL, model=MODEL, api_key_env=KEY_ENV),
+            AnalystEndpoint(base_url=URL, model=MODEL),
             KEY,
             client=endpoint.client(120.0),
             sleep=self.sleeps.append,

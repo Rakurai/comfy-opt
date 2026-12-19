@@ -89,18 +89,16 @@ def test_a_leaf_that_already_exists_is_refused_and_nothing_in_it_changes(
     assert source.submitted == []
 
 
-def test_seeds_follow_the_run_and_experiment_and_not_the_attempt(
+def test_seeds_follow_the_workflow_and_not_the_run_experiment_or_attempt(
     target: Path, tmp_path: Path
 ) -> None:
     first = drawn(execute(target, context(target, tmp_path, "exp-1", "attempt-001")))
     repaired = drawn(execute(target, context(target, tmp_path, "exp-1", "attempt-002")))
     other = drawn(execute(target, context(target, tmp_path, "exp-2", "attempt-001")))
-    baseline = drawn(execute(target, context(target, tmp_path, "baseline", "attempt-001")))
 
     assert len(first) == len(set(first)) == 4
     assert repaired == first
-    assert not set(other) & set(first)
-    assert not set(baseline) & (set(first) | set(other))
+    assert other == first
 
 
 def test_the_execution_does_not_depend_on_the_working_tree_being_clean(

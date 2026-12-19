@@ -43,7 +43,7 @@ ALL_UNVERIFIED = {"required.apple": "unverified", "forbidden.text": "unverified"
 
 @pytest.fixture
 def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", "TEST_LOCAL_KEY"):
+    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", ANALYST_KEY_ENV):
         monkeypatch.delenv(name, raising=False)
     target = fresh_target(tmp_path)
     write_goal(
@@ -102,7 +102,6 @@ def test_a_batch_with_a_failed_and_an_unverified_check_reports_both_as_constrain
     assert not {"constraints", "evidence_ref", "evaluator_version"} & set(details)
     assert details["replica_count"] == {"scored": 2, "decoded": 4, "total": 4}
     assert (details["instability"]["scored"], details["instability"]["total"]) == (2, 4)
-    assert details["seed_strategy"]["label"] == "random"
     assert details["run_id"] == "consumer-5"
     assert Path(details["run_dir"]).name == "consumer-5"
     assert manifest["state"] == "complete"

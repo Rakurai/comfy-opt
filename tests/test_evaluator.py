@@ -17,7 +17,6 @@ from comfy_opt.core.run_record import (
     Failure,
     ReferenceRecord,
     ResultsManifest,
-    SourceRun,
 )
 from comfy_opt.evaluator import evaluate_run
 from tests.support.checks import fresh_target, write_goal
@@ -74,7 +73,7 @@ def test_each_output_has_a_stable_identity_and_its_retained_file(
 ) -> None:
     refs = (
         ReferenceRecord(
-            slot="ref", node_id="10", image="input/ref.png", sha256="c" * 64, uploaded_as="s.png"
+            node_id="10", image="input/ref.png", sha256="c" * 64, uploaded_as="s.png"
         ),
     )
     evidence, _ = build_run(tmp_path / "root", references=refs, seeds={"3.seed": 42})
@@ -93,29 +92,6 @@ def test_each_output_has_a_stable_identity_and_its_retained_file(
     assert manifest.references == refs
     assert manifest.graph_sha256 == "g" * 64
     assert manifest.layout_version == 1
-
-
-def test_an_output_with_a_supplied_rendered_identity_keeps_it_and_carries_the_source_run(
-    target: Path, tmp_path: Path
-) -> None:
-    evidence, _ = build_run(tmp_path / "root", slots=(("9", DECODED), ("10", DECODED)))
-    [replica] = evidence.replicas
-    first, second = replica.outputs
-    source = SourceRun(run_id="render-1", path="evaluations/render-1", graph_sha256="a" * 64)
-    rendered = first.model_copy(update={"rendered_run_id": "render-1"})
-    evidence = evidence.model_copy(
-        update={
-            "source_run": source,
-            "replicas": (replica.model_copy(update={"outputs": (rendered, second)}),),
-        }
-    )
-
-    manifest = evaluate_run(target, evidence, ScriptedCritic.uniform()).manifest
-
-    identities = [o.identity.run_id for o in manifest.replicas[0].outputs]
-    assert identities == ["render-1", "r1"]
-    assert manifest.run_id == "r1"
-    assert manifest.source_run == source
 
 
 def test_a_scored_run_ends_complete_and_its_manifest_is_there_first(

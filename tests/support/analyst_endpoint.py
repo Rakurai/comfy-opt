@@ -16,9 +16,10 @@ from typing import Any, Literal
 import httpx
 import pytest
 
+from comfy_opt.core.platform_schemas import ANALYST_KEY_ENV as ANALYST_KEY_ENV
+
 ANALYST_URL = "http://local.example/v1"
 ANALYST_MODEL = "local-model"
-ANALYST_KEY_ENV = "TEST_LOCAL_KEY"
 ANALYST_KEY = "local-key-value"
 
 RATIONALE = "THE-ANALYST-RATIONALE-41d2"
@@ -136,8 +137,8 @@ def use_analyst(monkeypatch: pytest.MonkeyPatch, endpoint: FakeAnalystEndpoint) 
 
 
 def analyst_config() -> dict[str, str]:
-    """The optional `platform_config.analyst` block: endpoint, model and the key's variable name."""
-    return {"base_url": ANALYST_URL, "model": ANALYST_MODEL, "api_key_env": ANALYST_KEY_ENV}
+    """The `platform_policy.analyst` block: endpoint and model."""
+    return {"base_url": ANALYST_URL, "model": ANALYST_MODEL}
 
 
 def declare_evaluator_inputs(target: Path, *names: str) -> None:
@@ -157,16 +158,16 @@ def configure_analyst(
     endpoint: FakeAnalystEndpoint | None = None,
     **config: Any,
 ) -> FakeAnalystEndpoint:
-    """Give `target` the analyst block and the declaration of its key, set the key in the
-    environment, and answer from a fake."""
-    path = target / "clo" / "manifest.json"
-    manifest = json.loads(path.read_text())
-    manifest["platform_config"] = {
-        **(manifest.get("platform_config") or {}),
-        "analyst": analyst_config(),
-        **config,
-    }
-    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    """Give `target` the analyst in its policy and the declaration of its key, set the key in the
+    environment, and answer from a fake. `config` adds `platform_config` settings."""
+    from tests.support.checks import set_platform_policy
+
+    set_platform_policy(target, analyst=analyst_config())
+    if config:
+        path = target / "clo" / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["platform_config"] = {**(manifest.get("platform_config") or {}), **config}
+        path.write_text(json.dumps(manifest, indent=2) + "\n")
     declare_evaluator_inputs(target, ANALYST_KEY_ENV)
     monkeypatch.setenv(ANALYST_KEY_ENV, ANALYST_KEY)
     used = endpoint if endpoint is not None else FakeAnalystEndpoint()

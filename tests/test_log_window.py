@@ -16,13 +16,12 @@ import pytest
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import RunEvidence
-from comfy_opt.runner import ReplicaSettings, run_evaluation
+from comfy_opt.runner import run_evaluation
 from tests.support.checks import fresh_target
 from tests.support.run_source import FakeRunSource
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
-ONE_REPLICA = ReplicaSettings(count=1, chain_seed=0, run_identity="evaluate")
 
 T1 = "2026-12-14T09:00:01.000001 - "
 T2 = "2026-12-14T09:00:02.000002 - "
@@ -83,7 +82,7 @@ def test_a_tail_the_server_cannot_give_leaves_no_window(
 def go(tmp_path: Path, source: FakeRunSource) -> tuple[RunEvidence, Path]:
     target = fresh_target(tmp_path)
     run = RunDirectory.create(tmp_path / "root", "r1")
-    return run_evaluation(target, source, run, ONE_REPLICA), run.path
+    return run_evaluation(target, source, run, replicas=1), run.path
 
 
 def test_the_runner_records_and_retains_only_the_runs_own_lines(tmp_path: Path) -> None:

@@ -19,11 +19,11 @@ import pytest
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
 from comfy_opt.core.run_record import ResultsManifest
 from tests.support.analyst_endpoint import ANALYST_TEXTS, configure_analyst
-from tests.support.checks import add_node, fresh_target, write_goal
+from tests.support.checks import add_node, fresh_target, set_platform_policy, write_goal
 from tests.support.goals import axis
 from tests.support.png import png_bytes
 from tests.support.run_source import FakeRunSource
-from tests.support.standalone import evaluated, set_platform_config, use
+from tests.support.standalone import evaluated, use
 
 EXAMPLES = Path(__file__).parent / "fixtures" / "consumer_example"
 RUNTIME_TEXT = "THE-RUNTIME-TEXT-9c1e"
@@ -158,10 +158,9 @@ def build_examples(
                 "prompt-1", "error", ExecutionError("3", "KSampler", "boom", "RuntimeError")
             )
         use(monkeypatch, FakeRunSource(outcomes=outcomes))
+        set_platform_policy(target, seed_replicas=2)
         if analyst:
-            configure_analyst(target, monkeypatch, seed_replicas=2, chain_seed=1)
-        else:
-            set_platform_config(target, seed_replicas=2, chain_seed=1)
+            configure_analyst(target, monkeypatch)
         _, examples[name] = evaluated(target)
     return examples
 

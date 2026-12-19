@@ -1,4 +1,4 @@
-"""The plugin runner (ADR-0017): assemble, upload references, submit, wait, collect, record.
+"""The plugin runner (ADR-0017): read the workflow, upload project images, submit, wait, collect.
 
 Emits raw evidence and interprets nothing. It never imports optimus; the adapter wraps its
 `RunEvidence` as optimus's `RunnerOutput`.
@@ -10,25 +10,16 @@ import copy
 import logging
 import time
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef, RunOutcome
-from comfy_opt.core.assembler import (
-    assemble_target,
-    expected_outputs,
-    graph_sha256,
-    wire_references,
-)
 from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.goal import PinnedInput
-from comfy_opt.core.goal_files import load_goal
 from comfy_opt.core.log_window import log_window
 from comfy_opt.core.media import probe_image
 from comfy_opt.core.platform_schemas import DEFAULT_RUN_TIMEOUT_S
-from comfy_opt.core.references import ReferencePlan, plan_references
+from comfy_opt.core.project_images import ImageUpload, plan_uploads
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import (
     Failure,
@@ -37,10 +28,9 @@ from comfy_opt.core.run_record import (
     ReferenceRecord,
     ReplicaEvidence,
     RunEvidence,
-    SeedStrategy,
 )
 from comfy_opt.core.seeds import SeedPlan, plan_seeds
-from comfy_opt.core.template import read_template
+from comfy_opt.core.workflow_file import expected_outputs, graph_sha256, read_workflow, wire_images
 from comfy_opt.core.workflow_format import ApiWorkflow
 
 LOG_TAIL_LINES = 2000
@@ -68,31 +58,23 @@ class RunSource(Protocol):
     def logs(self, max_lines: int = ...) -> str | None: ...
 
 
-@dataclass(frozen=True)
-class ReplicaSettings:
-    """What a run needs to render its seed replicas: how many, the chain seed (already resolved
-    from the override or the target's first commit) and the run identity the draws depend on."""
-
-    count: int
-    chain_seed: int
-    run_identity: str
-
-
 def run_evaluation(
     target: Path,
     source: RunSource,
     run: RunDirectory,
-    settings: ReplicaSettings,
     *,
+    replicas: int,
     timeout_s: float = DEFAULT_RUN_TIMEOUT_S,
 ) -> RunEvidence:
-    """Run `target`'s current state as seed replicas, one after another, and return what happened.
+    """Run `target`'s workflow as `replicas` seed replicas, one after another, and return what
+    happened.
 
-    Order: assemble and plan references from the files (a local fault raises and marks the run
-    failed), probe reachability once (an unreachable ComfyUI raises `comfy_unreachable` before
-    anything is submitted, status `failed`), read the node catalog (any fault falls back to seed
-    names), upload references once and wire them, then per replica write its seeds into a copy of
-    the graph, hash, submit, wait, read the history, fetch and probe each expected output. A
+    Order: read the workflow and plan the project image uploads (a local fault raises and marks
+    the run failed), probe reachability once (an unreachable ComfyUI raises `comfy_unreachable`
+    before anything is submitted, status `failed`), read the node catalog (any fault falls back to
+    seed names), upload each project image once and wire it, then per replica write its seeds into
+    a copy of the graph, hash, submit, wait, read the history, fetch and probe each expected
+    output. A
     replica-level fault (runtime error, decode failure, missing output) stays on its replica and
     the next one runs; a run-level fault (rejection, unreachability, a wait that runs out, an
     upload failure, an unreadable answer) stops the run and is its failure. When no replica
@@ -105,7 +87,8 @@ def run_evaluation(
     started = time.monotonic()
     _LOG.info("run %s started", run.run_id)
     try:
-        graph, template, pins, plans = _prepare(target)
+        graph = read_workflow(target)
+        uploads = plan_uploads(target, graph)
     except ComfyOptError as error:
         run.write_status("failed", Failure(code=error.code, message=error.message))
         _LOG.warning("run %s failed locally (%s), %.1fs", run.run_id, error.code, _since(started))
@@ -116,16 +99,8 @@ def run_evaluation(
         run.write_status("failed", _fault(error))
         _LOG.warning("run %s failed to start (%s), %.1fs", run.run_id, error.code, _since(started))
         raise
-    plan = plan_seeds(
-        graph,
-        template,
-        _read_catalog(source, template),
-        pins,
-        settings.chain_seed,
-        settings.run_identity,
-        settings.count,
-    )
-    evidence = _execute(source, run, graph, plans, plan, timeout_s)
+    plan = plan_seeds(graph, _read_catalog(source, graph), replicas)
+    evidence = _execute(source, run, graph, uploads, plan, timeout_s)
     if evidence.failure is not None:
         run.write_status("failed", evidence.failure)
         phase = evidence.failure.phase
@@ -139,19 +114,9 @@ def _since(started: float) -> float:
     return time.monotonic() - started
 
 
-def _prepare(
-    target: Path,
-) -> tuple[ApiWorkflow, ApiWorkflow, tuple[PinnedInput, ...], tuple[ReferencePlan, ...]]:
-    """Assemble the graph, read the template and pins, plan reference uploads; every fault here
-    is local."""
-    graph = assemble_target(target)
-    pins = load_goal(target).pinned_inputs
-    return graph, read_template(target), pins, plan_references(target)
-
-
-def _read_catalog(source: RunSource, template: ApiWorkflow) -> NodeCatalog | None:
-    """The catalog for the template's class types, or none when it cannot be read."""
-    class_types = {node.get("class_type", "") for node in template.values()}
+def _read_catalog(source: RunSource, graph: ApiWorkflow) -> NodeCatalog | None:
+    """The catalog for the workflow's class types, or none when it cannot be read."""
+    class_types = {node.get("class_type", "") for node in graph.values()}
     try:
         return source.node_catalog(class_types)
     except ComfyOptError as error:
@@ -204,7 +169,6 @@ def _evidence(
         references=tuple(references),
         failure=failure,
         logs=logs,
-        seed_strategy=None if plan is None else SeedStrategy(**plan.strategy.as_mapping()),
         seed_detection=None if plan is None else plan.detection,
         execution=run.execution,
     )
@@ -214,24 +178,26 @@ def _execute(
     source: RunSource,
     run: RunDirectory,
     graph: ApiWorkflow,
-    plans: tuple[ReferencePlan, ...],
+    uploads: tuple[ImageUpload, ...],
     plan: SeedPlan,
     timeout_s: float,
 ) -> RunEvidence:
     expected = list(expected_outputs(graph))
     references: list[ReferenceRecord] = []
     uploaded: dict[str, str] = {}
+    stored_as: dict[str, str] = {}
     try:
-        for ref_plan in plans:
-            name = f"comfy-opt-{ref_plan.sha256[:16]}{ref_plan.path.suffix}"
-            stored = source.upload_reference(ref_plan.path, name)
-            uploaded[ref_plan.node_id] = stored
+        for upload in uploads:
+            if upload.sha256 not in stored_as:
+                name = f"comfy-opt-{upload.sha256[:16]}{upload.path.suffix}"
+                stored_as[upload.sha256] = source.upload_reference(upload.path, name)
+            stored = stored_as[upload.sha256]
+            uploaded[upload.node_id] = stored
             references.append(
                 ReferenceRecord(
-                    slot=ref_plan.slot,
-                    node_id=ref_plan.node_id,
-                    image=ref_plan.image,
-                    sha256=ref_plan.sha256,
+                    node_id=upload.node_id,
+                    image=upload.image,
+                    sha256=upload.sha256,
                     uploaded_as=stored,
                 )
             )
@@ -240,7 +206,7 @@ def _execute(
             run, references=references, failure=_fault(error), logs=None,
             replicas=[_unrun_replica(0, graph, plan.replicas[0])], plan=plan,
         )  # fmt: skip
-    wired = wire_references(graph, uploaded)
+    wired = wire_images(graph, uploaded)
     before = _read_tail(source)
     replicas: list[ReplicaEvidence] = []
     first_prompt: str | None = None

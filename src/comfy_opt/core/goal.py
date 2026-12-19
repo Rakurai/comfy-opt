@@ -36,29 +36,12 @@ class GoalElement(_Value):
     description: str | None = None
 
 
-class PinnedInput(_Value):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    node_id: str
-    key: str
-    value: Any
-
-
-class InputSlot(_Value):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    name: str = Field(min_length=1)
-    node_id: str = Field(min_length=1)
-
-
 class Goal(_Value):
     task_type: Literal["text_to_image"]
     axes: tuple[GoalAxis, ...]
     required_elements: tuple[GoalElement, ...]
     optional_elements: tuple[GoalElement, ...]
     forbidden_elements: tuple[GoalElement, ...]
-    pinned_inputs: tuple[PinnedInput, ...]
-    input_slots: tuple[InputSlot, ...] = ()
 
 
 class _Input(BaseModel):
@@ -104,10 +87,7 @@ def _entries(document: Mapping[str, Any], key: str) -> list[Any]:
 def _mapping(raw: object, label: str) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         raise _fail(f"{label} must be a mapping")
-    data = dict(raw)
-    if isinstance(data.get("node_id"), int) and not isinstance(data["node_id"], bool):
-        data["node_id"] = str(data["node_id"])
-    return data
+    return dict(raw)
 
 
 def _unique(names: list[str], what: str) -> None:
@@ -123,7 +103,7 @@ def parse_goal(document: Mapping[str, Any]) -> Goal:
     unknown = sorted(
         str(k)
         for k in document
-        if k not in {"task_type", "axes", "pinned_inputs", "input_slots", *_ELEMENT_LISTS}
+        if k not in {"task_type", "axes", *_ELEMENT_LISTS}
     )
     if unknown:
         raise _fail(f"unknown keys: {', '.join(unknown)}")
@@ -171,23 +151,10 @@ def parse_goal(document: Mapping[str, Any]) -> Goal:
                 )
             by_check[check] = element.name
 
-    pins = tuple(
-        _validate(PinnedInput, _mapping(raw, f"pinned input #{i}"), f"pinned input #{i}")
-        for i, raw in enumerate(_entries(document, "pinned_inputs"))
-    )
-    _unique([f"{p.node_id}.{p.key}" for p in pins], "pinned input")
-    slots = tuple(
-        _validate(InputSlot, _mapping(raw, f"input slot #{i}"), f"input slot #{i}")
-        for i, raw in enumerate(_entries(document, "input_slots"))
-    )
-    _unique([s.name for s in slots], "input slot")
-
     return Goal(
         task_type="text_to_image",
         axes=axes,
         required_elements=elements["required_elements"],
         optional_elements=elements["optional_elements"],
         forbidden_elements=elements["forbidden_elements"],
-        pinned_inputs=pins,
-        input_slots=slots,
     )

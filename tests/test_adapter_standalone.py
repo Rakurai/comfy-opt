@@ -227,16 +227,16 @@ def test_the_new_config_keys_load_and_a_misspelled_one_is_still_refused(target: 
         load_adapter_for(target)
 
 
-def test_comfyui_is_reached_at_the_url_the_scaffold_check_uses(
+def test_comfyui_is_reached_at_the_environment_address_then_the_default(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     connector = use(monkeypatch, FakeRunSource())
     monkeypatch.setenv("COMFYUI_URL", "http://env:8188")
     assert evaluate(target).exit_code == 0
-    set_platform_config(target, comfyui_url="http://config:9000")
+    monkeypatch.delenv("COMFYUI_URL")
     assert evaluate(target).exit_code == 0
 
-    assert connector.urls == ["http://env:8188", "http://config:9000"]
+    assert connector.urls == ["http://env:8188", "http://localhost:8188"]
 
 
 def test_the_runner_output_is_strings_with_the_logs_on_stdout_and_exit_code_by_failure(

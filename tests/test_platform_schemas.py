@@ -79,45 +79,40 @@ def test_an_unknown_policy_key_is_rejected_so_a_misspelled_block_is_not_silently
         policy_schema().model_validate({"tuning": {"frozen": [], "frozn": []}})
 
 
-def test_config_accepts_no_url_or_a_url() -> None:
-    assert config_schema().model_validate({}).comfyui_url is None
-    assert config_schema().model_validate({"comfyui_url": "http://gpu:8188"}).comfyui_url == (
-        "http://gpu:8188"
-    )
-
-
-@pytest.mark.parametrize("document", [{"comfyui_urll": "http://x"}, {"comfyui_url": 8188}])
-def test_a_misspelled_or_mistyped_config_key_is_rejected(document: dict[str, Any]) -> None:
+@pytest.mark.parametrize("document", [{"comfyui_url": "http://x"}, {"chain_seed": 1}])
+def test_settings_that_moved_or_vanished_are_refused_in_the_manifest_config(
+    document: dict[str, Any],
+) -> None:
     with pytest.raises(ValidationError):
         config_schema().model_validate(document)
 
 
-def test_replica_configuration_defaults_to_four_replicas_a_derived_seed_and_a_threshold() -> None:
-    config = config_schema().model_validate({})
-
-    assert config.seed_replicas == 4
-    assert config.chain_seed is None
-    assert config.bimodality_threshold == 0.3
+def test_a_misspelled_config_key_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        config_schema().model_validate({"run_timeoutt_s": 60})
 
 
-def test_replica_configuration_loads_as_written() -> None:
-    config = config_schema().model_validate(
-        {"seed_replicas": 1, "chain_seed": 12345, "bimodality_threshold": 0.5}
+def test_replica_configuration_defaults_to_four_replicas_no_analyst_and_a_threshold() -> None:
+    policy = policy_schema().model_validate({})
+
+    assert policy.seed_replicas == 4
+    assert policy.analyst is None
+    assert config_schema().model_validate({}).bimodality_threshold == 0.3
+
+
+def test_replica_and_analyst_settings_load_from_the_policy_as_written() -> None:
+    policy = policy_schema().model_validate(
+        {"seed_replicas": 1, "analyst": {"base_url": "http://gpu:8000/v1", "model": "m"}}
     )
 
-    assert (config.seed_replicas, config.chain_seed, config.bimodality_threshold) == (1, 12345, 0.5)
+    assert policy.seed_replicas == 1
+    assert (policy.analyst.base_url, policy.analyst.model) == ("http://gpu:8000/v1", "m")
 
 
 @pytest.mark.parametrize("count", [0, -1, 2.5, "4", True, None])
 def test_a_replica_count_below_one_or_not_an_integer_is_rejected(count: Any) -> None:
     with pytest.raises(ValidationError):
-        config_schema().model_validate({"seed_replicas": count})
-
-
-@pytest.mark.parametrize("chain_seed", [1.5, "7", True])
-def test_a_chain_seed_that_is_not_an_integer_is_rejected(chain_seed: Any) -> None:
-    with pytest.raises(ValidationError):
-        config_schema().model_validate({"chain_seed": chain_seed})
+        policy_schema().model_validate({"seed_replicas": count})
 
 
 @pytest.mark.parametrize("threshold", [0, -0.1, 1.5, "0.3"])

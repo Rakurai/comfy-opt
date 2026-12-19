@@ -1,4 +1,4 @@
-"""Live scaffold check on a real imported target. Run only on the engineer's authorization.
+"""Live scaffold check on a real converted project. Run only on the engineer's authorization.
 
 Covers R3 (the declared-model-file check against ComfyUI's real model listing, and the sound
 target passing optimus's own `clo scaffold-check`) and R4 (the facade's real unreachable
@@ -15,11 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from typer.testing import CliRunner
 
-from comfy_opt.cli import app as comfy_opt_app
 from tests.smoke.live import smoke_workflow, write_report
-from tests.smoke.operator import scaffold_fails, scaffold_passes, update_platform_config
+from tests.smoke.operator import build_project, scaffold_fails, scaffold_passes
 
 pytestmark = pytest.mark.smoke
 
@@ -27,32 +25,27 @@ UNREACHABLE_URL = "http://127.0.0.1:9"
 MODEL_FILE_INPUTS = ("ckpt_name", "lora_name", "vae_name", "unet_name")
 
 
-def test_live_scaffold_check_on_an_imported_target(tmp_path: Path) -> None:
-    source = tmp_path / "workflow.json"
-    source.write_text(json.dumps(smoke_workflow()))
-    target = tmp_path / "experiment"
-    imported = CliRunner().invoke(comfy_opt_app, ["import", str(source), str(target)])
-    assert imported.exit_code == 0, imported.stderr
+def test_live_scaffold_check_on_a_converted_project(tmp_path: Path) -> None:
+    target = build_project(tmp_path, smoke_workflow())
     report: dict[str, Any] = {}
 
     report["sound"] = scaffold_passes(target)
 
-    template = json.loads((target / "template.json").read_text())
+    workflow = json.loads((target / "workflow.json").read_text())
     declared = [
         (node_id, key)
-        for node_id, node in template.items()
+        for node_id, node in workflow.items()
         for key in MODEL_FILE_INPUTS
         if isinstance(node["inputs"].get(key), str)
     ]
     assert declared, "the smoke workflow declares no model-file input to check"
     node_id, key = declared[0]
-    template[node_id]["inputs"][key] = "comfy-opt-smoke-no-such-model.safetensors"
-    (target / "template.json").write_text(json.dumps(template, indent=2) + "\n")
+    workflow[node_id]["inputs"][key] = "comfy-opt-smoke-no-such-model.safetensors"
+    (target / "workflow.json").write_text(json.dumps(workflow, indent=2) + "\n")
     report["missing_model"] = scaffold_fails(target)
     assert any("comfy-opt-smoke-no-such-model" in e for e in report["missing_model"]["errors"])
 
-    update_platform_config(target, comfyui_url=UNREACHABLE_URL)
-    report["unreachable"] = scaffold_fails(target)
+    report["unreachable"] = scaffold_fails(target, {"COMFYUI_URL": UNREACHABLE_URL})
     assert any("unreachable" in e.lower() for e in report["unreachable"]["errors"])
     assert len(report["unreachable"]["errors"]) == 1
 

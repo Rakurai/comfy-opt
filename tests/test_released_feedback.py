@@ -10,7 +10,6 @@ diagnostic detail, and the released description still names the phase, code and 
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -166,18 +165,6 @@ def test_another_comfyui_error_is_released_as_its_code_alone(
     assert "comfy_response_unrecognized" in str(raised.value)
 
 
-def test_a_failed_git_probe_does_not_release_its_stderr(target: Path, tmp_path: Path) -> None:
-    (target / ".git").rename(target / "moved-git")  # no repository: `git rev-list` fails
-    adapter = make_adapter(ModelConnector(FakeRunSource()))
-
-    with pytest.raises(PlatformFailure) as raised:
-        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
-
-    message = str(raised.value)
-    assert "git_failed" in message
-    assert str(target) not in message and "fatal" not in message.lower()
-
-
 @pytest.mark.parametrize("reachability", ["unreachable", "other"])
 def test_the_scaffold_probe_finding_carries_neither_credentials_nor_server_prose(
     target: Path, reachability: str
@@ -209,7 +196,6 @@ def test_a_run_id_refusal_stays_actionable_but_bounded_to_one_line() -> None:
     assert released.startswith("Run id 'x") and len(released) <= 200 and "\n" not in released
 
 
-GIT_STDERR = f"fatal: unable to access 'http://operator:SYNTH-PASSWORD-7782@git.invalid/{LOG_SECRET}'"
 
 
 def assert_log_clean(caplog: pytest.LogCaptureFixture) -> None:
@@ -259,22 +245,3 @@ def test_a_runner_failure_is_logged_without_its_message_or_log_lines(
     execute(target, context(target, tmp_path), source)
 
     assert_log_clean(caplog)
-
-
-def test_a_failed_git_probe_is_logged_without_its_stderr_or_path(
-    target: Path,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    caplog.set_level("DEBUG")
-    failed = subprocess.CompletedProcess([], 128, stdout="", stderr=GIT_STDERR)
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: failed)
-    adapter = make_adapter(ModelConnector(FakeRunSource()))
-
-    with pytest.raises(PlatformFailure):
-        adapter.run(target, optimus_context(target).manifest, context(target, tmp_path))
-
-    assert_log_clean(caplog)
-    assert str(target) not in caplog.text
-    assert "128" in caplog.text

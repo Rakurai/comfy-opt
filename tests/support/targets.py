@@ -10,9 +10,6 @@ from typing import Any
 import yaml
 from typer.testing import Result
 
-from comfy_opt.importer import ImportResult, import_workflow
-from tests.support.catalogs import t2i_catalog
-from tests.support.fakes import FakeCatalogSource
 from tests.support.ui import FIXTURES
 
 
@@ -23,24 +20,66 @@ def git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def import_t2i(tmp_path: Path) -> tuple[Path, ImportResult]:
-    """Import the text-to-image fixture into `tmp_path/experiment`."""
-    source = tmp_path / "workflow.json"
-    source.write_bytes((FIXTURES / "t2i_ui.json").read_bytes())
+GOAL = """\
+task_type: text_to_image
+axes:
+  - name: placeholder_axis
+    description: What a good image looks like on this axis.
+    weight: 1
+"""
+
+
+def starting_files(repo: Path, name: str) -> None:
+    """The files a started project holds beside its workflow: manifest, policy, goal and the
+    ignore rule for run output."""
+    clo = repo / "clo"
+    clo.mkdir(exist_ok=True)
+    manifest = {
+        "id": name,
+        "name": name,
+        "platform": "comfy-opt",
+        "secrets": {
+            "optional": ["COMFYUI_URL"],
+            "scaffold": ["COMFYUI_URL"],
+            "standalone_run_id": "COMFY_OPT_RUN_ID",
+        },
+        "surface": [
+            {
+                "id": "workflow",
+                "kind": "workflow",
+                "path": "workflow.json",
+                "directory": False,
+                "description": "API-format workflow",
+            }
+        ],
+    }
+    policy = {
+        "objective": {"primary_metric": "weighted_blend", "direction": "maximize"},
+        "platform_policy": {"tuning": {"frozen": []}},
+    }
+    (clo / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (clo / "policy.yaml").write_text(yaml.safe_dump(policy, sort_keys=False))
+    (repo / "goal.yaml").write_text(GOAL)
+    (repo / ".gitignore").write_text("output/\n")
+
+
+def t2i_project(tmp_path: Path) -> Path:
+    """A committed project at `tmp_path/experiment` holding the text-to-image fixture as its
+    `workflow.json`: node 3 is the sampler, node 6 the positive prompt, node 9 the only
+    `SaveImage`."""
     target = tmp_path / "experiment"
-    result = import_workflow(source, target, FakeCatalogSource(t2i_catalog()))
-    return target, result
+    target.mkdir()
+    git(target, "init", "--quiet")
+    (target / "workflow.json").write_bytes((FIXTURES / "t2i_api_expected.json").read_bytes())
+    starting_files(target, target.name)
+    commit_all(target)
+    return target
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
     document = yaml.safe_load(path.read_text())
     assert isinstance(document, dict)
     return document
-
-
-def surface_files(target: Path) -> dict[str, dict[str, Any]]:
-    """Every file under `surfaces/`, parsed, keyed by file name."""
-    return {path.name: load_yaml(path) for path in sorted((target / "surfaces").glob("*.yaml"))}
 
 
 def is_connection(value: object) -> bool:
@@ -62,21 +101,6 @@ def stderr_error(result: Result) -> dict[str, Any]:
     assert set(error) == {"code", "message", "details"}
     assert isinstance(error["message"], str) and error["message"]
     return error
-
-
-def handmade_target(tmp_path: Path) -> Path:
-    """An experiment target built without the importer: a template, a manifest and a git repo.
-
-    Nothing is surfaced or committed yet, so a decompose test depends on decompose alone.
-    """
-    target = tmp_path / "experiment"
-    (target / "clo").mkdir(parents=True)
-    (target / "template.json").write_bytes((FIXTURES / "t2i_api_expected.json").read_bytes())
-    (target / "clo" / "manifest.json").write_text(
-        json.dumps({"id": "experiment", "name": "experiment", "platform": "comfy-opt"})
-    )
-    git(target, "init", "--quiet")
-    return target
 
 
 def commit_all(repo: Path) -> None:

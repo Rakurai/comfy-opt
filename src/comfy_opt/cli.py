@@ -16,7 +16,6 @@ from comfy_opt.comfy_client import ComfyClient
 from comfy_opt.core.catalog import CatalogSource, NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.importer import import_workflow
-from comfy_opt.rescore import rescore_run
 
 app = typer.Typer(name="comfy-opt", no_args_is_help=True)
 
@@ -82,28 +81,19 @@ def main(
 @app.command("import")
 def import_command(
     ctx: typer.Context,
-    workflow: Annotated[Path, typer.Argument(help="UI-format workflow JSON to import.")],
-    target: Annotated[Path, typer.Argument(help="New directory to create as a git repository.")],
+    workflow: Annotated[Path, typer.Argument(help="UI-format workflow JSON to convert.")],
+    output: Annotated[
+        Path, typer.Option("--output", help="API-format file to write; it must not exist.")
+    ],
     comfyui_url: Annotated[
         str,
         typer.Option(envvar="COMFYUI_URL", help="Address of the ComfyUI server."),
     ] = "http://localhost:8188",
 ) -> None:
-    """Import a UI-format workflow into a new git repository holding its API-format template."""
+    """Convert a UI-format workflow to the API-format file a project's workflow.json holds."""
     deps: CliDeps = ctx.obj if isinstance(ctx.obj, CliDeps) else CliDeps(connect=_connect_comfy)
     with structured_errors(), _LazySource(deps.connect, comfyui_url) as catalog_source:
-        result = import_workflow(workflow, target, catalog_source)
-    typer.echo(result.model_dump_json())
-
-
-@app.command("rescore")
-def rescore_command(
-    target: Annotated[Path, typer.Argument(help="Experiment target whose current goal scores.")],
-    source_run: Annotated[Path, typer.Argument(help="Completed run directory to score again.")],
-) -> None:
-    """Score a run's retained images under the current goal, without rendering again."""
-    with structured_errors():
-        result = rescore_run(target, source_run)
+        result = import_workflow(workflow, output, catalog_source)
     typer.echo(result.model_dump_json())
 
 

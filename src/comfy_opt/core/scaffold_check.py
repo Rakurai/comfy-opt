@@ -8,7 +8,7 @@ from pathlib import Path
 from comfy_opt.core.checks import Finding, FindingTarget, check_target
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
-from comfy_opt.core.template import TEMPLATE_FILE, read_template
+from comfy_opt.core.workflow_file import WORKFLOW_FILE, read_workflow
 
 MODEL_FILE_INPUTS = frozenset(
     {
@@ -35,7 +35,7 @@ MODEL_FILE_INPUTS = frozenset(
 def check_scaffold(target: Path, models: InstalledModels) -> tuple[Finding, ...]:
     """The file-only findings for `target`, then one error per declared model file not installed.
 
-    Reads files only. A template that cannot be read draws no model findings; the file-only
+    Reads files only. A workflow that cannot be read draws no model findings; the file-only
     checks already report it.
     """
     return (*check_target(target), *_check_models(target, models))
@@ -43,15 +43,15 @@ def check_scaffold(target: Path, models: InstalledModels) -> tuple[Finding, ...]
 
 def _check_models(target: Path, models: InstalledModels) -> Iterator[Finding]:
     try:
-        template = read_template(target)
+        workflow = read_workflow(target)
     except ComfyOptError:
         return
-    for node_id, node in template.items():
+    for node_id, node in workflow.items():
         for key, value in node["inputs"].items():
             if key in MODEL_FILE_INPUTS and isinstance(value, str) and not models.has(value):
                 yield Finding(
                     severity="error",
                     rule="model_file_missing",
                     message=f"node {node_id} input {key} names {value}, which ComfyUI lacks",
-                    target=FindingTarget(file=TEMPLATE_FILE, node_id=node_id, key=key),
+                    target=FindingTarget(file=WORKFLOW_FILE, node_id=node_id, key=key),
                 )

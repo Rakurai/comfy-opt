@@ -1,4 +1,4 @@
-"""Helpers for tests that edit an imported target's files and run the import-time checks."""
+"""Helpers for tests that edit a project's files and run the file checks."""
 
 from __future__ import annotations
 
@@ -10,15 +10,14 @@ from typing import Any
 import yaml
 
 from comfy_opt.core.checks import Finding, FindingTarget
-from tests.support.targets import import_t2i, load_yaml
+from tests.support.targets import load_yaml, t2i_project
 
 LONG_TEXT = "A sentence that keeps going and going so it reads as prose. " * 8
 
 
 def fresh_target(tmp_path: Path) -> Path:
-    """A target imported from the text-to-image fixture: node 3 is the sampler."""
-    target, _ = import_t2i(tmp_path)
-    return target
+    """A project holding the text-to-image fixture: node 3 is the sampler."""
+    return t2i_project(tmp_path)
 
 
 def write_yaml(path: Path, document: Mapping[str, Any]) -> None:
@@ -47,42 +46,40 @@ def set_policy(
     write_yaml(path, document)
 
 
-def edit_surface(
-    target: Path, file: str, mutate: Callable[[dict[str, Any]], None]
-) -> None:
-    path = target / "surfaces" / file
+def set_platform_policy(target: Path, **settings: Any) -> None:
+    """Set keys of the policy's `platform_policy` block, as an operator would."""
+    path = target / "clo" / "policy.yaml"
     document = load_yaml(path)
-    mutate(document)
+    document["platform_policy"].update(settings)
     write_yaml(path, document)
 
 
+def edit_workflow(target: Path, mutate: Callable[[dict[str, Any]], None]) -> None:
+    path = target / "workflow.json"
+    workflow = json.loads(path.read_text())
+    mutate(workflow)
+    path.write_text(json.dumps(workflow, indent=2) + "\n")
+
+
+def set_input(target: Path, node_id: str, **values: Any) -> None:
+    """Set inputs of a node in the project's workflow."""
+    edit_workflow(target, lambda workflow: workflow[node_id]["inputs"].update(values))
+
+
+def drop_input(target: Path, node_id: str, key: str) -> None:
+    edit_workflow(target, lambda workflow: workflow[node_id]["inputs"].pop(key))
+
+
 def add_node(target: Path, node_id: str, class_type: str, inputs: Mapping[str, Any]) -> None:
-    """Add a node to the template and its value inputs to `surfaces/misc.yaml`.
-
-    The target stays consistent, so only what the test then changes draws a finding.
-    """
-    path = target / "template.json"
-    template = json.loads(path.read_text())
-    template[node_id] = {"class_type": class_type, "inputs": dict(inputs)}
-    path.write_text(json.dumps(template, indent=2) + "\n")
-    edit_surface(target, "misc.yaml", lambda doc: doc.update({node_id: dict(inputs)}))
+    """Add a node to the project's workflow."""
+    node = {"class_type": class_type, "inputs": dict(inputs)}
+    edit_workflow(target, lambda workflow: workflow.update({node_id: node}))
 
 
-def add_image_loader(target: Path, node_id: str = "10", class_type: str = "LoadImage") -> None:
-    add_node(target, node_id, class_type, {"image": "example.png"})
-
-
-def declare_slots(target: Path, *slots: tuple[str, str]) -> None:
-    """Declare input slots in `goal.yaml` as (name, node id) pairs."""
-    write_goal(target, input_slots=[{"name": n, "node_id": node} for n, node in slots])
-
-
-def write_bindings(target: Path, *entries: tuple[str, str, str]) -> None:
-    """Write `bindings.yaml` from (slot, image, purpose) triples."""
-    write_yaml(
-        target / "bindings.yaml",
-        {"bindings": [{"slot": s, "image": i, "purpose": p} for s, i, p in entries]},
-    )
+def add_image_loader(
+    target: Path, node_id: str = "10", image: str = "example.png", class_type: str = "LoadImage"
+) -> None:
+    add_node(target, node_id, class_type, {"image": image})
 
 
 def place_image(target: Path, relative: str = "input/ref.png") -> None:

@@ -7,20 +7,13 @@ candidate is the worktree's uncommitted edit, so the diff is real `git diff` out
 
 from __future__ import annotations
 
-import json
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from tests.support.adapter import optimus_context
-from tests.support.checks import (
-    declare_slots,
-    edit_surface,
-    place_image,
-    set_policy,
-    write_bindings,
-)
+from tests.support.checks import set_policy
 from tests.support.targets import commit_all, git
 
 
@@ -29,33 +22,11 @@ def freeze(target: Path, *entries: tuple[str, str]) -> None:
     set_policy(target, frozen=[{"node_id": n, "key": k} for n, k in entries])
 
 
-def bind_reference(target: Path, node_id: str = "10") -> None:
-    """Declare a slot on image-loader `node_id` and bind a reference image to it."""
-    declare_slots(target, ("reference", node_id))
-    place_image(target)
-    write_bindings(target, ("reference", "input/ref.png", "the subject to match"))
-
-
 def commit_parent(target: Path) -> str:
     """Commit the target's files as the measured parent; return its revision."""
     if git(target, "status", "--porcelain"):  # an unchanged target is already its own parent
         commit_all(target)
     return git(target, "rev-parse", "HEAD")
-
-
-def edit_template(target: Path, mutate: Callable[[dict[str, Any]], None]) -> None:
-    path = target / "template.json"
-    template = json.loads(path.read_text())
-    mutate(template)
-    path.write_text(json.dumps(template, indent=2) + "\n")
-
-
-def set_surface(target: Path, file: str, node_id: str, **values: Any) -> None:
-    edit_surface(target, file, lambda doc: doc[node_id].update(values))
-
-
-def drop_surface_key(target: Path, file: str, node_id: str, key: str) -> None:
-    edit_surface(target, file, lambda doc: doc[node_id].pop(key))
 
 
 def diff_from_parent(target: Path) -> str:

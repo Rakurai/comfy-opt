@@ -1,4 +1,4 @@
-"""R1, R4 and R5 at the importer: what lands in the target, and that failure writes nothing."""
+"""R1, R4 and R5 at the converter: the one file it writes, and that failure writes nothing."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def git(repo: Path, *args: str) -> str:
 
 @pytest.fixture(autouse=True)
 def no_git_identity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # A machine with no configured git identity must still be able to import.
+    # The converter needs no git identity, and must not write any.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -44,53 +44,38 @@ def write_source(directory: Path, document: object | None = None) -> Path:
     return path
 
 
-def test_import_creates_a_git_target_with_one_baseline_commit(tmp_path: Path) -> None:
+def test_import_writes_into_an_existing_checkout_and_creates_no_repository(
+    tmp_path: Path,
+) -> None:
     source = write_source(tmp_path)
-    target = tmp_path / "experiment"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    git(checkout, "init", "--quiet")
+    (checkout / "keep.txt").write_text("mine")
+    catalog_source = FakeCatalogSource(t2i_catalog())
 
-    result = import_workflow(source, target, FakeCatalogSource(t2i_catalog()))
+    result = import_workflow(source, plain / "workflow.json", catalog_source)
+    import_workflow(source, checkout / "workflow.json", catalog_source)
 
-    assert sorted(p.name for p in target.iterdir() if p.name != ".git") == [
-        ".gitignore",
-        "AGENTS.md",
-        "bindings.yaml",
-        "clo",
-        "goal.yaml",
-        "input",
-        "source.json",
-        "surfaces",
-        "template.json",
+    assert sorted(p.name for p in plain.iterdir()) == ["workflow.json"]
+    assert sorted(p.name for p in checkout.iterdir()) == [".git", "keep.txt", "workflow.json"]
+    assert git(checkout, "status", "--porcelain").splitlines() == [
+        "?? keep.txt",
+        "?? workflow.json",
     ]
-    assert (target / "source.json").read_bytes() == source.read_bytes()
-    assert json.loads((target / "template.json").read_text()) == load_fixture(
+    assert json.loads((plain / "workflow.json").read_text()) == load_fixture(
         "t2i_api_expected.json"
     )
-    assert git(target, "rev-list", "--count", "HEAD") == "1"
-    assert git(target, "status", "--porcelain") == ""
-    assert git(target, "ls-tree", "-r", "--name-only", "HEAD").split() == [
-        ".gitignore",
-        "AGENTS.md",
-        "bindings.yaml",
-        "clo/manifest.json",
-        "clo/policy.yaml",
-        "goal.yaml",
-        "input/.gitkeep",
-        "source.json",
-        "surfaces/misc.yaml",
-        "surfaces/model.yaml",
-        "surfaces/prompts.yaml",
-        "surfaces/sampler.yaml",
-        "template.json",
-    ]
-    assert result.commit == git(target, "rev-parse", "HEAD")
-    assert Path(result.target) == target.resolve()
+    assert Path(result.target) == (plain / "workflow.json").resolve()
     assert result.nodes == 7
 
 
 def test_only_the_node_types_the_workflow_needs_are_read_from_the_catalog(tmp_path: Path) -> None:
     catalog_source = FakeCatalogSource(t2i_catalog())
 
-    import_workflow(write_source(tmp_path), tmp_path / "experiment", catalog_source)
+    import_workflow(write_source(tmp_path), tmp_path / "api.json", catalog_source)
 
     assert catalog_source.requested == [
         frozenset(
@@ -111,7 +96,7 @@ def test_node_type_absent_from_the_catalog_fails_and_writes_nothing(tmp_path: Pa
     }}))
 
     with pytest.raises(ComfyOptError) as raised:
-        import_workflow(source, tmp_path / "experiment", reduced)
+        import_workflow(source, tmp_path / "api.json", reduced)
 
     assert raised.value.code == "unknown_node_type"
     assert raised.value.details["node_type"] == "KSampler"
@@ -125,7 +110,7 @@ def test_group_node_fails_before_comfyui_is_contacted(tmp_path: Path) -> None:
     catalog_source = FakeCatalogSource(t2i_catalog())
 
     with pytest.raises(ComfyOptError) as raised:
-        import_workflow(source, tmp_path / "experiment", catalog_source)
+        import_workflow(source, tmp_path / "api.json", catalog_source)
 
     assert raised.value.code == "unsupported_construct"
     assert raised.value.details["node_id"] == "6"
@@ -138,7 +123,7 @@ def test_unreachable_comfyui_fails_typed_and_writes_nothing(tmp_path: Path) -> N
     down = UnreachableSource(ComfyUnreachableError("ComfyUI is not reachable"))
 
     with pytest.raises(ComfyUnreachableError):
-        import_workflow(source, tmp_path / "experiment", down)
+        import_workflow(source, tmp_path / "api.json", down)
 
     assert_nothing_written(tmp_path, source)
 
@@ -147,23 +132,22 @@ def test_api_format_input_is_rejected_and_writes_nothing(tmp_path: Path) -> None
     source = write_source(tmp_path, load_fixture("t2i_api_expected.json"))
 
     with pytest.raises(ComfyOptError) as raised:
-        import_workflow(source, tmp_path / "experiment", FakeCatalogSource(t2i_catalog()))
+        import_workflow(source, tmp_path / "api.json", FakeCatalogSource(t2i_catalog()))
 
     assert raised.value.code == "api_format_rejected"
     assert_nothing_written(tmp_path, source)
 
 
-def test_existing_target_is_refused_and_left_alone(tmp_path: Path) -> None:
+def test_an_existing_output_file_is_refused_and_left_alone(tmp_path: Path) -> None:
     source = write_source(tmp_path)
-    target = tmp_path / "experiment"
-    target.mkdir()
-    (target / "keep.txt").write_text("mine")
+    target = tmp_path / "api.json"
+    target.write_text("mine")
 
     with pytest.raises(ComfyOptError) as raised:
         import_workflow(source, target, FakeCatalogSource(t2i_catalog()))
 
     assert raised.value.code == "target_exists"
-    assert [p.name for p in target.iterdir()] == ["keep.txt"]
+    assert target.read_text() == "mine"
 
 
 def test_missing_and_unparseable_sources_fail_with_their_own_codes(tmp_path: Path) -> None:
@@ -172,9 +156,9 @@ def test_missing_and_unparseable_sources_fail_with_their_own_codes(tmp_path: Pat
     garbage.write_text("{not json")
 
     with pytest.raises(ComfyOptError) as missing:
-        import_workflow(tmp_path / "absent.json", tmp_path / "a", catalog_source)
+        import_workflow(tmp_path / "absent.json", tmp_path / "a.json", catalog_source)
     with pytest.raises(ComfyOptError) as unparseable:
-        import_workflow(garbage, tmp_path / "b", catalog_source)
+        import_workflow(garbage, tmp_path / "b.json", catalog_source)
 
     assert missing.value.code == "source_not_found"
     assert unparseable.value.code == "invalid_workflow"

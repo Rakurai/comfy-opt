@@ -6,13 +6,13 @@ execution path: `run` claims the output leaf optimus assigns (`claim_output_leaf
 run directory under the output root when standalone, and `evaluate` reports the run's native
 metrics, constraints and evidence reference. It reads no ambient variable: the ComfyUI address,
 the standalone run id and the analyst key arrive in the `env` optimus resolves for each recipient
-from the manifest's declarations.
+from the manifest's declarations. The replica count and the analyst endpoint come from the
+project's `clo/policy.yaml`.
 """
 
 from __future__ import annotations
 
 import logging
-import subprocess
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -30,10 +30,9 @@ from clo.models.evaluation import EvaluationResult, ExecutionConfig, RunnerOutpu
 from clo.models.manifest import Manifest
 
 from comfy_opt.comfy_client import ComfyClient, ComfyUnreachableError
-from comfy_opt.core.child_env import git_environment
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.models import InstalledModels
-from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy
+from comfy_opt.core.platform_schemas import PlatformConfig, PlatformPolicy, load_platform_policy
 from comfy_opt.core.released_feedback import (
     describe_failure,
     redact_address,
@@ -44,10 +43,9 @@ from comfy_opt.core.result_mapping import map_evaluation, replica_count
 from comfy_opt.core.run_files import RunDirectory
 from comfy_opt.core.run_record import AnalystSkipped, ExecutionIdentity, RunEvidence
 from comfy_opt.core.scaffold_check import check_scaffold
-from comfy_opt.core.seeds import STANDALONE_RUN_IDENTITY, chain_seed
 from comfy_opt.evaluator import MediaCritic, evaluate_run
 from comfy_opt.proposal_check import GUIDANCE, proposal_objections
-from comfy_opt.runner import ReplicaSettings, RunSource, run_evaluation
+from comfy_opt.runner import RunSource, run_evaluation
 from comfy_opt.standalone_run import claim_standalone_run, output_root, select_analyst
 
 _LOG = logging.getLogger(__name__)
@@ -83,17 +81,15 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         return GUIDANCE
 
     def check(self, diff: str, context: CheckContext) -> list[CheckObjection]:
-        """Objections to a proposal that changes a frozen input or one a bound upload supplies,
-        or that no longer assembles. The working policy snapshot decides what is frozen."""
+        """Objections to a proposal that changes a frozen input, names a project image that does
+        not exist or cannot be read. The working policy snapshot decides what is frozen."""
         messages = proposal_objections(context.worktree_path, context.policy.platform_policy)
         return [CheckObjection(severity="high", message=message) for message in messages]
 
     def scaffold_check(
         self, plugin_dir: Path, manifest: Manifest, env: Mapping[str, str]
     ) -> list[ValidationError]:
-        config = PlatformConfig.model_validate(manifest.platform_config or {})
-        undeclared = _undeclared_analyst_key(config, manifest)
-        url = _url(config, env)
+        url = _url(env)
         try:
             with self._connect(url) as source:
                 source.check_reachable()
@@ -106,31 +102,25 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
                 if error.code == "comfy_unreachable"
                 else f"ComfyUI at {address} gave an unusable answer ({safe_code(error.code)})"
             )
-            return [*undeclared, ValidationError(message=message, category=error.code)]
+            return [ValidationError(message=message, category=error.code)]
         return [
-            *undeclared,
-            *(
-                ValidationError(
-                    path=finding.target.file or "", message=finding.message, category=finding.rule
-                )
-                for finding in check_scaffold(plugin_dir, installed)
-            ),
+            ValidationError(
+                path=finding.target.file or "", message=finding.message, category=finding.rule
+            )
+            for finding in check_scaffold(plugin_dir, installed)
         ]
 
     def run(self, plugin_dir: Path, manifest: Manifest, config: ExecutionConfig) -> RunnerOutput:
         platform = PlatformConfig.model_validate(manifest.platform_config or {})
-        url = _url(platform, config.env)
+        url = _url(config.env)
         leaf = claim_output_leaf(config)
         try:
             if leaf is None:
                 run_id = _declared(manifest.secrets.standalone_run_id, config.env)
                 run_dir = claim_standalone_run(plugin_dir, platform, run_id)
-                identity = STANDALONE_RUN_IDENTITY
             else:
-                execution = _execution_identity(config)
-                run_dir = RunDirectory.claim(leaf, execution)
-                identity = f"{execution.run_id}/{execution.experiment_id}"
-            output = self._run(plugin_dir, platform, run_dir, identity, url)
+                run_dir = RunDirectory.claim(leaf, _execution_identity(config))
+            output = self._run(plugin_dir, platform, run_dir, url)
             failure = _evidence(output).failure
             if leaf is not None and failure is not None and failure.phase == "unreachable":
                 # Inside an optimization the server lost mid-run is an environment fault, not a
@@ -148,20 +138,15 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         plugin_dir: Path,
         platform: PlatformConfig,
         run_dir: RunDirectory,
-        run_identity: str,
         url: str,
     ) -> RunnerOutput:
-        settings = ReplicaSettings(
-            count=platform.seed_replicas,
-            chain_seed=_chain_seed(plugin_dir, platform.chain_seed),
-            run_identity=run_identity,
-        )
+        policy = load_platform_policy(plugin_dir)
         with self._connect(url) as source:
             evidence = run_evaluation(
                 plugin_dir,
                 source,
                 run_dir,
-                settings,
+                replicas=policy.seed_replicas,
                 timeout_s=float(platform.run_timeout_s),
             )
         return RunnerOutput(
@@ -182,7 +167,9 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         client: httpx.Client | None = None
         try:
             analyst: MediaCritic | AnalystSkipped
-            analyst, client = select_analyst(platform, config.env)
+            analyst, client = select_analyst(
+                platform, load_platform_policy(plugin_dir), config.env
+            )
             result = evaluate_run(
                 plugin_dir,
                 evidence,
@@ -226,29 +213,13 @@ class ComfyOptPlatformAdapter(BasePlatformAdapter):
         return describe_failure(_evidence(output).failure)
 
 
-def _undeclared_analyst_key(config: PlatformConfig, manifest: Manifest) -> list[ValidationError]:
-    """The finding for an analyst whose key variable the evaluator is not declared to receive: the
-    key would never reach it, so every evaluation would skip the analyst. Reads names only."""
-    if config.analyst is None:
-        return []
-    name = config.analyst.api_key_env
-    evaluator = manifest.secrets.evaluator
-    if name in (*evaluator.required, *evaluator.optional):
-        return []
-    message = (
-        f"the analyst's key variable {name} is not declared for the evaluator; "
-        "add it to secrets.evaluator.optional"
-    )
-    return [ValidationError(path="clo/manifest.json", message=message, category="analyst_key")]
-
-
 def _declared(name: str | None, env: Mapping[str, str]) -> str | None:
     """The value of the variable the manifest declares under `name`, when one was supplied."""
     return env.get(name) if name else None
 
 
-def _url(config: PlatformConfig, env: Mapping[str, str]) -> str:
-    return config.comfyui_url or env.get(URL_ENV) or DEFAULT_COMFYUI_URL
+def _url(env: Mapping[str, str]) -> str:
+    return env.get(URL_ENV) or DEFAULT_COMFYUI_URL
 
 
 def _evidence_ref(reference: str, config: ExecutionConfig) -> str:
@@ -269,26 +240,6 @@ def _execution_identity(config: ExecutionConfig) -> ExecutionIdentity:
     return ExecutionIdentity(
         run_id=config.run_id, experiment_id=config.experiment_id, attempt_id=config.attempt_id
     )
-
-
-def _chain_seed(plugin_dir: Path, override: int | None) -> int:
-    """The chain seed: the configured override, otherwise derived from the target's first commit."""
-    if override is not None:
-        return chain_seed("", override)
-    command = ["git", "-C", str(plugin_dir), "rev-list", "--max-parents=0", "HEAD"]
-    try:
-        done = subprocess.run(
-            command, capture_output=True, text=True, check=False, env=git_environment()
-        )
-    except OSError as error:
-        raise ComfyOptError("git_failed", f"git rev-list failed: {error}") from error
-    if done.returncode != 0:
-        _LOG.warning("git rev-list failed with status %d", done.returncode)
-        raise ComfyOptError("git_failed", f"git rev-list failed with status {done.returncode}")
-    roots = done.stdout.split()
-    if not roots:
-        raise ComfyOptError("git_failed", "git rev-list found no first commit")
-    return chain_seed(roots[-1])
 
 
 def _evidence(output: RunnerOutput) -> RunEvidence:

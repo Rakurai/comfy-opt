@@ -1,59 +1,40 @@
-"""Seed detection, resolution, draws and strategy (`docs/model.md`, Seeds and replicas).
+"""Seed detection and replica derivation (`docs/model.md`, Seeds and replicas).
 
-Pure: no ComfyUI transport and no optimus. The runner supplies the assembled graph, the template,
-the node catalog (or none), the goal pins, the chain seed, the run identity and the configured
-replica count, and receives the seed tuples to submit and the strategy to report.
+Pure: no ComfyUI transport and no optimus. Replica 0 submits the workflow's own seed values; each
+later replica changes only the seed inputs, each to a value derived from that input's stored value
+and the replica index.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from comfy_opt.core.catalog import NodeCatalog
-from comfy_opt.core.decomposition import is_connection
-from comfy_opt.core.goal import PinnedInput
+from comfy_opt.core.workflow_file import is_connection
 from comfy_opt.core.workflow_format import ApiWorkflow
 
 SEED_NAMES = frozenset({"seed", "noise_seed", "rand_seed"})
 """Input keys that are seed inputs by name, compared case-insensitively."""
 
-STANDALONE_RUN_IDENTITY = "evaluate"
-"""The run identity of a standalone `clo evaluate` run."""
-
 SEED_LIMIT = 2**64
-"""Draws are integers in `0 .. SEED_LIMIT - 1`."""
+"""Derived seeds are integers in `0 .. SEED_LIMIT - 1`."""
 
-Resolution = Literal["goal_pin", "surface", "random"]
-SeedLabel = Literal["goal_pinned", "clamped_for_isolation", "random", "no_seed_inputs"]
 SeedDetection = Literal["catalog", "names_only"]
-
-
-@dataclass(frozen=True)
-class SeedStrategy:
-    """The label and the precedence step that decided it."""
-
-    label: SeedLabel
-    source: Literal["goal_pin", "surface", "random", "none"]
-
-    def as_mapping(self) -> dict[str, str]:
-        return {"label": self.label, "source": self.source}
 
 
 @dataclass(frozen=True)
 class SeedPlan:
     """What a run does about seeds.
 
-    `inputs` are the detected seed inputs as `"<node_id>.<key>"`, in graph order, each with its
-    resolution. `replicas` holds one `{input: value}` mapping per replica to run.
+    `inputs` are the detected seed inputs as `"<node_id>.<key>"`, in graph order. `replicas` holds
+    one `{input: value}` mapping per replica to run.
     """
 
     inputs: tuple[str, ...]
-    resolutions: Mapping[str, Resolution]
     replicas: tuple[Mapping[str, int], ...]
-    strategy: SeedStrategy
     detection: SeedDetection
 
     @property
@@ -61,20 +42,10 @@ class SeedPlan:
         return len(self.replicas)
 
 
-def chain_seed(first_commit: str, override: int | None = None) -> int:
-    """The chain seed: `override` (`platform_config.chain_seed`) when set, otherwise a hash of
-    the target's first commit, so later commits leave it unchanged."""
-    if override is not None:
-        return override
-    return _digest(f"first-commit:{first_commit}")
-
-
-def draw_seed(chain: int, run_identity: str, replica: int, seed_input: str) -> int:
-    """A deterministic integer in `0 .. 2**64 - 1` for one input of one replica.
-
-    Independent of Python's per-process string hashing.
-    """
-    return _digest(f"{chain}\x00{run_identity}\x00{replica}\x00{seed_input}")
+def derive_seed(stored: int, replica: int) -> int:
+    """The seed of replica `replica` for an input that stores `stored`: an integer in
+    `0 .. 2**64 - 1`, independent of Python's per-process string hashing."""
+    return _digest(f"{stored}\x00{replica}")
 
 
 def detect_seed_inputs(
@@ -111,56 +82,27 @@ def detect_seed_identities(
     return tuple(found), "names_only" if catalog is None else "catalog"
 
 
-def plan_seeds(
-    graph: ApiWorkflow,
-    template: ApiWorkflow,
-    catalog: NodeCatalog | None,
-    pins: Iterable[PinnedInput],
-    chain: int,
-    run_identity: str,
-    replicas: int,
-) -> SeedPlan:
-    """Detect, resolve and draw.
+def plan_seeds(graph: ApiWorkflow, catalog: NodeCatalog | None, replicas: int) -> SeedPlan:
+    """Detect the seed inputs and derive each replica's values.
 
-    Each input resolves by precedence: a goal pin, then a surface override (the assembled value
-    differs from the template's value), otherwise a runner draw. One replica runs when nothing is
-    drawn, otherwise `replicas`.
+    Replica 0 holds the stored values. Later replicas derive from them, so the same workflow
+    always renders the same replicas. One replica runs when the graph has no seed input,
+    otherwise `replicas`.
     """
     inputs, detection = detect_seed_inputs(graph, catalog)
-    pinned = {f"{pin.node_id}.{pin.key}" for pin in pins}
-    resolutions: dict[str, Resolution] = {}
-    for name in inputs:
-        if name in pinned:
-            resolutions[name] = "goal_pin"
-        elif _value_at(graph, name) != _value_at(template, name):
-            resolutions[name] = "surface"
-        else:
-            resolutions[name] = "random"
-    count = replicas if "random" in resolutions.values() else 1
+    stored = {name: _stored(graph, name) for name in inputs}
+    count = replicas if inputs else 1
     seeds = tuple(
         {
-            name: draw_seed(chain, run_identity, index, name)
-            if resolutions[name] == "random"
-            else _held(graph, name)
-            for name in inputs
+            name: value if index == 0 else derive_seed(value, index)
+            for name, value in stored.items()
         }
         for index in range(count)
     )
-    return SeedPlan(inputs, resolutions, seeds, _strategy(resolutions), detection)
+    return SeedPlan(inputs, seeds, detection)
 
 
-def _strategy(resolutions: Mapping[str, Resolution]) -> SeedStrategy:
-    values = set(resolutions.values())
-    if not values:
-        return SeedStrategy("no_seed_inputs", "none")
-    if values == {"goal_pin"}:
-        return SeedStrategy("goal_pinned", "goal_pin")
-    if "surface" in values:
-        return SeedStrategy("clamped_for_isolation", "surface")
-    return SeedStrategy("random", "random")
-
-
-def _held(graph: ApiWorkflow, name: str) -> int:
+def _stored(graph: ApiWorkflow, name: str) -> int:
     value = _value_at(graph, name)
     assert isinstance(value, int)  # detected as an integer input
     return value

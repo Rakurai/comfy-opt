@@ -14,13 +14,13 @@ from comfy_opt.cli import app
 pytestmark = pytest.mark.smoke
 
 
-def test_live_import_produces_a_non_empty_template(tmp_path: Path) -> None:
+def test_live_import_produces_a_non_empty_workflow(tmp_path: Path) -> None:
     workflow = os.environ.get("COMFY_OPT_SMOKE_WORKFLOW")
     if not workflow:
         pytest.fail("Set COMFY_OPT_SMOKE_WORKFLOW to a UI-format workflow file")
-    target = tmp_path / "experiment"
+    output = tmp_path / "workflow.json"
 
-    result = CliRunner().invoke(app, ["import", workflow, str(target)])
+    result = CliRunner().invoke(app, ["import", workflow, "--output", str(output)])
 
     assert result.exit_code == 0, result.stderr
-    assert json.loads((target / "template.json").read_text())
+    assert json.loads(output.read_text())

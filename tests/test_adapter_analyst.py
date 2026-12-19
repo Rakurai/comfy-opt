@@ -1,6 +1,6 @@
 """E8 to E11, E14 (partial) and the degraded-evaluation decision, through `clo evaluate`.
 
-The analyst is the optional `platform_config.analyst`. With none, or with its key unset or empty
+The analyst is the optional `platform_policy.analyst`. With none, or with its key unset or empty
 for the evaluator, `clo evaluate` still renders, decodes and measures and reports the images
 unjudged. ComfyUI is a scripted facade and the vision endpoint a fake behind httpx's mock
 transport, so nothing leaves the process.

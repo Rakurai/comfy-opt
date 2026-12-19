@@ -2,9 +2,9 @@
 
 Everything is driven through `clo evaluate` against a scripted facade, so the tests see what a
 consumer sees: the graphs ComfyUI was sent, the manifest the run left and the result `clo`
-printed. Expected seeds are read from the submitted graphs, never recomputed, and the draw is
-pinned by the properties the specification gives it (deterministic, distinct per replica, and
-dependent on the chain seed and the first commit), not by its formula.
+printed. Replica 0 submits the workflow's stored seeds; expected derived seeds are read from the
+submitted graphs, never recomputed, and pinned by the properties the specification gives them
+(deterministic, distinct per replica, dependent only on the stored value and the replica index).
 """
 
 from __future__ import annotations
@@ -16,20 +16,26 @@ from typing import Any
 import pytest
 
 from comfy_opt.comfy_client import ExecutionError, RunOutcome
-from comfy_opt.core.assembler import graph_sha256
 from comfy_opt.core.errors import ComfyOptError
+from comfy_opt.core.workflow_file import graph_sha256
 from tests.support.analyst_endpoint import configure_analyst
 from tests.support.catalogs import catalog, node_spec, widget
-from tests.support.checks import add_node, edit_surface, fresh_target, write_goal
-from tests.support.goals import axis
+from tests.support.checks import (
+    add_node,
+    drop_input,
+    edit_workflow,
+    fresh_target,
+    set_platform_policy,
+)
 from tests.support.png import png_bytes
+from tests.support.proposals import commit_parent, freeze, objections
 from tests.support.run_source import FakeRunSource
-from tests.support.standalone import evaluate, evaluated, set_platform_config, use
-from tests.support.targets import commit_all, load_yaml
+from tests.support.standalone import evaluate, evaluated, use
+from tests.support.targets import commit_all
 
 pytestmark = pytest.mark.usefixtures("isolated_git")
 
-TEMPLATE_SEED = 156680208700286
+WORKFLOW_SEED = 156680208700286
 SEED_MAX = 2**64 - 1
 
 
@@ -55,26 +61,14 @@ def recorded_seeds(manifest: dict[str, Any]) -> list[dict[str, int]]:
     return [replica["seeds"] for replica in manifest["replicas"]]
 
 
-def pin_sampler_seed(target: Path, value: int) -> None:
-    write_goal(
-        target,
-        axes=[axis("quality", 1)],
-        pinned_inputs=[{"node_id": "3", "key": "seed", "value": value}],
-    )
-
-
 def drop_sampler_seed(target: Path) -> None:
-    path = target / "template.json"
-    template = json.loads(path.read_text())
-    del template["3"]["inputs"]["seed"]
-    path.write_text(json.dumps(template, indent=2) + "\n")
-    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].pop("seed"))
+    drop_input(target, "3", "seed")
 
 
 # E1, E5: how many replicas run
 
 
-def test_four_seed_replicas_run_by_default_each_with_its_own_seed_in_its_own_graph(
+def test_four_seed_replicas_run_by_default_the_first_with_the_workflows_own_seed(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = FakeRunSource()
@@ -85,6 +79,7 @@ def test_four_seed_replicas_run_by_default_each_with_its_own_seed_in_its_own_gra
     seeds = sampler_seeds(source)
     assert len(seeds) == 4
     assert len(set(seeds)) == 4
+    assert seeds[0] == WORKFLOW_SEED
     assert all(0 <= seed <= SEED_MAX for seed in seeds)
     assert recorded_seeds(manifest) == [{"3.seed": seed} for seed in seeds]
     assert [r["replica_index"] for r in manifest["replicas"]] == [0, 1, 2, 3]
@@ -99,7 +94,7 @@ def test_four_seed_replicas_run_by_default_each_with_its_own_seed_in_its_own_gra
 def test_the_configured_replica_count_sets_how_many_are_submitted(
     target: Path, monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
-    set_platform_config(target, seed_replicas=count)
+    set_platform_policy(target, seed_replicas=count)
     source = FakeRunSource()
     use(monkeypatch, source)
 
@@ -110,10 +105,10 @@ def test_the_configured_replica_count_sets_how_many_are_submitted(
     assert len(set(sampler_seeds(source))) == count
 
 
-# E3: how a seed resolves
+# E3: which seeds a run uses
 
 
-def test_evaluating_the_same_target_state_twice_reproduces_the_seeds(
+def test_evaluating_the_same_workflow_twice_reproduces_the_seeds(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, second = FakeRunSource(), FakeRunSource()
@@ -125,137 +120,75 @@ def test_evaluating_the_same_target_state_twice_reproduces_the_seeds(
     assert sampler_seeds(first) == sampler_seeds(second)
 
 
-def test_a_later_commit_does_not_change_the_seeds_because_the_chain_seed_is_the_first_commit(
+def test_a_changed_prompt_keeps_the_seeds_and_an_edited_seed_changes_them(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    before = FakeRunSource()
+    before, edited_prompt, edited_seed = FakeRunSource(), FakeRunSource(), FakeRunSource()
     use(monkeypatch, before)
     evaluated(target)
-    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"steps": 7}))
+    edit_workflow(target, lambda w: w["6"]["inputs"].update(text="a different prompt"))
     commit_all(target)
-    after = FakeRunSource()
-    use(monkeypatch, after)
+    use(monkeypatch, edited_prompt)
+    evaluated(target)
+    edit_workflow(target, lambda w: w["3"]["inputs"].update(seed=42))
+    commit_all(target)
+    use(monkeypatch, edited_seed)
     evaluated(target)
 
-    assert after.submitted[0]["3"]["inputs"]["steps"] == 7
-    assert sampler_seeds(after) == sampler_seeds(before)
+    assert edited_prompt.submitted[0]["6"]["inputs"]["text"] == "a different prompt"
+    assert sampler_seeds(edited_prompt) == sampler_seeds(before)
+    assert sampler_seeds(edited_seed)[0] == 42
+    assert not set(sampler_seeds(edited_seed)) & set(sampler_seeds(before))
 
 
-def test_the_chain_seed_override_decides_the_draws(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def seeds_with(directory: str, chain_seed: int | None) -> list[int]:
-        (tmp_path / directory).mkdir()
-        target = fresh_target(tmp_path / directory)
-        if chain_seed is not None:
-            set_platform_config(target, chain_seed=chain_seed)
-        source = FakeRunSource()
-        use(monkeypatch, source)
-        evaluated(target)
-        return sampler_seeds(source)
-
-    monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.delenv("COMFY_OPT_RUN_ID", raising=False)
-    one, same_one_elsewhere = seeds_with("a", 1), seeds_with("b", 1)
-    two, derived = seeds_with("c", 2), seeds_with("d", None)
-
-    assert one == same_one_elsewhere
-    assert len({tuple(one), tuple(two), tuple(derived)}) == 3
-
-
-def test_a_goal_pin_holds_the_seed_in_one_replica_and_is_reported_goal_pinned(
+def test_replica_one_submits_the_stored_values_and_a_frozen_input_cannot_be_changed(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pin_sampler_seed(target, 7)
+    stored = json.loads((target / "workflow.json").read_text())
     source = FakeRunSource()
     use(monkeypatch, source)
+    evaluated(target)
+    freeze(target, ("3", "seed"))
+    commit_parent(target)
+    edit_workflow(target, lambda w: w["3"]["inputs"].update(seed=42))
 
-    evaluation, manifest = evaluated(target)
-
-    assert sampler_seeds(source) == [7]
-    assert recorded_seeds(manifest) == [{"3.seed": 7}]
-    expected = {"label": "goal_pinned", "source": "goal_pin"}
-    assert manifest["seed_strategy"] == expected
-    assert evaluation["details"]["seed_strategy"] == expected
-
-
-def test_a_goal_pin_wins_over_a_surface_value(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pin_sampler_seed(target, 7)
-    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"seed": 99}))
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    _, manifest = evaluated(target)
-
-    assert sampler_seeds(source) == [7]
-    assert manifest["seed_strategy"]["label"] == "goal_pinned"
+    assert source.submitted[0] == stored
+    for graph in source.submitted[1:]:
+        assert graph["3"]["inputs"]["seed"] != stored["3"]["inputs"]["seed"]
+        graph["3"]["inputs"]["seed"] = stored["3"]["inputs"]["seed"]
+        assert graph == stored
+    [objection] = objections(target)
+    assert "seed" in objection and "frozen" in objection
 
 
-def test_a_surface_value_differing_from_the_template_clamps_the_seed_for_isolation(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    edit_surface(target, "sampler.yaml", lambda doc: doc["3"].update({"seed": 42}))
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    evaluation, manifest = evaluated(target)
-
-    assert sampler_seeds(source) == [42]
-    assert len(manifest["replicas"]) == 1
-    expected = {"label": "clamped_for_isolation", "source": "surface"}
-    assert manifest["seed_strategy"] == expected
-    assert evaluation["details"]["seed_strategy"] == expected
-
-
-def test_an_unaltered_surface_seed_is_drawn_over_and_reported_random(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert load_yaml(target / "surfaces" / "sampler.yaml")["3"]["seed"] == TEMPLATE_SEED
-    source = FakeRunSource()
-    use(monkeypatch, source)
-
-    evaluation, manifest = evaluated(target)
-
-    assert TEMPLATE_SEED not in sampler_seeds(source)
-    expected = {"label": "random", "source": "random"}
-    assert manifest["seed_strategy"] == expected
-    assert evaluation["details"]["seed_strategy"] == expected
-
-
-def test_each_seed_input_resolves_on_its_own_a_pinned_one_holds_while_another_is_drawn(
+def test_each_seed_input_replicates_from_its_own_stored_value(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     add_node(target, "11", "RandomNoise", {"noise_seed": 5})
-    pin_sampler_seed(target, 7)
     source = FakeRunSource()
     use(monkeypatch, source)
 
     _, manifest = evaluated(target)
 
     assert len(source.submitted) == 4
-    assert {s["3.seed"] for s in recorded_seeds(manifest)} == {7}
-    drawn = [graph["11"]["inputs"]["noise_seed"] for graph in source.submitted]
-    assert len(set(drawn)) == 4
-    assert [s["11.noise_seed"] for s in recorded_seeds(manifest)] == drawn
-    assert manifest["seed_strategy"]["label"] == "random"
+    noise = [graph["11"]["inputs"]["noise_seed"] for graph in source.submitted]
+    assert noise[0] == 5
+    assert len(set(noise)) == 4
+    assert sampler_seeds(source)[0] == WORKFLOW_SEED
+    assert [s["11.noise_seed"] for s in recorded_seeds(manifest)] == noise
 
 
-def test_a_target_with_no_seed_input_renders_one_replica_and_says_so(
+def test_a_workflow_with_no_seed_input_renders_one_replica(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drop_sampler_seed(target)
     source = FakeRunSource()
     use(monkeypatch, source)
 
-    evaluation, manifest = evaluated(target)
+    _, manifest = evaluated(target)
 
     assert len(source.submitted) == 1
     assert recorded_seeds(manifest) == [{}]
-    expected = {"label": "no_seed_inputs", "source": "none"}
-    assert manifest["seed_strategy"] == expected
-    assert evaluation["details"]["seed_strategy"] == expected
 
 
 # E2: how a seed input is found

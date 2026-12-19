@@ -23,7 +23,7 @@ from tests.smoke import test_live_standalone_evaluation as live_standalone
 from tests.smoke.operator import SEED_VALUE, final_error, pin_seeds
 from tests.support.models import sd15_installed
 from tests.support.offline_comfy import DIAGNOSTIC, OfflineComfy, OfflineConnector
-from tests.support.targets import import_t2i
+from tests.support.targets import t2i_project
 from tests.support.ui import FIXTURES
 
 REPO = Path(__file__).resolve().parents[1]
@@ -48,43 +48,46 @@ def comfy(
 def test_the_live_scaffold_check_passes_offline_and_reports_each_failure(
     tmp_path: Path, comfy: OfflineComfy
 ) -> None:
-    live_scaffold.test_live_scaffold_check_on_an_imported_target(tmp_path)
+    live_scaffold.test_live_scaffold_check_on_a_converted_project(tmp_path)
 
     report = json.loads((tmp_path / "report" / "scaffold_check.json").read_text())
     assert report["sound"] == {"valid": True, "errors": []}
     assert len(report["unreachable"]["errors"]) == 1
 
 
-def test_the_live_standalone_evaluation_passes_offline_with_one_pinned_submission(
+def test_the_live_standalone_evaluation_passes_offline_with_one_seeded_submission(
     tmp_path: Path, comfy: OfflineComfy
 ) -> None:
-    live_standalone.test_live_standalone_evaluation_of_an_imported_target(tmp_path)
+    live_standalone.test_live_standalone_evaluation_of_a_converted_project(tmp_path)
 
     report = json.loads((tmp_path / "report" / "standalone_evaluation.json").read_text())
     assert report["seeds"] == {"3.seed": SEED_VALUE}
     [submitted] = comfy.submitted
     assert submitted["3"]["inputs"]["seed"] == SEED_VALUE
-    assert report["manifest"]["seed_strategy"] == {"label": "goal_pinned", "source": "goal_pin"}
     retained = [o["file"] for r in report["manifest"]["replicas"] for o in r["outputs"]]
     assert len(retained) == 1
 
 
-def test_the_smoke_pin_leaves_the_template_the_surfaces_and_the_output_root_alone(
+def test_the_smoke_seed_leaves_the_other_inputs_and_the_output_root_alone(
     tmp_path: Path, isolated_git: None
 ) -> None:
-    target, _ = import_t2i(tmp_path)
+    target = t2i_project(tmp_path)
     manifest_path = target / "clo" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["platform_config"] = {"output_root": str(tmp_path / "elsewhere")}
     manifest_path.write_text(json.dumps(manifest))
-    kept = [target / "template.json", *sorted((target / "surfaces").glob("*.yaml"))]
-    before = {path: path.read_bytes() for path in kept}
+    before = json.loads((target / "workflow.json").read_text())
 
-    pin_seeds(target, [{"node_id": "3", "key": "seed"}])
+    seeds = pin_seeds(target)
 
-    assert before and {path: path.read_bytes() for path in kept} == before
+    after = json.loads((target / "workflow.json").read_text())
+    assert seeds == ["3.seed"]
+    assert after["3"]["inputs"]["seed"] == SEED_VALUE
+    after["3"]["inputs"]["seed"] = before["3"]["inputs"]["seed"]
+    assert after == before
     config = json.loads(manifest_path.read_text())["platform_config"]
-    assert config == {"output_root": str(tmp_path / "elsewhere"), "seed_replicas": 1}
+    assert config == {"output_root": str(tmp_path / "elsewhere")}
+    assert "seed_replicas: 1" in (target / "clo" / "policy.yaml").read_text()
 
 
 @pytest.mark.parametrize(
@@ -118,7 +121,7 @@ def scaffold_process(target: Path, mode: str) -> subprocess.CompletedProcess[str
 def test_a_real_process_ends_stderr_with_the_scaffold_error_after_its_diagnostics(
     tmp_path: Path, isolated_git: None
 ) -> None:
-    target, _ = import_t2i(tmp_path)
+    target = t2i_project(tmp_path)
 
     sound = scaffold_process(target, "sound")
     down = scaffold_process(target, "unreachable")
