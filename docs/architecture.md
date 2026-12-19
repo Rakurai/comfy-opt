@@ -1,39 +1,39 @@
 # Architecture
 
-This document owns the approved engineering structure of comfy-opt and the constraints it holds. Mechanical facts (schema fields, signatures, configuration keys, module lists) belong to the code.
+This document owns the approved engineering structure of comfy-opt and the constraints it holds.
 
 ## Relationship to optimus
 
-comfy-opt is an optimus `PlatformAdapter` registered as platform `comfy-opt` through the `clo.platforms` entry point. The adapter is the only module that imports optimus; the workflow primitives it wires together live in `core/`, free of optimus imports and of ComfyUI transport, a testability boundary rather than a product surface. Optimus is a pinned git dependency; "the current contract" means that pin.
+comfy-opt is an optimus `PlatformAdapter` registered as platform `comfy-opt` through the `clo.platforms` entry point. The adapter is the only module that imports optimus; the workflow primitives it wires together live in `core/`, free of optimus imports and of ComfyUI transport, a testability boundary rather than a product surface. Optimus is a pinned git dependency, and the pin defines the contract comfy-opt targets.
 
 Optimus owns the loop: the builder conversation, the policy snapshot, allowed edits, budget, repair, Git history and commits. comfy-opt owns what sits behind the adapter hooks and adds no lifecycle concept that competes with optimus's. Optimus's `EvaluationResult` is the wire contract and is never redefined: metrics, constraints, an evidence reference and `feedback` carry what optimus records and shows the next try; `details` and the files in the attempt's directory carry the rest.
 
 The adapter supplies:
 
 - `bootstrap`: the starting manifest for `clo start`, built in memory. It writes nothing and contacts no ComfyUI. The manifest declares `COMFYUI_URL`, `COMFY_OPT_RUN_ID` and, optional for the evaluator, `COMFY_OPT_ANALYST_API_KEY`.
-- `prompt_fragment`: builder guidance, with the model files ComfyUI lists for the common core loaders (at most 40 names each). Without ComfyUI the list is left out.
-- `check`: objections to a proposal before it renders (see Check).
+- `prompt_fragment`: builder guidance, with the model files ComfyUI lists for the common core loaders. Without ComfyUI the list is left out.
+- `check`: objections to a proposal before it renders.
 - `run`, `has_comparable_output`, `evaluate` and the failure description. `run` claims the leaf optimus assigns and renders; `evaluate` scores it and returns metrics, constraints, evidence reference and `feedback`.
 - `scaffold_check`, which optimus runs only under `clo scaffold-check`, never at the start of a run.
 
 ## One workflow file
 
-The project holds one workflow, `workflow.json`, in ComfyUI API format. It is the manifest's only surface; the builder may create and edit it. The operator supplies `goal.yaml` and `clo/policy.yaml` with `--file`, so each try commits them and the builder cannot edit them. Project images live under `input/` and arrive the same way. The runner submits the file as written (see `docs/model.md`).
+The project holds one workflow, `workflow.json`, in ComfyUI API format. It is the manifest's only surface; the builder may create and edit it. The operator supplies `goal.yaml` and `clo/policy.yaml` with `--file`, so each try commits them and the builder cannot edit them. Project images live under `input/` and arrive the same way. The runner submits the file as written.
 
 ## Settings
 
-`platform_policy` in `clo/policy.yaml` holds `tuning.frozen`, `seed_replicas` (default 4) and the optional `analyst: {base_url, model}`; unknown keys are rejected. `platform_config` in the manifest holds only `output_root`, `run_timeout_s`, `bimodality_threshold` and `analyst_timeout_s`. The ComfyUI address is `COMFYUI_URL` or `http://localhost:8188`, everywhere. The analyst key is `COMFY_OPT_ANALYST_API_KEY` and is never written to a file. Optimus hands each recipient only the variables the manifest declares, so the optimizer's credential reaches neither the analyst, ComfyUI nor the MCP server.
+`platform_policy` in `clo/policy.yaml` holds what the operator decides per run: the frozen inputs, the seed replica count and the analyst endpoint. `platform_config` in the manifest holds only process settings: the output root, timeouts and the bimodality threshold. Both reject unknown keys. The ComfyUI address is `COMFYUI_URL` or `http://localhost:8188`, everywhere. The analyst key is `COMFY_OPT_ANALYST_API_KEY` and is never written to a file. Optimus hands each recipient only the variables the manifest declares, so the optimizer's credential reaches neither the analyst, ComfyUI nor the MCP server.
 
 A started project therefore needs no manifest edit. It scores once the operator supplies a goal, an analyst endpoint and the key.
 
 ## Check
 
-`check` runs before each render and returns objections in one round, each naming the node and key and never a value:
+`check` runs before each render and returns every objection in one round. An objection names the node and key and never a value, except that the ComfyUI objections name the class or model file to correct:
 
 - a frozen input changed from the parent. When the parent has no `workflow.json` the comparison is skipped.
 - a project image path under `input/` that is no file.
-- a UI-format `workflow.json`, with the instruction to run `comfy-opt import`.
-- with ComfyUI reachable: a `class_type` not installed, and a common loader naming a model file that is not installed (naming up to 12 that are). With ComfyUI unreachable these objections are skipped with a warning, and the run halts as a platform failure.
+- a UI-format `workflow.json`, with the instruction to run `comfy-opt import`, or a `workflow.json` that cannot be read.
+- with ComfyUI reachable: a `class_type` not installed, and a common loader naming a model file that is not installed, with some of the installed names. With ComfyUI unreachable these objections are skipped with a warning, and the run halts as a platform failure.
 
 Optimus runs an unchanged tree without calling Check.
 
@@ -45,11 +45,11 @@ Every `comfy-opt` command prints a typed result as JSON on stdout, or on failure
 
 ## Execution structure
 
-**Runner and evaluator.** The plugin runner (`comfy_opt.runner`) submits to ComfyUI, polls, collects and decode-probes outputs, and emits raw evidence without interpretation. The plugin evaluator (`comfy_opt.evaluator`) scores it. Both are adapter modules, not scripts in the project (ADR-0017). Neither imports optimus; the adapter wraps their results. Structured payloads travel as JSON strings in optimus's string-valued artifact bag.
+**Runner and evaluator.** The plugin runner (`comfy_opt.runner`) submits to ComfyUI, polls, collects and decode-probes outputs, and emits raw evidence without interpretation. The plugin evaluator (`comfy_opt.evaluator`) scores it. Both are adapter modules, not scripts in the project. Neither imports optimus; the adapter wraps their results. Structured payloads travel as JSON strings in optimus's string-valued artifact bag.
 
-**ComfyUI facade.** `comfy_client` is the only code that names the `comfyui-mcp` server's tools, actions, pinned version or output shapes, and the only owner of an event loop; its interface is synchronous (ADR-0008, ADR-0015). Agents never reach the MCP server. The server it launches is restricted to the tools and actions the facade names.
+**ComfyUI facade.** `comfy_client` is the only code that names the `comfyui-mcp` server's tools, actions, pinned version or output shapes, and the only owner of an event loop; its interface is synchronous. Agents never reach the MCP server. The server it launches is restricted to the tools and actions the facade names.
 
-**Visual analyst.** A stage of the evaluator, not an optimus role. It uses its own synchronous HTTP client outside `core/` and its own retry rules (ADR-0018). Its instructions ship as `comfy_opt/skills/system/visual-analyst.md` and ask for observable-image prose only.
+**Visual analyst.** A stage of the evaluator, not an optimus role. It uses its own synchronous HTTP client outside `core/` and its own retry rules. Its instructions ship as `comfy_opt/skills/system/visual-analyst.md` and ask for observable-image prose only.
 
 ## Failure handling
 
@@ -62,7 +62,7 @@ Run directories live under the output root, `clo/output` by default, which a sta
 ## Deployment requirements
 
 - A running ComfyUI, started by the operator, at `COMFYUI_URL`.
-- The `comfyui-mcp` server at the version pinned by ADR-0008; Node must be available to launch it.
+- The pinned `comfyui-mcp` server, which the facade launches with `npx`, so Node must be available.
 - For scoring, a vision-capable OpenAI-compatible chat endpoint that honors a JSON-schema response format.
-- Python 3.12 or 3.13 and the pinned optimus, installed with `make setup`.
+- Python and the pinned optimus, installed with `make setup`.
 - Tests fake ComfyUI behind the facade and the analyst endpoint behind its HTTP client and never call real models.
