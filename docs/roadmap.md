@@ -7,7 +7,7 @@ As of 21 December 2026. The image milestone is one operation: start an empty pro
 No feature is active.
 
 - **Merged.** [Feasibility](../spike-results/feasibility.md), [workflow conversion and goal](stories/import-and-goal/story.md), [standalone execution](stories/walking-skeleton/story.md), [image evaluation](stories/evaluator-pipeline/story.md), [SDK integration](stories/sdk-port/story.md) and [one operation](stories/one-operation/story.md) established rendering, replicas, output checks, the Optimus pairing and the single workflow file with one request. The [operator guide](operator-proof.md) is the live check.
-- **Maintenance, in review.** [#206](https://github.com/Rakurai/comfy-opt/issues/206) moves the Optimus pin to main ([PR 212](https://github.com/Rakurai/comfy-opt/pull/212)). [#207](https://github.com/Rakurai/comfy-opt/issues/207) records the real reason an image is unscored ([PR 213](https://github.com/Rakurai/comfy-opt/pull/213)). [#208](https://github.com/Rakurai/comfy-opt/issues/208) corrects two docstring citations ([PR 211](https://github.com/Rakurai/comfy-opt/pull/211)). The README quickstart fix is [PR 210](https://github.com/Rakurai/comfy-opt/pull/210).
+- **Maintenance, merged on 21 December.** [#206](https://github.com/Rakurai/comfy-opt/issues/206) moved the Optimus pin to main. [#207](https://github.com/Rakurai/comfy-opt/issues/207) records the real reason an image is unscored (`goal_missing`, `analyst_not_configured` or `analyst_key_missing`). [#208](https://github.com/Rakurai/comfy-opt/issues/208) corrected two docstring citations. The README quickstart now supplies a policy file and writes the import output outside the project.
 
 ## Next features, in priority order
 
