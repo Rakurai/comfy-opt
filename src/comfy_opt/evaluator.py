@@ -114,7 +114,8 @@ def evaluate_run(
     detections, and the critique is retained in `analysis/<group>.json`. A group whose critic
     gives up leaves its members unscored with `analyst_unavailable` or `analyst_malformed`
     missing evidence, and the other groups are still judged. An `AnalystSkipped` record stands
-    for no analyst: decoded outputs are measured and left unjudged with `analyst_not_configured`
+    for no analyst: decoded outputs are measured and left unjudged, and the skipped record's own
+    reason (`goal_missing`, `analyst_not_configured` or `analyst_key_missing`) is each output's
     missing evidence. Aggregates are the per-axis median across scored outputs, `weighted_blend`
     as the median of the output blends under the goal's normalized axis weights, and
     `weighted_blend_std`. A recorded run failure makes the run `failed`; so does a critic that
@@ -244,7 +245,9 @@ def _check_specs(goal: Goal) -> tuple[tuple[str, str, CheckKind], ...]:
 
 
 _CHECK_REASONS: tuple[MissingEvidenceKind, ...] = (
+    "goal_missing",
     "analyst_not_configured",
+    "analyst_key_missing",
     "analyst_unavailable",
     "analyst_malformed",
 )
@@ -391,7 +394,7 @@ class _Judge:
         if isinstance(analyst, AnalystSkipped):
             return _Verdict(
                 "evaluator_failed_with_image",
-                missing=(MissingEvidence(kind="analyst_not_configured"),),
+                missing=(MissingEvidence(kind=analyst.reason),),
             )
         key = str(group) if group is not None else slot
         try:

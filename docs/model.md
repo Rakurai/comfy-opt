@@ -42,13 +42,13 @@ The visual analyst judges one image of each dedupe group against the goal: per a
 
 The primary metric is the weighted blend of axis scores per scored output, reduced by median across outputs; the evaluator also reports `weighted_blend_std` and one median per axis. With no scored output all are absent, never zero. A finite zero is a measurement. With at least two scored outputs `details["instability"]` reports the spread and a bimodality flag, which is a diagnostic only.
 
-Without a goal, an endpoint or a key no analyst runs: the result is `judgment: unjudged` with the evidence reference, and optimus commits the try unscored with its images. A malformed goal, or an analyst that fails on every image, raises an evaluator failure and optimus commits the try unscored with its images.
+Without a goal, an endpoint or a key no analyst runs, and each output records which is missing as `goal_missing`, `analyst_not_configured` or `analyst_key_missing`: the result is `judgment: unjudged` with the evidence reference, and optimus commits the try unscored with its images. A malformed goal, or an analyst that fails on every image, raises an evaluator failure and optimus commits the try unscored with its images.
 
 ## Output checks and evidence
 
 A required element yields check `required.<name>` (wanted: `present`) and a forbidden element `forbidden.<name>` (wanted: `absent`). A check is `passed`, `failed` or `unverified` with a reason; the manifest aggregates each across every expected slot, so a partial batch never reads `passed`. Checks are evidence, not gates: they change no score, comparability or run state. Optimus alone decides what a constraint excludes.
 
-Objective metrics are five deterministic Pillow measures (sharpness, luminance mean and spread, clipped dark and clipped bright), taken on every decodable output and versioned. They never enter the blend. Missing evidence is a per-output list of `{kind, target}` over a closed set of kinds that says why evidence is absent: a replica failed, the analyst was not configured, unavailable or malformed, or an element was not judged.
+Objective metrics are five deterministic Pillow measures (sharpness, luminance mean and spread, clipped dark and clipped bright), taken on every decodable output and versioned. They never enter the blend. Missing evidence is a per-output list of `{kind, target}` over a closed set of kinds that says why evidence is absent: a replica failed, there was no goal (`goal_missing`), no analyst endpoint was configured (`analyst_not_configured`), its key was unset (`analyst_key_missing`), the analyst was unavailable or malformed, or an element was not judged.
 
 ## Evaluation result and feedback
 
