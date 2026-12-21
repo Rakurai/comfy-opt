@@ -201,7 +201,9 @@ class ObjectiveMetrics(_Record):
 
 type MissingEvidenceKind = Literal[
     "replica_failed",
+    "goal_missing",
     "analyst_not_configured",
+    "analyst_key_missing",
     "analyst_unavailable",
     "analyst_malformed",
     "not_judged",

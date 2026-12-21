@@ -26,7 +26,9 @@ pytestmark = pytest.mark.usefixtures("isolated_git")
 
 NO_MISSING = {
     "replica_failed": 0,
+    "goal_missing": 0,
     "analyst_not_configured": 0,
+    "analyst_key_missing": 0,
     "analyst_unavailable": 0,
     "analyst_malformed": 0,
     "not_judged": 0,

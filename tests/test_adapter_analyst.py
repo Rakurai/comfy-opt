@@ -33,7 +33,9 @@ pytestmark = pytest.mark.usefixtures("isolated_git")
 
 NO_MISSING = {
     "replica_failed": 0,
+    "goal_missing": 0,
     "analyst_not_configured": 0,
+    "analyst_key_missing": 0,
     "analyst_unavailable": 0,
     "analyst_malformed": 0,
     "not_judged": 0,
@@ -114,6 +116,23 @@ def test_without_an_analyst_clo_evaluate_renders_measures_and_reports_the_images
     assert manifest["evaluator"]["components"]["analyst"] == "none"
 
 
+def test_without_a_goal_every_output_and_check_names_goal_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("COMFYUI_URL", "COMFY_OPT_RUN_ID", ANALYST_KEY_ENV):
+        monkeypatch.delenv(name, raising=False)
+    two_images(monkeypatch)
+
+    target = fresh_target(tmp_path)
+    (target / "goal.yaml").unlink(missing_ok=True)
+
+    _, manifest, _ = run(target, monkeypatch)
+
+    assert manifest["missing_evidence"] == {**NO_MISSING, "goal_missing": 4}
+    for output in outputs_of(manifest):
+        assert output["missing_evidence"] == [{"kind": "goal_missing", "target": None}]
+
+
 @pytest.mark.parametrize("key", [None, ""], ids=["unset", "empty"])
 def test_an_unset_or_empty_key_skips_the_analyst_and_names_only_the_variable(
     target: Path, monkeypatch: pytest.MonkeyPatch, key: str | None
@@ -134,7 +153,7 @@ def test_an_unset_or_empty_key_skips_the_analyst_and_names_only_the_variable(
     assert evaluation["judgment"] == "unjudged"
     assert evaluation["aggregate_metrics"] == {}
     assert all(
-        o["missing_evidence"] == [{"kind": "analyst_not_configured", "target": None}]
+        o["missing_evidence"] == [{"kind": "analyst_key_missing", "target": None}]
         for o in outputs_of(manifest)
     )
 
