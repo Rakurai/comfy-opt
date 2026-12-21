@@ -21,21 +21,45 @@ This installs the project with its pinned Optimus and the pre-commit hook.
 
 ## Quickstart
 
-In an empty directory, start a project and ask for a first workflow in words. No other file is needed.
+Keep the policy outside the project. A started project must stay clean, and each try commits the copies you supply.
 
 ```
+mkdir lighthouse-settings lighthouse
+```
+
+`lighthouse-settings/policy.yaml`:
+
+```yaml
+objective:
+  primary_metric: weighted_blend
+  direction: maximize
+stop_conditions:
+  max_iterations: 3
+  max_abandoned_iterations: 2
+  check_retry_cap: 2
+  repair_attempts_cap: 2
+platform_policy:
+  seed_replicas: 2
+```
+
+Start the project in its directory and ask for a first workflow in words. Without a goal and an analyst, each image is kept without a score.
+
+```
+cd lighthouse
 clo start --platform comfy-opt --project lighthouse
-clo optimize --branch main --instruction "A text-to-image workflow: a lighthouse at dusk, painterly"
+clo optimize --branch main \
+  --instruction "A text-to-image workflow: a lighthouse at dusk, painterly" \
+  --file clo/policy.yaml=../lighthouse-settings/policy.yaml
 clo history --branch main
 ```
 
-To start from a workflow you already have, `comfy-opt import` converts a UI export to API format. It is optional.
+To start from a workflow you already have, `comfy-opt import` converts a UI export to API format. It is optional. Write the result outside the project, because a started project must stay clean.
 
 ```
-comfy-opt import my-workflow.json --output workflow.json
+comfy-opt import my-workflow.json --output ../lighthouse-settings/workflow.json
 ```
 
-Supply the result, a goal and a policy with `--file` on the request. The operator guide covers goals, scoring, the second change and experiments.
+Supply it with `--file workflow.json=../lighthouse-settings/workflow.json` on the request. The operator guide covers goals, scoring, the second change and experiments.
 
 ## Where to read next
 
