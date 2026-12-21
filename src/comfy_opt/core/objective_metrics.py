@@ -1,7 +1,7 @@
 """The five objective metrics of one decoded image (E7), measured with Pillow alone.
 
 Pure: it reads no file and knows nothing of runs or ComfyUI. The definitions live in
-`docs/model.md` ("Evaluator evidence"); any change to them is a new `METRICS_VERSION`.
+`docs/model.md` ("Output checks and evidence"); any change to them is a new `METRICS_VERSION`.
 """
 
 from __future__ import annotations

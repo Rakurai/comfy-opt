@@ -1,4 +1,4 @@
-"""The log capture of one run, found by content around its submission (docs/model.md)."""
+"""The log capture of one run, found by content around its submission."""
 
 from __future__ import annotations
 
