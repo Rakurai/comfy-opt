@@ -1,6 +1,6 @@
 # The visual analyst owns its model client and reports failure as evidence
 
-Status: superseded in part. The endpoint setting under Decision is replaced by `platform_policy.analyst`; the decision to give the analyst its own client stands.
+Status: historical adapter decision. The target design retains unavailable answers on observation failure and assigns the model client to Optimus.
 
 ## Context
 

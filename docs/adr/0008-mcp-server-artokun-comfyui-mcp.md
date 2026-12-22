@@ -1,6 +1,6 @@
 # MCP server: the `comfyui-mcp` server, pinned and reached through one facade
 
-Status: accepted. The facade calls no graph-shape check, though the Access paragraph lists one.
+Status: superseded for the target design by ADR 0019. The adapter still uses the restricted facade.
 
 comfy-opt's adapter reaches **Live ComfyUI** through artokun's `comfyui-mcp` server (npm, MIT), launched on demand by the MCP client with `npx`. We do not fork it and do not bundle it. The user's install story stays single-source on the Python side.
 

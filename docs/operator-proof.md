@@ -1,5 +1,7 @@
 # Operator guide: from an empty directory to a second change
 
+This describes the current adapter. The agent-driven design in the product requirements is pending implementation.
+
 This page takes an operator from an empty directory to a first image and a second change, with the commands to run. Run them from a shell with `clo` and `comfy-opt` installed (`make setup` in the comfy-opt checkout). It needs a ComfyUI you start yourself with a checkpoint installed. Calls to a model cost money, so the optimizer call and the analyst call each need your decision to make them.
 
 ## Environment

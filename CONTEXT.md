@@ -1,6 +1,6 @@
 # comfy-opt
 
-The Optimus domain plugin for ComfyUI image workflows. Optimus owns the loop, the roles and the records; comfy-opt owns what is specific to ComfyUI: what a workflow change can be, whether a candidate is valid, how to render it and what can be observed about the images. The [product requirements](docs/PRD.md) own the intended behavior. This file owns the terms.
+Domain vocabulary for the intended ComfyUI plugin. The running adapter still uses earlier terminology.
 
 ## Optimus terms
 
@@ -9,7 +9,7 @@ Used as Optimus defines them, never redefined here: try, change, optimization, c
 ## Language
 
 **Plugin**:
-comfy-opt as the Optimus domain plugin: the hooks Optimus calls to describe, advise, validate, execute and observe.
+The domain package that equips agents with ComfyUI skills, instructions and permitted MCP capabilities for work commissioned by Optimus.
 _Avoid_: adapter, platform adapter (the retired API).
 
 **Workflow**:
@@ -17,16 +17,28 @@ _Avoid_: adapter, platform adapter (the retired API).
 _Avoid_: template, graph (as a file name).
 
 **UI workflow**:
-LiteGraph JSON saved by ComfyUI's web UI. Never edited or executed; `comfy-opt import` converts it to a **Workflow**.
+LiteGraph JSON exported from ComfyUI's web UI. A supplied source for the builder to convert into a **Workflow**.
 
 **Frozen input**:
-A `{node_id, key}` pair in the plugin policy that the builder may not change. Frozen means only that.
+A workflow input protected by policy across candidate edits and execution. Permission to vary other inputs cannot override that protection.
 
 **Seed input**:
-An integer workflow input that is a random seed, found by its name or by the node catalog's `control_after_generate` mark.
+A workflow parameter that controls a source of randomness. Its value can come from an upstream node.
+
+**Experiment control**:
+An instruction specifying what must remain fixed or may vary across samples of a candidate.
+
+**Verification status**:
+The extent to which independent evidence corroborates the submitted configuration, job and outputs. A completed job can have incomplete verification.
+
+**Locked parameter**:
+A setting held constant for a particular comparison. The experiment can lock an otherwise editable parameter.
+
+**Executor**:
+The independent agent that conducts authorized renders and gathers evidence for the assigned revision.
 
 **Sample**:
-One render of the workflow. Samples after the first change only seed inputs. Samples are realizations of one candidate, not candidates.
+One render of a candidate under the assigned controls. A sample can yield several outputs and need not be an independent draw.
 _Avoid_: replica, batch, generation, individual.
 
 **Output**:
@@ -40,10 +52,10 @@ A file in the project, such as `input/photo.png`, that an image-loader node's `i
 Outputs of one execution with the same `sha256`. The observer analyzes a group once per question and each output keeps its own answer.
 
 **Measurement**:
-What answers a rubric question: a `run` source from facts and deterministic measures the plugin produces, or a `vlm` source from the observer. The plugin takes no measurement the rubric did not ask for.
+What answers a rubric question: a `run` source from verified execution facts, or a `vlm` source from the observer. The plugin takes no measurement the rubric did not ask for.
 
 **Observer**:
-The model-backed image reader behind `vlm` questions. It sees one image and its questions and nothing else. It is a measurement instrument, not an Optimus role.
+The model-backed image reader behind `vlm` questions. It sees one image and its questions and nothing else. Optimus runs it in isolation as a measurement instrument.
 _Avoid_: analyst, critic, judge.
 
 **Execution evidence**:
@@ -53,14 +65,14 @@ What one execution leaves in the location Optimus assigned: a status record, obs
 What the plugin reports about a failed execution, classified as candidate or infrastructure. Optimus decides what to do about it.
 
 **Live ComfyUI**:
-A running ComfyUI reachable over HTTP at `COMFYUI_URL`. Required throughout; comfy-opt duplicates nothing ComfyUI exposes. The operator owns the process.
+A running ComfyUI reachable over HTTP at `COMFYUI_URL`. The operator owns the process.
 
 **MCP server**:
-The `comfyui-mcp` npm package, reached only through the facade.
+Artokun's `comfyui-mcp` server, through which agents perform all live ComfyUI operations.
 
 ## Relationships
 
-- A **Try** or a `clo run` renders one **Workflow** as one or more **Samples**, each holding **Outputs**.
+- An execution concerns one revision of a **Workflow**. Each **Sample** can have zero or more **Outputs**.
 - The **Observer** answers `vlm` questions for one **Output** at a time. The plugin answers `run` questions from facts it already holds.
 - The rubric, its summaries and the target conditions live in the project and in Optimus, not in comfy-opt.
 

@@ -1,6 +1,6 @@
 # Project guidance
 
-comfy-opt is the Optimus domain plugin for ComfyUI image workflows: a project holds one `workflow.json`, and comfy-opt supplies the ComfyUI expertise for the loop Optimus governs. The `comfy-opt` CLI only converts a UI export. Read `docs/PRD.md` for the intended product and `CONTEXT.md` for the vocabulary before editing docs or code. The code still implements the earlier adapter until the cutover feature replaces it.
+comfy-opt is the Optimus domain plugin for ComfyUI image workflows: a project holds one `workflow.json`, and comfy-opt supplies the ComfyUI expertise for the loop Optimus governs. Read `docs/PRD.md` for the intended product and `CONTEXT.md` for the vocabulary before editing docs or code. The adapter and standalone conversion CLI describe the current implementation. For the intended first change from a UI export, follow V1 in the PRD.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 

@@ -1,5 +1,7 @@
 # Async is quarantined inside the comfy_client facade
 
+Status: historical adapter decision. It does not constrain the agent-driven design.
+
 ## Context
 
 Optimus's `PlatformAdapter.run` and `evaluate` are **synchronous** (`def run(...) -> RunnerOutput`), and optimus calls `adapter.run` directly from inside `runner_executor`, which is an `async` executor running on optimus's single event loop (`optimize()` → `asyncio.run(_optimize_async(...))`). The reference `CLISubprocessAdapter` calls `subprocess.run(...)` at exactly this seam — so optimus **expects the runner to block its loop thread** for the whole plugin execution. The chain is linear; nothing else needs that loop during the runner window.
