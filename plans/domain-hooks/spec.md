@@ -31,7 +31,7 @@ Everything in the story. The retired `plugin-cutover` branch (`feature/plugin-cu
   - `ui_export`: a file input for the V1 first change, optional, JSON media type, destination `ui-export`. The builder converts it inline through MCP (V1), so the file only has to be supplied and recorded.
 - **Why `ui-export` and not `inputs`.** `inputs/` sits one letter from `input/`, where the PRD and Check look for image-loader files. The builder and operators would confuse them. Optimus's contract treats `destination` as a free in-tree path and its code does not yet implement destinations, so nothing forces a name. The name `ui-export` carries no such risk. The builder skill (feature 2) states that `ui-export/` holds the supplied export, an unchanged input, and `input/` holds project images referenced by loader nodes.
 - **Open question for Optimus, returned in `notes.md`:** the contract does not say whether a `file` input's `destination` is the file's path or the directory it lands in. This feature declares `ui-export` as a directory the file lands in under its base name, as the contract states for `directory` inputs, and revisits when Optimus implements destinations.
-- **Environment:** `COMFYUI_URL`, optional, not secret, default `http://localhost:8188`, attributed to `execute`, the only existing hook name that fits. Feature 2 re-attributes it with the agent-execution contract. `check` receives none: it makes no live query.
+- **Environment:** `COMFYUI_URL`, optional, not secret, attributed to `execute`, the only existing hook name that fits. Optimus's `EnvironmentDeclaration` has no default field, so the default `http://localhost:8188` belongs to the code that reads the variable (feature 2). Feature 2 re-attributes it with the agent-execution contract. `check` receives none: it makes no live query.
 - **Sampling:** `single_realization`. The executor agent chooses what varies (X2), so a seed schedule cannot be promised.
 - **Execution controls:** none. No bounded control exists yet. Feature 2 adds them when the executor's brief shows what it needs.
 - **Settings schema:** one Pydantic model published as JSON Schema in `configuration`: frozen workflow inputs as `{node_id, key}` pairs and an upper bound on sample count with a default. Unknown keys are refused by name. No model endpoint, key or credential appears in settings (F4).
@@ -77,6 +77,6 @@ Kept under conditions the lead set (2026-12-22): it must justify itself against 
 
 The story's five criteria, plus:
 
-6. `describe` declares the two inputs, the environment, `single_realization`, no execution controls, the settings schema and the measurements above, and a form can be rendered from the description alone (H1, W3).
-7. The Optimus-pin move to `073c60e` is the only change to `pyproject.toml` and `uv.lock` from `main`.
+6. `describe` declares the two inputs, the environment, `single_realization`, no execution controls and the settings schema (slice 1), and the measurements above (slice 2). A form can be rendered from the description alone (H1, W3).
+7. The Optimus-pin move to `073c60e` in `pyproject.toml` is the only dependency change from `main`. `uv.lock` is untracked in this repository, so it carries no change.
 8. Each hook is exercised with no `execute` method present on the class, and the class is not importable through the `clo.platforms` entry point.
