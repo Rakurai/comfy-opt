@@ -26,3 +26,15 @@ Everything in the story. One coordinated cutover with no dual support and no rea
 - Do not edit sibling checkouts. An Optimus contract gap goes in a `For the project planner:` comment on the active issue.
 - Open PRD questions are tested at the PRD's recommendations.
 - Guidance holds only advice (D1) and ships as markdown in the package (D5).
+
+## Plugin shape settled in slice 217
+
+- The plugin is `comfy_opt.plugin.ComfyOptPlugin`, built over a function that opens the ComfyUI facade for a URL. The old adapter, runner, run record and run directory modules stay untouched and keep serving it until the retirement slice. The plugin reuses the facade, workflow reading, project image planning and image probe.
+- Hooks read `COMFYUI_URL` from the environment Optimus supplies and fall back to `http://localhost:8188`.
+- Domain configuration is the Pydantic model `comfy_opt.plugin.settings.PluginSettings`. The description publishes its JSON Schema as the single entry of `configuration`, because the contract leaves the declaration shape open.
+- Sample ids are `sample-<index>` and output ids are `sample-<index>/<node id>-<output index>`, which is also the output's directory under `outputs/` in the evidence directory.
+- A slot ComfyUI never produced has no output record, since an output record needs a retained file and its digest. The slot is a `partial_output` or `no_usable_output` failure fact whose subject names the output id, and the status record lists it with status `missing`.
+- The status record `status.json` holds the state (`running`, `complete` or `failed`), the project images uploaded (node, image path, `sha256:` digest, uploaded name) and one slot per expected output. The plugin refuses an evidence directory that already holds a status record.
+- `observe` answers one `Observation` per question and subject. An empty rubric has no questions, so it returns nothing and writes `observations.json` beside the outputs: one record per output with its identity, evidence path, `sha256:` digest, dimensions and decode status, and no computed value. A non-empty rubric is not supported until the slice that answers questions, and fails loudly.
+- Until the sampling slice, `execute` renders one sample whatever `count` says, reports that sample, and names no realized inputs.
+- Optimus's contract names no way to register a plugin, so the plugin adds no entry point. Optimus's `clo.platforms` group still serves the old adapter.
