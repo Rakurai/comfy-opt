@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from clo.models.plugin import CheckContext  # type: ignore[import-not-found]
+from clo.models.plugin import CheckContext
 
 from tests.support.ui import FIXTURES
 
