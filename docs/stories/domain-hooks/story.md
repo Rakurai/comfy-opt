@@ -16,12 +16,14 @@ The deterministic part of the comfy-opt plugin works on its own. Given a ComfyUI
 
 1. The PRD's acceptance statements for H1, W1, W3, K1, B1 to B3, B6 and F4 hold, tested offline against fixtures with no network.
 2. Optimus's published fixtures for these hooks pass against the plugin's responses.
-3. The code from the retired `plugin-cutover` feature that implements these behaviors is ported only where it meets the PRD. Nothing that drives ComfyUI is ported.
+3. Verification is standalone: the hooks are exercised directly against Optimus's interface types and fixtures. Loading into `clo` and integration are not claimed and wait for the agreed agent-execution contract. No placeholder `execute`, compatibility shim or temporary execution mechanism exists to satisfy the interface.
+4. Each retained responsibility names the capability of Optimus, the agent runtime or upstream tools that does not already provide it. Anything those supply is not reimplemented.
+5. The code from the retired `plugin-cutover` feature that implements these behaviors is ported only where it meets the PRD. Nothing that drives ComfyUI is ported.
 
 ## Scope boundaries
 
 - Execution, skills and permission declarations for agents, the verification check and the observer are outside this feature.
-- Whether the plugin loads into `clo` waits for Optimus's agent interface. Until then the hooks are tested directly against the interface types.
+- Loading into `clo` waits for Optimus's agent-execution contract.
 - Role guidance content waits for Optimus's first comparison (E1).
 
 ## Open questions
