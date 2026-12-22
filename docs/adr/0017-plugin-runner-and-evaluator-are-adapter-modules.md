@@ -1,5 +1,7 @@
 # The plugin runner and plugin evaluator are adapter modules, not scripts in each project
 
+Status: historical adapter decision. It does not constrain the agent-driven design.
+
 ## Context
 
 Optimus's manifest contract can name a runner entrypoint and an evaluator script, and its built-in `CLISubprocessAdapter` runs them as subprocesses. In the pinned optimus the manifest's `runtime` and `evaluation` blocks are optional, and only that built-in adapter reads them; the registry, the run loop, `clo evaluate` and `clo scaffold-check` never do. comfy-opt's adapter calls ComfyUI in-process through the facade (ADR-0015), which blocks on optimus's executor thread.

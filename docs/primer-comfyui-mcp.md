@@ -1,6 +1,6 @@
 # Primer: the `comfyui-mcp` server
 
-This is a reference for the upstream server the facade drives, scoped to what comfy-opt uses or must avoid. It records upstream facts, not comfy-opt decisions. The facts hold for the release the facade pins. Anything marked **unverified** was read from the server's source and has not been exercised against a live run.
+This is a reference for the upstream server the facade drives, covering the adapter's tools and capabilities relevant to direct agent use. It records upstream facts, not comfy-opt decisions. The facts hold for the release the facade pins. Anything marked **unverified** was read from the server's source and has not been exercised against a live run.
 
 The server's tool surface changed incompatibly between releases: tools were folded into action-parameterized ones, and a retired name returns an error naming its replacement, so a stale facade fails loudly. A facade change, not a constant change, moves the facade across such a change. The `comfy` Claude Code plugin ignores any pin and runs the latest server, so a plugin session is not evidence of what the pinned release does.
 
@@ -19,6 +19,14 @@ The facade is the only code that names these. The middle column is the retired n
 | Installed models | `list_local_models` | `list_local_models` with `action:"list"` |
 | Upload a reference image | `upload_image` | `upload_image` with `action:"image"` |
 | Fetch an output file | `get_image` | `get_image` with `action:"get"` and a `save_dir` |
+
+## Capabilities outside the adapter allowlist
+
+**UI conversion.** `get_workflow` with `action:"strip"`, an inline `graph` and `format:"api"` converts a UI export without a library write or render. For UI input the first text block summarizes the conversion and reports warnings. The second contains the API graph as JSON. A successful call can still report a lost connection or a substituted value. The same action accepts `graph`, `path` or `filename`. In the pinned source, `toolActionAllowed` matches only the tool name and action. The action allowlist cannot require inline data or restrict path prefixes. An inline example does not establish filesystem isolation.
+
+Live checks on 14 and 15 December 2026 matched the frontend API export for a 13-node fixture with muted and bypassed nodes, a reroute, a primitive and a custom node. The second check used an inline graph. These checks did not establish fidelity for subgraphs, group nodes or missing node types, or behavior when ComfyUI is unavailable.
+
+**PNG metadata.** Unverified live. `get_workflow` with `action:"from_image"` takes an absolute `image_path`. The handler returns the embedded API prompt and UI workflow in separate sections when present. The output depends on what the image contains and does not establish the job identity.
 
 ## Behavior that matters to comfy-opt
 

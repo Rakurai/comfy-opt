@@ -1,121 +1,116 @@
 # comfy-opt product requirements
 
-comfy-opt is the Optimus domain plugin for ComfyUI image workflows. It supplies the ComfyUI expertise for the loop Optimus governs: what a workflow change can be, whether a candidate is valid, how to render it and what can be observed about the images. An operator can change a workflow in words, search for a better one under a goal, or render a revision and look at its outputs. comfy-opt executes, measures and advises. Optimus governs the process and records it. The caller commissions the work and decides what to adopt. Nothing in comfy-opt ranks candidates, recommends one or decides when to stop.
+This document describes the intended product. The current adapter still operates ComfyUI through a Python facade. The decisions below replace that direction for comfy-opt. Integration requires approval of amendments to Optimus R1, O4, P1 and its plugin and caller contracts, including the implications for S4 reference executions and N2 usage reporting. **Essential** requirements protect product intent. **Contract** requirements describe externally visible behavior. Proposed responsibilities and unresolved agreements are identified explicitly.
 
-This document is the authority for comfy-opt's intended behavior and contracts. It is a target-state document: it describes where the product is going, and the code does not yet behave this way. The [Optimus product requirements](https://github.com/Rakurai/optimus/blob/main/docs/PRD.md), [caller contract](https://github.com/Rakurai/optimus/blob/main/docs/caller-contract.md) and [plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) outrank it, and a conflict is a defect here. [Architecture](architecture.md) describes how the code is built and [model](model.md) the semantics of its computations; both describe the implementation until the cutover brings it to this document. The [glossary](../CONTEXT.md) owns the terms. **Essential** requirements protect the product's purpose or the integrity of its results, and a cleanup or simplification may not remove one. **Contract** requirements are agreements another party depends on: Optimus, a plugin author, a reader of local evidence or an operator running the CLI. A contract changes by agreement with its consumers. Each requirement names its source: an unprefixed ID such as O4, R1 or C4 is an Optimus PRD requirement, "contract" names a row of the plugin contract, and "existing" names behavior this repository has today and still wants. A requirement qualified by an open question is tested provisionally at the recommended behavior.
+## Purpose
 
-Earlier adapter, record and layout formats carry no compatibility obligation. Moving to the redesigned Optimus is one coordinated cutover with no period of dual support. These replace existing behavior:
+Optimus commissions and governs work on a revision. comfy-opt equips agents to do that work in ComfyUI. The caller can request a directed change, pursue an objective through successive experiments or render a recorded revision. The caller decides what to adopt. Optimus owns role independence, the editable surface, budgets, retries, records, rubric summaries, target conditions and termination. Comfy-opt supplies domain expertise, permissions appropriate to each responsibility, observations and evidence. It never ranks candidates or chooses a winner.
 
-- A rubric of typed questions replaces `goal.yaml`, the weighted blend, the primary metric and output checks.
-- Optimus's declared summaries and target conditions replace comfy-opt's aggregation, instability reading and eligibility signals.
-- `clo run` replaces `clo evaluate`, and `clo change` and `clo optimize` replace `clo optimize --instruction`.
+All configured models are locally owned and trusted with project content. comfy-opt adds no privacy tiers, content filtering or filesystem sandbox for model interactions. Separate role contexts protect the experiment. For example, showing the evaluator a predicted improvement could bias its judgment even when every participant is trusted.
 
-## Users and jobs
+The scope is image workflows on an operator-managed ComfyUI. Installation, process management, model downloads, training, destructive queue operations, video, parallel candidate search, exporting back to the UI and rescoring old files without rendering are outside scope. Agents may reason about compatibility without a maintained compatibility database.
 
-| User | Job | Evidence of success |
+## How agents work
+
+**A1 · Essential · Agents operate ComfyUI exclusively through Artokun's MCP server.** This includes UI conversion and live discovery during building, inspection, uploads, submission, monitoring, retrieval, diagnostics and any supported interruption. Agents call the upstream tools directly. No custom MCP client, substitute tools, forwarding layer, scripted render loop or direct ComfyUI API fallback. Local artifact edits, measurements and evidence checks need no ComfyUI connection.
+
+**Acceptance.** Trace a real experiment from node inspection through retrieval. Each ComfyUI operation comes from an authorized agent using an upstream tool. With MCP unavailable and ComfyUI reachable, the operation reports the missing capability and makes no alternate connection.
+
+**A2 · Essential · Own as little code as possible across both projects.** Start with general role prompts, Artokun's skills and MCP server, targeted supplementary skills, permission declarations and structured requests and results. Use existing runtime facilities first. Retain custom machinery only for a specific guarantee that these facilities cannot provide. Moving a wrapper into Optimus leaves the same maintenance cost. Optimus needs no knowledge of ComfyUI node classes or input semantics.
+
+**Acceptance.** For each custom component identify the guarantee, the existing facility considered and concrete evidence of the gap. An installed custom noise node unfamiliar to the plugin can participate in an experiment using its published interface without a code change, class registration or new input-name rule.
+
+**A3 · Essential · Authority follows the assignment.** Optimus authorizes the revision, permitted work, limits and evidence destination. comfy-opt supplies the relevant skills, domain instructions, environment and MCP permissions. Enforce permissions outside the prompt, including actions on tools that combine inspection and mutation. An agent cannot widen its authority by choosing another tool or invocation form. A plugin declaration launches nothing. Operator policy approves the pinned server and constrains its environment. If the host cannot enforce a required grant, refuse that assignment with the missing capability identified. No agent may administer the installation. The operator starts ComfyUI.
+
+**Acceptance.** An agent can inspect installed models while deletion through the same tool is denied before it takes effect. The builder receives the assignment and mechanical diagnostics. Its configured tools exclude history, queue inspection and output retrieval, and its work on the assignment proceeds without prior outcomes. A denied render consumes no ComfyUI job. Verify restrictions without issuing destructive operations against a real installation.
+
+### Division of work
+
+**A4 · Essential · Independent execution.** Optimus commissions an executor separate from the builder and evaluator. Only the executor may render. The builder receives mechanical objections and repair diagnostics without outputs or evaluation feedback. Optimus owns the agent runtime, model selection, credentials, cost controls and retries for every responsibility, including image observation. comfy-opt supplies the ComfyUI expertise. The host interface still requires agreement.
+
+| Responsibility | Receives and does | Returns and limits |
 |---|---|---|
-| Optimus as host | Obtain domain description, guidance, validation, execution and typed observations through the plugin contract | Every required capability works against a real ComfyUI without domain rules in Optimus |
-| Operator | Change a workflow, render a revision, look at its images and keep or discard the change | Can trace each image to its revision, seeds and workflow, and tell an unanswered question from a negative answer |
-| Plugin author | Learn from comfy-opt what a second domain must supply | Can find the domain's hooks, schemas and guidance in one place and none of them in Optimus |
-| Caller author | Render a form for a request and show results | Reads comfy-opt's declarations from published schemas and its results from Optimus's records and the local evidence layout |
+| Proposer | Uses the objective, allowed history, rubric, workflow and live discovery to design an intervention and identify controls. | Prescription, hypothesis and neutral questions. No editing or rendering. |
+| Builder | Uses the prescription or directed instruction, permitted files, node interfaces, model choices and mechanical objections to construct the workflow. | Candidate edit. No rubric, predictions, past results, rendering or grading. |
+| Executor | Receives the pinned artifact, inputs, neutral instructions about what to hold fixed and vary, authorized count, limits and evidence destination. Uses MCP to conduct the experiment. | Actual submissions, job and output identities, retained files and failure facts. No candidate edits, independent retries or quality decisions. |
+| Observer | Receives one image and its requested questions with measurement instructions. | Typed answers or reasons for unavailability. No search context or tool access to other images. |
+| Evaluator | Uses the executed diff, permitted evidence, observations, rubric and relevant domain knowledge. | Independent interpretation, including uncertainty. No predicted effect, builder rationale, editing or adoption decision. |
 
-## Scope and non-goals
+**Acceptance.** A directed change starts with the caller's instruction. Only the executor can submit the resulting candidate. A standalone `clo run`, including a request for more samples, incurs executor model work even with an empty rubric. It requires no proposer, builder, evaluator, new commit or lesson. Optimus accounts for those calls and any requested observation work. A failed standalone run reports failure facts, preserves its revision and never repairs. Only change and optimization may commission a builder repair.
 
-comfy-opt supports image workflows in ComfyUI API format against a ComfyUI the operator starts. Optimus runs in one trust domain, so comfy-opt has no confidential-value substitution, redaction layer, endpoint tiering or sidecar of private content. It still never writes credentials to a file, to Git or to a log.
+## What callers can discover
 
-Out of scope:
+**H1 · Contract · Domain description.** Publish the artifact, editable surface, supplied inputs, required environment, domain settings, bounded execution controls, supported sampling and reuse, row kinds and measurement definitions through Optimus. A caller can render a request form without reading plugin code. A capability declaration cannot establish what variation is possible for a particular workflow.
 
-- Ranking, scoring, blending, aggregation, eligibility or any notion of a best try. Summaries are declared in the rubric and computed by Optimus.
-- Stopping, repairing, abandoning or halting. comfy-opt reports facts and Optimus decides.
-- Target conditions. Optimus evaluates them and the evaluator interprets qualitative ones.
-- Population search, parallel candidates, video, exporting a result back to a UI workflow, and model-compatibility solving.
-- Managing ComfyUI: starting, restarting, installing nodes or models, downloading, training and anything that changes the machine. The operator owns the ComfyUI process.
-- Scoring previously saved outputs without rendering them again.
-- Knowledge of who the caller is.
+**Acceptance.** Static validation reports satisfied, unsatisfied and unprobed prerequisites without model calls or side effects. A passing configuration check says nothing about service reachability. Change, Optimize and Run start with bounded agent readiness checks. Report a failed check with stage, code, guidance and usage before consuming a try, rendering or creating a commit or card.
 
-## Vocabulary
+**H9 · Contract · Live resources.** Agents discover installed nodes and models through MCP on request. Return choices and reasons for unavailable or incomplete data separately. A failed lookup must never appear as a verified empty installation.
 
-Optimus's terms are used as it defines them. The terms comfy-opt adds, such as workflow, sample, output, project image, frozen input, seed input, dedupe group and observer, are defined in the glossary. The observer is a measurement instrument behind `vlm` questions, not an Optimus role. The retired design's terms (goal, goal axis, output check, results manifest, seed replica, batch, comparable output, analyst skipped, evaluator identity, feedback and plugin evaluator) are not used.
-
-## Plugin hooks
-
-Each row is a capability of the plugin contract and what comfy-opt does for it. Hook names, signatures and call order are the plugin contract's. All hooks are synchronous and run on worker threads under Optimus's deadline. The table is a **Contract** with Optimus: comfy-opt implements every required row and the optional rows marked supported.
-
-| ID | Contract capability | Level | comfy-opt behavior | Source |
-|---|---|---|---|---|
-| H0 | Project creation | Not a plugin hook | The plugin contract has no setup hook and Optimus is retiring its scaffold commands. `comfy-opt import` (V1) is how a project's workflow is created. The plugin has no scaffold probe. | O1; decision of the owner |
-| H1 | Describe the domain | Required | `describe`: declares the workflow as the artifact and surface, the project images as a directory input, `COMFYUI_URL` and the analyst key as environment with the hooks that receive them and the key marked secret, domain configuration, execution controls with bounds, sampling as `seeded` or `single_realization`, reuse, the row kinds and the measurements it can answer (B3). | P1; W3 |
-| H2 | Advise the proposer | Required | `guidance` for the proposer: D3. | P1; D3 |
-| H3 | Support the builder | Required | `guidance` for the builder: D2. | P1; D2, K1 |
-| H4 | Validate the candidate | Required | `check`: objections for domain validity (K1). Never objects to quality. | P1; K1 |
-| H5 | Execute | Required | `execute`: renders the workflow (X1) and reports sample and output identities and failure facts (F1). | P1; X1 |
-| H6 | Observe | Required | `observe`: answers the `run` questions (B1) for each output, sample or execution. An empty rubric still reaches the hook. | P1; B1 |
-| H7 | Advise the evaluator | Required | `guidance` for the evaluator: D4. | P1; D4 |
-| H8 | Retain local evidence | Required | Writes the evidence of X6 under the attempt's evidence directory and reports a reference for each output. | P1; X6 |
-| H9 | Discover resources | Optional, supported | `discover`: reports the node catalog and installed model files from a live ComfyUI as choices, with the unavailable ones and their reasons. Conversion of a UI workflow stays the plugin's own command (V1), which the contract leaves outside the interface. Installed models and node classes stay out of the published schema until a form needs them. | P1; existing import |
-| H10 | Extend role guidance | Optional, open | `extend_guidance`: reversal strategies, failure patterns and sample-variation advice beyond the base guidance (D3, D4). Waits for the first comparison of real guidance (Q3). | P1 |
-| H11 | Control sampling | Optional, supported | Accepts a first sample index and a count, reports realized seeds and reports `single_realization` when no seed input exists (X3, X4). | P1; C4 |
-| H12 | Report incremental results | Optional, supported late | `execute_incrementally`: reports each sample and output as it becomes available, with the identities the final result carries. Delivered as a late slice of the cutover. | C3; decision of the owner |
-| H13 | Analyze an image | Optional, supported | `analyze`: the observer of B4, once per output that has `vlm` questions, after `observe`. | P1 |
-| H14 | Reuse measurements | Optional, supported | Shares one analysis among identical images (B5), using `content_digest`, `measurement_context` and the earlier answers a request carries. | P1 |
-| H15 | Cancel | Optional, supported | `cancel`: interrupts the ComfyUI job of an abandoned execution, best effort, and tolerates a later call starting while the interrupt is still taking effect (X7). Needs a queue-interrupt action in the facade's allowlist. | F3 |
+**H12 · Contract · Progress.** Report samples and outputs as they become available with the same identities as the final result. A provisional event alone cannot prove successful execution.
 
 ## Workflow and project
 
-**W1 · Essential · One workflow file.** The project's artifact is `workflow.json`. What the file holds is what runs. The plugin submits it as written apart from seed inputs in samples after the first (X2) and the upload names of project images (W2). A UI workflow in its place is refused with a message naming `comfy-opt import`. The builder may create and edit the file. Source: existing architecture and model; O2 surface rules.
+**W1 · Essential · One workflow file.** The candidate is the revision's API-format `workflow.json`. A UI export is a supplied input. If placed at `workflow.json`, refuse it and explain how to supply it to the builder through `clo change`. Only an authorized edit changes the candidate. Each submitted graph must match the pinned artifact except for recorded project image substitutions and sample variation permitted by X2. A new node, rewiring or an unrequested prompt edit during execution violates the assignment.
 
-**Acceptance.** An edit to a prompt changes only that prompt in the submitted graph. A `workflow.json` in UI format is refused before any render.
+**Acceptance.** Compare the actual submission with the pinned revision. An unexplained difference disqualifies that submission as evidence for the revision, even if its image looks correct.
 
-**W2 · Contract · Project images.** A project image is uploaded to ComfyUI once per execution under a name derived from its content digest, the loader node is pointed at the uploaded name for the submission only, and the node, path and digest are recorded. Any other value of an `image` input is left to ComfyUI. Source: existing model.
+**W2 · Contract · Project images.** The executing agent uploads each distinct project image to ComfyUI once per execution under a name derived from its content digest. The agent uses the returned reference only for submission and records the node, path and digest. Any other value of an `image` input is left to ComfyUI. Source: existing model.
 
 **Acceptance.** Two nodes naming one file cause one upload. The recorded digest matches the file at the executed revision.
 
-**W3 · Contract · Plugin settings.** Each setting has one owner. Optimus owns the default sample count, the try, Check, repair and model-turn limits and the time deadlines, and comfy-opt does not restate them. comfy-opt declares in its description: the sampling limits it supports, execution controls with bounds inside Optimus's deadlines, and domain configuration (the analyst endpoint, a non-secret address, and frozen inputs, each a `{node_id, key}` pair the plugin enforces in Check against the parent tree). Optimus owns frozen files and directories, which arrive as supplied inputs. Domain configuration rejects unknown keys, names the offending field and is published as JSON Schema with its types, bounds and defaults, so a caller needs no copy of the models. The ComfyUI address is `COMFYUI_URL`, defaulting to `http://localhost:8188`, declared as environment for the hooks that reach ComfyUI. The analyst key is `COMFY_OPT_ANALYST_API_KEY`, declared as a secret for `analyze` and never recorded. Source: C1, R1, N2 and the contract's settings ownership table; existing architecture.
+**W3 · Contract · Plugin settings.** Optimus owns default sample count, try, Check, repair and model-turn limits, deadlines and frozen files and directories. comfy-opt declares supported sampling limits, bounded execution controls and frozen workflow inputs as `{node_id, key}` pairs. Publish typed domain settings, bounds and defaults as JSON Schema. Reject unknown keys by name. Supply `COMFYUI_URL` to the authorized MCP server, defaulting to `http://localhost:8188`. Model endpoints and keys belong to Optimus and stay out of plugin settings.
+
+Publish caller-settable variation controls with types and bounds. Standalone runs accept count and declared execution controls only. Directed changes also carry caller instructions and context. Report conflicts as typed data identifying the affected input and prevailing constraint.
 
 **Acceptance.** A form renders a sample-count control with its default and bounds from Optimus's published schema alone. A configuration with an unknown key is refused naming the key. The recorded provenance holds no key.
 
 ## Check
 
-**K1 · Essential · Domain validity only.** Before a candidate renders, after Optimus's surface and syntax rules, the plugin returns every domain objection in one round. Objections cover:
+**K1 · Essential · Local validity only.** After Optimus checks syntax and the editable surface, report all local domain objections together. Compare frozen inputs to the parent tree, require referenced project images under `input/` to be files and reject unreadable workflows or UI exports. Name the file, node, input and correction where applicable. Include a value when it helps the builder correct the problem and respects F4.
 
-- a frozen input changed from the parent, compared against the parent's tree;
-- a project image path under `input/` that is no file;
-- a `workflow.json` that is in UI format or cannot be read;
-- with ComfyUI reachable, a `class_type` that is not installed, and a loader naming a model file that is not installed, with some of the installed names.
+Check makes no live queries. The builder can inspect installed nodes and models through MCP. At submission, ComfyUI's rejection of a missing class or model is an `invalid_candidate` failure with mechanical detail for repair. An unavailable service is an infrastructure failure. Neither image quality nor rubric answers enter Check.
 
-An objection names the node and key and the correction, and the path of the file when it has one. With ComfyUI unreachable the live-catalog objections are skipped with a warning and the execution then reports an infrastructure fact (F2). A low score, a missing subject, a style or any measured result is never an objection. Source: contract Validate row; existing architecture. Whether an objection may name a value now that no value is confidential is open (Q7).
-
-**Acceptance.** Each listed case yields one objection naming its node and key. A workflow whose images would score badly yields none.
+**Acceptance.** With MCP offline, a changed frozen input and missing project image yield both objections without a connection attempt. A locally valid candidate proceeds to execution even when the installed catalog is unknown.
 
 ## Execution
 
-**X1 · Essential · Execution of the candidate as written.** One execution submits the workflow to the operator's ComfyUI once per sample, waits for each to finish, retrieves every `SaveImage` output and probes that it decodes. Expected outputs are the workflow's `SaveImage` nodes, each keyed `(node id, output index)`. A missing file keeps its slot with a missing status. Execution interprets nothing about quality. Source: P1 Execute; existing runner.
+**X1 · Essential · Account for each render.** An authorized agent submits one graph per sample, follows the job through MCP, retrieves every `SaveImage` output and retains its identity by sample, node and output index. Probe each file for decodability. Preserve missing slots. One sample can produce several images or none.
 
-**Acceptance.** An output that ComfyUI never produced appears as a missing slot, not as an absent record.
+**Acceptance.** One submission with two expected save nodes and only one returned image yields one sample, one retained image and a missing slot for the other node.
 
-**X2 · Essential · Seeds.** The seed in the workflow is the seed used. Sample 1 submits the workflow's values unchanged. Later samples change only seed inputs, each to an integer in `0 .. 2^64 - 1` derived from that input's stored value and the sample index, and nothing else enters the derivation. A changed prompt therefore renders with the same seeds as the commit before it, and a repeated request reproduces the same seeds. Changing a seed is an edit the prescription must ask for. Source: existing model and intent; contract Control sampling row. Marked Essential as a proposal for the owner to confirm (Q1).
+**X2 · Essential · More draws from the same workflow.** A request for repeated generation authorizes the executor to vary only sources of randomness by default. A seed is an ordinary workflow parameter. Apply the following precedence to each proposed variation.
 
-**Acceptance.** A prompt-only edit records the seeds of its parent. An edit of the seed input records a different seed. A repair within one try keeps its seeds.
+1. Operator-frozen inputs remain fixed across edits and execution. No other instruction can unlock them.
+2. Experiment controls determine what must stay fixed and what may vary. During optimization the proposer defines them within the caller's scope. For a directed change or standalone run they come from the caller's request. A change to the candidate gives no implicit permission to vary the edited parameter across samples.
+3. Within those bounds, the executor uses the workflow's evident intent, published interfaces and connections to identify sources of randomness and choose which to vary. Changing a prompt, sampler, conditioning image or other non-random setting between samples requires explicit authorization.
 
-**X3 · Contract · Sample count.** A request carries a sample count. Without one Optimus's default applies, and the plugin renders however many samples the request names, within the limits it declared. The execution reports the samples it realized. With no seed input the workflow renders once and the execution reports `single_realization`. Source: O2, O3, O4 sample controls; C4; existing `seed_replicas`.
+Trace linked and shared inputs to their sources. Neither an input name nor a widget flag establishes its meaning. If variation cannot be isolated safely, preserve the setting and report the limitation. Record every variation as typed sample settings, including the affected node and input, original and submitted values and any uncontrolled randomness. No universal seed schedule or mandatory sampling sidecar. A configuration diff informs the evaluator but cannot establish comparability or guarantee identical pixels.
 
-**Acceptance.** A request for one sample renders one image. A request for four against a workflow with no seed input renders one and says why.
+**Acceptance.** Hold upstream composition and restoration fixed while varying a custom downstream noise source reached through a linked integer. Only the authorized source changes. If the same source also drives the locked restoration step, report the conflict without changing it or rewiring the candidate. In a separate experiment explicitly varying composition, the permitted difference changes accordingly.
 
-**X4 · Contract · Continuing the sequence.** A request for N more samples at a recorded revision carries the index at which to start. The plugin renders samples whose seeds continue the sequence of earlier samples at that revision and never repeat one, so additional evidence is new evidence. Source: C4; contract `first_sample_index`.
+**X3 · Contract · Sample count.** Optimus supplies the requested count and starting index. Report requested and actual counts, sample identities, outputs and limitations separately. Distinguish fixed settings, unknown randomness, an unavailable control and a verified single realization. Failure to recognize a seed establishes none of these by itself. A repeated render need not be an independent draw.
 
-**Acceptance.** After four samples, two more at the same revision have sample indices 5 and 6 and seeds distinct from the first four.
+**X4 · Contract · Additional samples.** Preserve earlier evidence and associate new attempts with the same revision and fresh sample identities. Carry forward the authorized controls and prior settings needed to continue a sequence where supported. Report repeats or inability to establish novelty. Never claim independent variation from a new index alone.
 
-**X5 · Essential · Rendering a revision.** `clo run --at <commit>` renders that revision's workflow without the operator's checkout changing. Optimus supplies a detached, read-only tree of the revision as the project directory and the revision's rubric in the request, and never the operator's checkout. The plugin reads the workflow and images from that tree, treats frozen files and directories as the supplied inputs the request names, and submits the graph to ComfyUI. ComfyUI holds no per-branch state: nothing is saved to its workflow library, so any revision reaches ComfyUI by submission and its images by upload. Source: O4; contract `project_dir`; existing runner.
+**Acceptance.** After samples 1–4, a request for two more produces separate records for 5 and 6 when feasible. The records show what varied, what stayed fixed and any limitation. Prior files remain unchanged.
+
+**X5 · Essential · Rendering a revision.** `clo run --at <commit>` renders that revision's workflow without the operator's checkout changing. Optimus supplies a detached, read-only tree of the revision as the project directory and the revision's rubric in the request, and never the operator's checkout. The executing agent reads the workflow and supplied inputs from that tree and submits through MCP. ComfyUI holds no per-branch state: nothing is saved to its workflow library, so any revision reaches ComfyUI by submission and its images by upload. Source: O4; contract `project_dir`; existing runner.
 
 **Acceptance.** With the operator on another branch with uncommitted work, a run at an older commit renders that commit's workflow and leaves the checkout untouched.
 
-**X6 · Contract · Execution evidence.** Every attempt has its own writable evidence directory, assigned by Optimus, which the plugin never reuses or overwrites. It holds a status record (`running`, `complete` or `failed`, replaced atomically), the observation records, captured ComfyUI logs when available and each output at `outputs/sample-<s>/<node id>-<output index>/<file>`. Each output is reported with an evidence reference: a path relative to the evidence directory with forward slashes, never absolute and never escaping it, a media type and a `sha256:` digest. Each output also records its sample, node, output index, decoded flag and dimensions, each sample its seeds and graph digest, and the execution the project images uploaded. The layout changes additively. A reader reports a reference as exactly one of missing, unreadable, unsupported or mismatched. Source: G2, contract evidence references; existing run directory.
+**X6 · Contract · Execution evidence.** Every attempt has its own writable evidence directory, assigned by Optimus, which the plugin never reuses or overwrites. It holds a status record (`running`, `complete` or `failed`, replaced atomically), the observation records, captured ComfyUI logs when available and each output at `outputs/sample-<s>/<node id>-<output index>/<file>`. Each output is reported with an evidence reference: a path relative to the evidence directory with forward slashes, never absolute and never escaping it, a media type and a `sha256:` digest. Each output also records its sample, node, output index, decoded flag and dimensions, each sample its available parameter values and graph digest with any gaps identified, and the execution the project images uploaded. The layout changes additively. A reader reports a failed reference check as exactly one of missing, unreadable, unsupported or mismatched. Source: G2, contract evidence references; existing run directory.
 
-**Acceptance.** Re-reading a stored output against its recorded digest detects a changed file. Two executions never share a directory.
+Keep generated files outside Git. Correlate revision, attempt, sample, authorized differences, submitted graph, MCP response, ComfyUI job and retained outputs. Separate what the agent requested from what the server acknowledged and what completed. A digest or agent account alone cannot establish that the candidate ran.
 
-**X7 · Essential · Bounded work.** The whole of an `execute` call, every sample included, runs inside the deadline the request carries, and the plugin budgets its waits for ComfyUI within it. Each observer request has its own deadline inside the `analyze` call's. A wait the plugin itself bounds, such as a per-sample limit it declared as an execution control, is reported as `limit_exceeded`. A lapse of Optimus's deadline is Optimus's to record, and the plugin's `cancel` (H15) then interrupts the ComfyUI job, best effort. The plugin tolerates two calls in flight, because a repair may execute while an abandoned call is still stopping, and serializes its submissions to ComfyUI itself. Source: N1; contract hook rules; existing `run_timeout_s`, `analyst_timeout_s`.
+Carry a machine-readable verification status separately from completion and answer availability. Identify the affected samples or outputs and the evidence behind each limitation. Use `verified`, `incomplete` and `contradicted` for corroborated execution, insufficient proof and contrary evidence respectively. Retain outputs and observations with incomplete corroboration and expose the limitation to callers and the evaluator. A proven mismatch cannot substantiate a claim about the intended revision. A deterministic local check reads the host’s captured tool arguments and results against the authorized graph and retained files. It makes no MCP calls. Keep execution verification independent of a later file integrity check.
 
-**Acceptance.** A ComfyUI that never finishes ends the sample at the plugin's declared limit with a `limit_exceeded` fact naming the wait. An abandoned execution's job is interrupted when ComfyUI answers the interrupt.
+When the upstream MCP server lacks required evidence, document the gap with a reproducible issue or contribution to Artokun. Keep the limitation visible until resolved. No alternate ComfyUI access path.
+
+**Acceptance.** A completed render with a known job and file but insufficient proof of the submitted settings retains both the image and a structured limitation. A wrong job or unauthorized graph difference contradicts attribution. A later change to a file produces an evidence digest mismatch without rewriting the execution record. Neither condition erases verified evidence from other samples. An ambiguous submission stays unresolved until corroborated.
+
+**X7 · Essential · Bounded work.** Optimus controls model turns, renders, deadlines and retries across the entire assignment. Enforce limits before dispatch, including concurrent calls and alternate actions capable of rendering. A timeout after submission leaves a possibly live job. Prevent further unauthorized work, preserve the job identity when known and report its state. On SIGINT, stop without another model call or cancellation attempt. Only after a deadline may Optimus commission a separately authorized, turn- and time-bounded cancellation through an agent using MCP, and only for a safely identifiable job. Record the outcome separately. Include outstanding or ambiguous jobs, known identifiers and sample scope in the terminal event and error result. Preserve unresolved jobs for read-only status after restart. Never clear the queue or interrupt an unrelated job. Distinguish a plugin limit from expiration of the host deadline.
+
+**Acceptance.** With one render remaining, two competing submissions can start at most one job. Losing its acknowledgement does not authorize a replacement. A deadline ends the assignment even if ComfyUI continues working. A late result cannot overwrite a repair's evidence.
 
 ## Observation
 
@@ -125,17 +120,19 @@ An objection names the node and key and the correction, and the path of the file
 
 **B2 · Essential · No default measurements.** The plugin takes no measurement the rubric did not request. With an empty rubric it still returns one record per output: identity, file, `sha256`, dimensions and decode status, with no answers, score or verdict. Source: M1, A1, contract conformance case "No requested measurements"; confirmed by the owner.
 
-**Acceptance.** A directed change with four samples and an empty rubric shows four outputs and no number the plugin computed from the images.
+**Acceptance.** A directed change with four samples, one output per sample and an empty rubric shows four outputs and no number the plugin computed from the images.
 
-**B3 · Contract · The `run` source.** The plugin answers `run` questions from facts and deterministic measures it already produces: execution and sample facts (sample count, seeds), output facts (dimensions, decoded, `sha256`) and the five image measures (sharpness, luminance mean, luminance spread, clipped dark fraction, clipped bright fraction). The plugin declares each as a measurement with an ID and a label (H1), and a `run` question names one by that ID. Source: contract Question fields and Domain description; existing objective metrics. Whether execution timing joins the set is open (Q5).
+**B3 · Contract · The `run` source.** Offer only verifiable facts from the execution record, including actual sample count, realized settings, output dimensions, decode status and digest. Declare each supported measurement with an ID, scope, type and label. Defer derived image metrics and execution timing until a concrete rubric needs them. Keep any fact that cannot be established unavailable with a reason.
 
-**Acceptance.** A rubric asking for sharpness as a float answers each decodable output with the same value a second run of the same image gives, and answers an undecodable output unavailable.
+**Acceptance.** A question about output width returns the decoded width for a readable file. A corrupt sibling has an unavailable width and can still have a known digest and a false decode status. No sharpness or luminance computation runs.
 
-**B4 · Essential · The `vlm` source and its independence.** A `vlm` question is answered from one image, by one observer call with the question set for that image, through an OpenAI-compatible chat endpoint with a JSON-schema response built from the declared types and constraints. The observer sees the image and its questions and nothing else: no goal, strategy, prediction, other outputs or desired answers. A transport failure is retried after a wait and a schema mismatch is retried with the rejected answer fed back, each within a bounded budget. An exhausted budget, an unconfigured endpoint or an unset key leaves each affected answer unavailable with a reason, never halts and never discards the image. The observer may return commentary, which is retained as local evidence and never in Git. The observer owns its client and its own retry rules. Source: R1 domain observer; contract Analyze an image; ADR 0018.
+**B4 · Essential · Independent vision observation.** Optimus invokes an isolated observer through its governed runtime. comfy-opt supplies the requested questions, answer constraints and measurement instructions. Group applicable questions for one image in a single request. Exclude the goal, strategy, prediction, desired answers, other images and access to prior conversations or unrelated tools. Use the 0.00 to 1.00 guidance anchors only for float ratings explicitly bounded by those endpoints. Describe observable presence from absent through weak, partial, strong and full without revealing a target.
 
-**Acceptance.** An unreachable endpoint leaves `vlm` answers unavailable with the reason and the `run` answers present. A marker placed in the goal and in the proposer's hypothesis never appears in the observer's request.
+Optimus governs bounded retries. If observation is unavailable or the response remains invalid, preserve the image and mark affected answers unavailable with reasons. Optional commentary stays in local evidence outside Git. comfy-opt maintains no separate vision client.
 
-**B5 · Contract · Shared analysis.** Outputs of one execution with identical bytes share one analysis per question and measurement context and each keeps its own output record and answer. The plugin sets `content_digest` and `measurement_context` on every output record, so two contexts are equivalent only when the strings are equal and any change to the endpoint, model or instruction text changes it. Reuse across executions happens only when Optimus supplies the earlier answer in the request, and an answer reused carries `reused_from`. Source: contract Reuse measurements and Output record fields; N3.
+**Acceptance.** A failed observer leaves `run` answers intact. A marker in the goal or prediction never reaches the observer. A boolean question and a float bounded from 1 to 5 receive no unit-interval anchors.
+
+**B5 · Contract · Shared analysis.** Outputs of one execution with identical bytes share one analysis per question and measurement context and each keeps its own output record and answer. Each output records its content digest and measurement context. Optimus supplies an opaque identity for the effective model configuration. A changed endpoint, model or measurement instruction invalidates reuse without exposing credentials or addresses. Reuse across executions happens only when Optimus supplies the earlier answer in the request, and an answer reused carries `reused_from`. Source: contract Reuse measurements and Output record fields; N3.
 
 **Acceptance.** Two byte-identical outputs make one observer call and produce two answered output records.
 
@@ -151,11 +148,11 @@ An objection names the node and key and the correction, and the path of the file
 
 **Acceptance.** One sample failing at runtime in four leaves three outputs observable and the failed slot recorded with its kind and node.
 
-**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. ComfyUI's own words are released, not replaced by fixed sentences, because one trust domain leaves no confidential value for them to protect. Source: R1 builder row; contract Failure facts; existing released feedback.
+**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. Keep actionable wording and relevant input values. Omit credentials and evaluation feedback. Source: R1 builder row; contract Failure facts; existing released feedback.
 
-**F4 · Essential · Credentials stay out of records.** The analyst key, any credential embedded in an endpoint address and ComfyUI's echo of node input values are never written to a file, Git or a log. Source: G2, N2. This is hygiene within one trust domain, not a trust boundary.
+**F4 · Essential · Credentials stay out of records.** Keep model credentials and credentials embedded in endpoint addresses out of evidence, Git and logs. Ordinary workflow values may appear in requests, diagnostics and execution evidence. Source: G2, N2. This is hygiene within one trust domain, not a trust boundary.
 
-**Acceptance.** A scan of every file a run writes finds neither the key nor the endpoint address.
+**Acceptance.** A diagnostic can identify an invalid workflow value. No credential from a configured model or endpoint appears in the retained records or logs.
 
 ## Domain guidance
 
@@ -163,45 +160,64 @@ An objection names the node and key and the correction, and the path of the file
 
 **Acceptance.** A reviewer reading the builder's guidance finds no reference to measurement or evaluation. No guidance text contains a threshold.
 
-**D2 · Contract · Builder guidance.** The builder is told: the workflow is one API-format file whose keys are node ids; how to create it, with a starting text-to-image graph; to change only what the prescription needs; that frozen inputs must not change; that a loader's `image` may name a project file under `input/`; that the seeds in the workflow are the seeds used and are changed only when the prescription asks; and which model files ComfyUI lists for the common loaders when ComfyUI answered. Source: existing builder guidance, reworded to remove any mention of scoring.
+**D2 · Builder.** Supply API workflow conventions, a starting graph, project image handling, frozen inputs and minimal edits. Equip the builder to inspect actual node interfaces, connections and installed models. Preserve unrelated parameters.
 
-**D3 · Contract · Proposer guidance.** The proposer is told the levers a ComfyUI workflow offers and their observable effects (prompt, scalar parameters, model strength, model selection, rewiring, added nodes), that a model swap across families invalidates the settings around it, that a seed edit gives a different realization and is no improvement, that samples vary and a single image is weak evidence, how an edit that changes nothing visible reads, and how to word neutral questions about observable image properties. The input is the role guidance draft at `52f04ce:docs/agent-design.md`, of which only the content that advises survives. Source: P1 Advise the proposer; Optimus PRD Design basis. Which of the draft's vocabularies survive is open (Q3).
+**D3 · Proposer.** Explain interventions, model dependencies, sources of variation and neutral questions. Specify what a comparison should hold constant and what may vary without passing the prediction to execution. Optimus can restrict the fields delivered but cannot certify the neutrality of free text. Check the handoff for predictions that could bias execution.
 
-**D4 · Contract · Evaluator guidance.** The evaluator is told what each measurement means and where it fails: the five image measures and their definitions, that a `vlm` answer is one model's reading of one image, that identical images share an answer, that sample variation is not an effect of the edit, that seeds are fixed across edits so a difference follows the edit, how to tell an intervention that never ran from one that ran and disappointed using the diff, and the failure phases with their usual causes. Source: P1 Advise the evaluator; `52f04ce:docs/agent-design.md` failure patterns.
+**D4 · Evaluator.** Explain measurement limits, duplicate images, sample variation and possible confounders. Use verification status to qualify conclusions. Distinguish a failed intervention from one that ran and disappointed using the submitted configuration and evidence.
 
-**D5 · Contract · Guidance is a product artifact.** Guidance ships as markdown in the plugin package and is rendered as plain text, once per role per operation, from the project tree with the rubric withheld, the effective settings, the declared environment and the operation. The same text carries no persona or role framing. Optimus routes it to the role. Layered user-editable skill files, trusted-tier mounting and an output-scrubbing transform from the draft are not carried forward. Source: contract Guidance; existing coding standards; one trust domain.
+**D5 · Skills.** General prompts define each responsibility. Load relevant upstream skills and supplement only gaps in domain knowledge or project conventions. Review what each role can learn and do through skills, attached resources and tools. A text summary alone cannot substitute for live inspection.
 
-## Command line
+**D6 · Execution.** Teach agents to trace controls through connections, preserve locked values, associate each submission with its outputs, recognize ambiguous completion and return mechanical diagnostics. Skills cannot authorize repairs or additional renders.
 
-**V1 · Contract · Workflow conversion.** `comfy-opt import <UI.json> --output FILE` converts a UI workflow to the API-format file a project holds, without prompting. It needs a reachable ComfyUI for widget names and order. Muted nodes are dropped, bypassed nodes are rewired through, and reroute and primitive nodes are resolved. A construct that cannot be converted faithfully (subgraphs, group nodes, node types missing from the catalog) fails with a structured error naming the node. An unreachable ComfyUI fails with a typed error. It writes FILE and nothing else and refuses an existing FILE. Every `comfy-opt` command prints a typed result as JSON on stdout or a `{code, message, details}` error as JSON on stderr with a non-zero exit, and error codes only grow. Source: existing import behavior and architecture. All other operations belong to `clo`.
+## Establishing a workflow from a UI export
 
-**Acceptance.** Importing a representative UI export against a live ComfyUI yields a file ComfyUI accepts. Each unsupported construct fails naming its node and leaves no file.
+**V1 · Contract · Conversion in the first change.** `clo start` creates the project and setup commit without a try. The first `clo change` can describe a workflow from scratch or supply a UI export as an optional declared file input with an editable instruction such as “Establish the workflow from this.” For an export, the builder passes the graph inline to the upstream MCP conversion action, checks diagnostics and writes the API graph to `workflow.json`. The export remains an unchanged input. No separate comfy-opt CLI, setup hook or special operation.
+
+Equip the builder for conversion only on a first change with a supplied export. The upstream action also accepts paths. That fact alone does not block conversion or require custom tooling. A description-only change needs no conversion capability.
+
+The ordinary Check and execution process follows. Only the executor may render. The completed change produces the first try card. For a supplied export, expose its name, in-tree path and digest on that card. Where faithful conversion cannot be established, identify the affected node and connection for correction instead of presenting a lossy graph as a successful conversion.
+
+**Acceptance.** Start creates a `project_setup` card and no try card. A description alone can establish the workflow. With an export, the first change card identifies both the supplied input and the candidate. Compare bypass, reroute and primitive wiring with an independently exported API graph. A dropped required connection reported alongside a returned graph prevents acceptance.
+
+## Worked experiment
+
+An operator wants more detail in fabric while preserving composition. The proposer inspects the workflow and available nodes using upstream skills and MCP. It prescribes a conditioning edit and asks for two renders varying only the downstream detail noise. Only the proposer uses the prediction at this stage. The builder inspects the conditioning interface, edits the permitted text and returns the diff. Check examines frozen values, workflow format and project image paths. Optimus pins the accepted candidate and grants two submissions.
+
+The executor traces a custom detail node to its integer source, checks that the source does not drive composition and uses the two authorized settings. It uploads the project image once and submits each graph through MCP. The runtime must enforce the grant and retain evidence linking both calls to jobs. The agent retrieves two images per job. Evidence checks tie four files to two samples of one revision. A missing fourth file retains its slot.
+
+The observer answers the requested fabric question independently for each distinct image. The evaluator receives the executed differences and observations, including any missing answer, and explains whether composition stayed stable and what the small sample leaves uncertain. Optimus records the result and decides whether work continues. The caller decides what to keep.
 
 ## Acceptance scenarios
 
-These exercise interactions that isolated requirements cannot. Scripted ComfyUI and observer responses establish control flow and contracts; only the live scenarios establish image quality.
-
 | Scenario | Exercise | Required observation |
 |---|---|---|
-| X-A1 · Directed edit, default samples | `clo change` on a text-to-image project with an empty rubric. | Four outputs with identities and digests, a diff, no answer, summary or verdict. |
+| X-A1 · Directed edit, default samples | `clo change` on a one-output workflow with four authorized samples and an empty rubric. | Four outputs with identities and digests, a diff, no answer, summary or verdict. |
 | X-A2 · Quick preview | The same request with a count of one. | One output. Nothing else differs. |
-| X-A3 · Seeds across edits | A prompt-only change, then a change asking for a different seed. | The first renders the parent's seeds, the second new ones, and each commit records them. |
+| X-A3 · Seeds across edits | A prompt-only change, then a change asking for a different seed. | With all other settings locked, only the requested inputs change. Actual values are traceable per sample. |
 | X-A4 · Revision from another checkout | `clo run --at <older commit> --count 2` while the operator holds another branch with uncommitted work. | That commit's workflow renders, and no ref, commit or working file changes. |
-| X-A5 · More samples | Two more samples at a revision that already has four. | Distinct realizations, a distinct batch, the original evidence untouched. |
+| X-A5 · More samples | Two more samples at a revision that already has four. | A distinct batch, variation or limitations recorded, original evidence untouched. |
 | X-A6 · Partial failure | One of four samples fails at runtime. | Three usable outputs, the failed slot with phase and node, answers for the three. |
 | X-A7 · Missing evidence | A rubric with a `vlm` question, a `run` question and a later-added question, with the observer unreachable. | The `run` answers present, the `vlm` answers unavailable with reasons, the later question absent from earlier tries. |
 | X-A8 · Zero is a value | A float `run` question that answers `0.0`, a boolean answering `false` and a text answering `""`. | Three available answers with their types. |
-| X-A9 · Invalid candidate | A change that edits a frozen input, names a missing model and then renders badly. | Check objections for the first two with installed names, none for the third. |
+| X-A9 · Invalid candidate | Try a frozen edit, a locally valid graph rejected for a missing model and a render with poor image quality separately. | Only the frozen edit fails Check. Submission reports the missing model as `invalid_candidate`. Quality stays with the evaluator. |
 | X-A10 · Infrastructure | ComfyUI is stopped. | An infrastructure fact, no invented output, no candidate fault. |
 | X-A11 · Identical images | Two samples produce the same bytes. | Two output records, one observer call. |
-| X-A12 · Conversion | Import a UI export with a bypassed node, a reroute and a subgraph. | The first two convert and the subgraph fails naming its node. |
+| X-A12 · Conversion | Supply the first change with a UI export containing a bypassed node, a reroute and an unresolved connection. | The unresolved connection prevents acceptance. With the connection repaired, the converted graph preserves the intended wiring. |
+| X-A13 · Default variation | Request `clo run --count 4` on a workflow with multiple randomness sources and no variation instructions. | Only eligible randomness changes. Prompt, sampler and image stay fixed. Every difference is recorded. |
+| X-A14 · Precedence | A caller asks to vary a frozen seed and locks a second source during a directed change. | Both stay fixed. The conflict is reported. Only other eligible randomness remains at the executor’s discretion. |
 
-## Open questions for the owner
+## Agreements still needed
 
-| ID | Question | Recommendation |
-|---|---|---|
-| Q1 | Are the Essential marks on seed fidelity (X2) and bounded work (X7) right? They carry existing behavior and were not stated by the owner. | Keep both Essential. |
-| Q3 | Which parts of the `52f04ce` draft survive: the mutation ladder, planner strategies, success classes and failure-responsibility list? | Carry facts and advice only. Drop the vocabularies Optimus's independent proposer and evaluator now own. The content of D3 and D4, and whether `extend_guidance` is used at all, waits for Optimus's first comparison of real guidance (E1). |
-| Q5 | Does execution timing join the `run` measurements? The runner records none today. | Not until a rubric needs it. |
-| Q7 | May a Check objection name a value? | Yes, where it helps the builder correct it. |
-| Q8 | Do the 0.00 to 1.00 score anchors survive as observer guidance for a float question that declares those bounds? | Yes, only for such questions. |
+These are design dependencies for discussion. No change to the Optimus contract is assumed.
+
+| Question | What would settle it |
+|---|---|
+| How does Optimus commission execution and observation? | Reconcile R1 and O4 with an independent executor and model-backed standalone runs. Agree on independent role contexts, capability failures, cost reporting and the measurement context shared for reuse. Measure execution cost in E1. |
+| How are agents equipped? | Demonstrate role-specific skill loading, instructions, environment and direct upstream MCP access in the host runtime. Verify upstream licensing and provenance. Preserve domain description, configuration schemas, resource discovery and unavailable reasons for callers. |
+| Can the runtime enforce authority? | Demonstrate action-level denial, parallel budget enforcement, deadline behavior and safe job cancellation where supported. Measure turns, latency and cost per experiment. A permission list by tool name alone cannot separate mixed actions. |
+| What proves execution? | The pinned MCP history summary omits submitted inputs. Test runtime call records, MCP responses and retrieved metadata against known submissions, including failures. Resolve any upstream gap without bypassing MCP. Agree how provisional progress reconciles with final records. |
+| How are experiment controls exchanged? | Agree how caller controls and the proposer’s neutral instructions reach execution, how to continue earlier draws and how callers display actual samples separately from image counts. |
+| How do callers present verification? | Confirm caller field placement, per-source counts, sample-level exclusions and the proposed treatment of incomplete evidence for targets and selection. Preserve missing slots and execution failures in durable change and try records. |
+| How does Optimus assess role independence? | Reconcile R1’s current test of what a role could retrieve with a test of the context actually delivered and used during conversion, execution and repair. Explicitly review that change with Optimus. |
+| Which local facilities are necessary? | Verify host and upstream facilities before retaining local evidence parsing or storage code. Preserve typed answers, independence and integrity. |

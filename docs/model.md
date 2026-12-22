@@ -1,5 +1,7 @@
 # Domain and computational semantics
 
+This describes the current adapter. The agent-driven design in the product requirements is pending implementation.
+
 This document owns the meaning of comfy-opt's distinctive computations: seeds, run evidence, scoring and the results manifest. Exact field shapes belong to the Pydantic models.
 
 ## The workflow

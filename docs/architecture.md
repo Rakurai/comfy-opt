@@ -1,6 +1,6 @@
 # Architecture
 
-This document owns the approved engineering structure of comfy-opt and the constraints it holds.
+This describes the adapter as built. The product requirements describe the intended agent-driven replacement.
 
 ## Relationship to optimus
 
