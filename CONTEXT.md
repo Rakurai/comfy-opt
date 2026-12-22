@@ -58,9 +58,6 @@ A running ComfyUI reachable over HTTP at `COMFYUI_URL`. Required throughout; com
 **MCP server**:
 The `comfyui-mcp` npm package, reached only through the facade.
 
-**Scaffold check**:
-The read-only probe of ComfyUI and the project that Optimus's `clo scaffold-check` calls. Never at the start of a run.
-
 ## Relationships
 
 - A **Try** or a `clo run` renders one **Workflow** as one or more **Samples**, each holding **Outputs**.
@@ -71,5 +68,5 @@ The read-only probe of ComfyUI and the project that Optimus's `clo scaffold-chec
 
 - "candidate" is Optimus's term for a proposed revision. A sample is never a candidate.
 - "evaluator" is Optimus's role. The model that reads images is the **Observer**.
-- Bare "validate" is banned unless qualified: **Scaffold check**, Optimus's Check, or a schema parse (`model_validate` at load).
+- Bare "validate" is banned unless qualified: Optimus's Check or a schema parse (`model_validate` at load).
 - Goal, goal axis, output check, results manifest, seed replica, batch, comparable output, analyst skipped, evaluator identity, feedback and plugin evaluator belong to the retired design and are not used.

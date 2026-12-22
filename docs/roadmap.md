@@ -14,13 +14,13 @@ The Optimus pin stays where it is on `main` until the cutover merges. The pin mo
 
 Outcome: Optimus's `clo change`, `clo optimize` and `clo run` work on a ComfyUI project through a comfy-opt plugin that meets the PRD. The four caller needs of 21 December arrive as part of it: a sample count per request (X3), more samples for a recorded revision (X4, `clo run --at --count`), objectives as rubric summaries and target conditions that Optimus owns, and a machine-readable schema for forms (W3, H1).
 
-Not started. The feature needs a story, which the next planning invocation writes, and it waits on Optimus for one finding before implementation can run end to end: Optimus `main` carries the plugin interface types and `clo run`. Planning does not wait. Until then the work that needs no Optimus code can be specified against the contract and its fixtures.
+Not started. Optimus is landing the plugin interface types on `main` ahead of `clo run`. The feature's story and first slice start against those types as soon as they merge, without waiting for the rest of Optimus's feature. An end-to-end run through `clo run` waits for it.
 
-The smallest capability worth building first is a plugin that describes the domain, validates a candidate and executes one sample against a live ComfyUI, so that `clo run` returns a typed execution result with evidence references. It unlocks everything else: observation, the observer, sampling controls and the guidance all attach to a running plugin, and Optimus's own `clo run` work needs a real plugin to test against.
+The smallest capability worth building first is a plugin that describes the domain, validates a candidate and executes one sample against a live ComfyUI, so that, once Optimus has `clo run`, it returns a typed execution result with evidence references. It unlocks everything else: observation, the observer, sampling controls and the guidance all attach to a running plugin, and Optimus's own `clo run` work needs a real plugin to test against.
 
 What the cutover replaces, from the PRD: the rubric replaces `goal.yaml`, the blend and the output checks, Optimus's summaries replace comfy-opt's aggregation and instability reading, and `clo run` replaces `clo evaluate`. `evaluator.py`, the goal and output-check modules and the `has_comparable_output` notion retire. The runner, facade, importer, Check logic and objective measures survive. The tests that track retired behavior go with it.
 
-When the cutover completes it also rewrites `architecture.md`, `model.md`, `operator-proof.md`, the README and the coding and testing standards that name the retired contract, and moves the builder and observer guidance in `src/comfy_opt/skills/` to the PRD's wording.
+When the cutover completes it also rewrites `architecture.md`, `model.md`, `operator-proof.md`, the README and the coding and testing standards that name the retired contract, and drops the scaffold probe, delivers incremental samples and outputs (`execute_incrementally`) as a late slice, and moves the builder and observer guidance in `src/comfy_opt/skills/` to the PRD's wording.
 
 ## Contract handoffs
 
@@ -31,7 +31,7 @@ These are the points where the cutover depends on, or must agree with, Optimus. 
 | Cancel | comfy-opt, for the facade | `cancel` interrupts the ComfyUI job of an abandoned execution, so the facade's action allowlist needs a queue-interrupt action. The primer lists the `queue` tool's actions as `list`, `status`, `clear` and `edit`, so whether the pinned server offers an interrupt is unverified. | A spike or the first slice that touches the facade confirms the action or finds none, and the PRD's H15 is kept or dropped |
 | Default sample count | Optimus | The default count moves out of comfy-opt's policy into Optimus's policy file, as the contract's settings ownership table assigns. comfy-opt stops declaring one. | The cutover removes the plugin-side default after Optimus publishes its own |
 | Cancel overlap | comfy-opt | A repair's `execute` can start while an abandoned call is still stopping. The plugin serializes its submissions to ComfyUI itself (X7). | Covered by the cutover's execute slice |
-| Project setup | Optimus | The contract has no hook for `clo start` to ask a plugin for a starting project, and Optimus keeps its setup commands open. comfy-opt keeps its scaffold probe and a starting manifest meanwhile (H0). | Optimus decides the setup commands |
+| Project creation | Optimus | Closed. Optimus is retiring its scaffold commands, so `comfy-opt import` stays the way projects are created and the cutover drops the scaffold probe (H0). | Done at the cutover |
 
 ## Waiting on a finding
 
@@ -40,8 +40,7 @@ These are the points where the cutover depends on, or must agree with, Optimus. 
 
 ## Open decisions
 
-- The PRD's open questions Q1 to Q8 await the owner. The ones that could change the cutover's route are Q2 (whether the builder reads ComfyUI's own error words), Q4 (whether installed models and node classes enter the published schema) and Q6 (incremental delivery of samples and outputs).
-- The cost ceiling of a live smoke run (frontier deployments and the observer endpoint).
+- The PRD's remaining open questions (Q1, Q3, Q5, Q7 and Q8) stay open until the cutover planner needs them.
 - Ambiguous timeout diagnostics.
 
 ## Not planned

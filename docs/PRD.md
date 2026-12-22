@@ -43,7 +43,7 @@ Each row is a capability of the plugin contract and what comfy-opt does for it. 
 
 | ID | Contract capability | Level | comfy-opt behavior | Source |
 |---|---|---|---|---|
-| H0 | Project setup | Not a plugin hook | The plugin contract has no hook for it and Optimus leaves the project-setup commands open. Until it is settled the plugin keeps its scaffold probe and a starting manifest that needs no ComfyUI contact. | O1; existing `bootstrap` |
+| H0 | Project creation | Not a plugin hook | The plugin contract has no setup hook and Optimus is retiring its scaffold commands. `comfy-opt import` (V1) is how a project's workflow is created. The plugin has no scaffold probe. | O1; decision of the owner |
 | H1 | Describe the domain | Required | `describe`: declares the workflow as the artifact and surface, the project images as a directory input, `COMFYUI_URL` and the analyst key as environment with the hooks that receive them and the key marked secret, domain configuration, execution controls with bounds, sampling as `seeded` or `single_realization`, reuse, the row kinds and the measurements it can answer (B3). | P1; W3 |
 | H2 | Advise the proposer | Required | `guidance` for the proposer: D3. | P1; D3 |
 | H3 | Support the builder | Required | `guidance` for the builder: D2. | P1; D2, K1 |
@@ -52,10 +52,10 @@ Each row is a capability of the plugin contract and what comfy-opt does for it. 
 | H6 | Observe | Required | `observe`: answers the `run` questions (B1) for each output, sample or execution. An empty rubric still reaches the hook. | P1; B1 |
 | H7 | Advise the evaluator | Required | `guidance` for the evaluator: D4. | P1; D4 |
 | H8 | Retain local evidence | Required | Writes the evidence of X6 under the attempt's evidence directory and reports a reference for each output. | P1; X6 |
-| H9 | Discover resources | Optional, supported | `discover`: reports the node catalog and installed model files from a live ComfyUI as choices, with the unavailable ones and their reasons. Conversion of a UI workflow stays the plugin's own command (V1), which the contract leaves outside the interface. Whether the choices enter the published schema is open (Q4). | P1; existing import |
+| H9 | Discover resources | Optional, supported | `discover`: reports the node catalog and installed model files from a live ComfyUI as choices, with the unavailable ones and their reasons. Conversion of a UI workflow stays the plugin's own command (V1), which the contract leaves outside the interface. Installed models and node classes stay out of the published schema until a form needs them. | P1; existing import |
 | H10 | Extend role guidance | Optional, open | `extend_guidance`: reversal strategies, failure patterns and sample-variation advice beyond the base guidance (D3, D4). Waits for the first comparison of real guidance (Q3). | P1 |
 | H11 | Control sampling | Optional, supported | Accepts a first sample index and a count, reports realized seeds and reports `single_realization` when no seed input exists (X3, X4). | P1; C4 |
-| H12 | Report incremental results | Optional, not claimed | `execute_incrementally`: sample and output progress while an execution runs. Open (Q6). | C3 |
+| H12 | Report incremental results | Optional, supported late | `execute_incrementally`: reports each sample and output as it becomes available, with the identities the final result carries. Delivered as a late slice of the cutover. | C3; decision of the owner |
 | H13 | Analyze an image | Optional, supported | `analyze`: the observer of B4, once per output that has `vlm` questions, after `observe`. | P1 |
 | H14 | Reuse measurements | Optional, supported | Shares one analysis among identical images (B5), using `content_digest`, `measurement_context` and the earlier answers a request carries. | P1 |
 | H15 | Cancel | Optional, supported | `cancel`: interrupts the ComfyUI job of an abandoned execution, best effort, and tolerates a later call starting while the interrupt is still taking effect (X7). Needs a queue-interrupt action in the facade's allowlist. | F3 |
@@ -151,7 +151,7 @@ An objection names the node and key and the correction, and the path of the file
 
 **Acceptance.** One sample failing at runtime in four leaves three outputs observable and the failed slot recorded with its kind and node.
 
-**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. Whether ComfyUI's own words are released in full or as fixed sentences is open (Q2). Source: R1 builder row; contract Failure facts; existing released feedback.
+**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. ComfyUI's own words are released, not replaced by fixed sentences, because one trust domain leaves no confidential value for them to protect. Source: R1 builder row; contract Failure facts; existing released feedback.
 
 **F4 · Essential · Credentials stay out of records.** The analyst key, any credential embedded in an endpoint address and ComfyUI's echo of node input values are never written to a file, Git or a log. Source: G2, N2. This is hygiene within one trust domain, not a trust boundary.
 
@@ -201,10 +201,7 @@ These exercise interactions that isolated requirements cannot. Scripted ComfyUI 
 | ID | Question | Recommendation |
 |---|---|---|
 | Q1 | Are the Essential marks on seed fidelity (X2) and bounded work (X7) right? They carry existing behavior and were not stated by the owner. | Keep both Essential. |
-| Q2 | Does the builder get ComfyUI's own error words, or fixed sentences? The wall that justified fixed sentences is gone and F1 lets mechanical failure details through. | Release the failing node's message, bounded in length, and keep the full text in local evidence. |
 | Q3 | Which parts of the `52f04ce` draft survive: the mutation ladder, planner strategies, success classes and failure-responsibility list? | Carry facts and advice only. Drop the vocabularies Optimus's independent proposer and evaluator now own. The content of D3 and D4, and whether `extend_guidance` is used at all, waits for Optimus's first comparison of real guidance (E1). |
-| Q4 | Do installed model files and node classes enter the published schema as choices? | Defer until the schema export (C1) is built. |
 | Q5 | Does execution timing join the `run` measurements? The runner records none today. | Not until a rubric needs it. |
-| Q6 | Does comfy-opt claim incremental delivery of samples and outputs (H12)? | Not at cutover. |
 | Q7 | May a Check objection name a value? | Yes, where it helps the builder correct it. |
 | Q8 | Do the 0.00 to 1.00 score anchors survive as observer guidance for a float question that declares those bounds? | Yes, only for such questions. |
