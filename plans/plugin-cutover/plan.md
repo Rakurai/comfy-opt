@@ -4,8 +4,8 @@ Later slices are tentative until the preceding one merges.
 
 | # | Slice | Outcome | Status |
 |---|---|---|---|
-| 1 | Describe, check and execute one sample | Optimus's plugin types load comfy-opt. `describe`, `check` and `execute` for one sample against a fake ComfyUI return the typed results with evidence references (H1, H4, H5, H8, K1, X1, X6). The pin moves to the interface commit. | Next |
-| 2 | Observe | The rubric's `run` questions and the empty-rubric record are answered with availability (H6, B1 to B3, B6). | Tentative |
+| 1 | A loadable plugin that executes one sample | comfy-opt satisfies Optimus's `DomainPlugin` protocol. `describe`, `check` and `execute` for one sample against a fake ComfyUI return typed results with evidence references (H1, H4, H5, H8, K1, X1, X6). A minimal base guidance text per role and the empty-rubric `observe` record (B2) make the protocol complete. The pin moves to the interface commit. | Next |
+| 2 | Observe | The rubric's `run` questions answered with availability (H6, B1, B3, B6). | Tentative |
 | 3 | Sampling and seeds | Sample count, continuing the sequence and `single_realization` (H11, X2 to X4). | Tentative |
 | 4 | Failure facts and bounded work | Failure facts, fault scope, limits, cancel and serialized submission (F1 to F4, X7, H15). Includes confirming the queue interrupt. | Tentative |
 | 5 | Observer | `analyze` and reuse (H13, H14, B4, B5). | Tentative |
