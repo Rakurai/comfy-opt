@@ -70,7 +70,7 @@ def test_the_result_reports_one_sample_and_each_output_with_its_evidence(tmp_pat
 
 
 def test_a_stored_output_read_against_its_digest_detects_a_changed_file(tmp_path: Path) -> None:
-    from comfy_opt.plugin.evidence import verify_reference  # type: ignore[import-untyped]
+    from comfy_opt.plugin.evidence import verify_reference
 
     project = workflow_project(tmp_path)
     evidence_dir = tmp_path / "evidence"
