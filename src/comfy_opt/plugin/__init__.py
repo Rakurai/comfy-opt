@@ -26,6 +26,7 @@ from comfy_opt.comfy_client import ComfyClient
 from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.execute import ComfyFacade, Connect, execute_sample
 from comfy_opt.plugin.guidance import base_guidance
+from comfy_opt.plugin.measurements import declared_measurements
 from comfy_opt.plugin.observe import observe_outputs
 from comfy_opt.plugin.settings import PluginSettings
 
@@ -76,7 +77,7 @@ class ComfyOptPlugin:
             ],
             configuration=[PluginSettings.model_json_schema()],
             row_kinds=[],
-            measurements=[],
+            measurements=declared_measurements(),
             execution_controls=[],
             sampling="seeded",
         )
