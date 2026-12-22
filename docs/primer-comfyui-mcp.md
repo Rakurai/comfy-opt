@@ -19,6 +19,8 @@ The facade is the only code that names these. The middle column is the retired n
 | Installed models | `list_local_models` | `list_local_models` with `action:"list"` |
 | Upload a reference image | `upload_image` | `upload_image` with `action:"image"` |
 | Fetch an output file | `get_image` | `get_image` with `action:"get"` and a `save_dir` |
+| Interrupt a running job | none | `queue` with `action:"cancel"` and a `prompt_id` |
+| Remove a pending job | none | `queue` with `action:"cancel_queued"` and a `prompt_id` |
 
 ## Behavior that matters to comfy-opt
 
@@ -29,6 +31,8 @@ The facade is the only code that names these. The middle column is the retired n
 **Submission.** `enqueue_workflow` `action:"enqueue"` takes the API graph as `workflow` and returns JSON `{status:"enqueued", prompt_id, queue_remaining}`, plus `rejected_outputs` when ComfyUI accepted the request but rejected some outputs (unverified).
 
 **Job state.** `queue` `action:"status"` takes `prompt_id` and returns JSON with `running`, `pending` and `done` booleans and, once done, `status_str`. It returns `done:false` with `found:false` when ComfyUI has no record, for example after a restart; that is not a completion. A failed run also carries an `error` object (`node_id`, `node_type`, `exception_message`, `exception_type`, `traceback`, `is_oom`, and `current_inputs`, which can echo input values and must not be recorded). Outputs of image jobs come from `get_history`. Video nodes such as VideoHelperSuite may not register in history.
+
+**Stopping a job.** The `queue` tool's actions are `list`, `status`, `get_workflow`, `move`, `edit`, `cancel`, `cancel_queued` and `clear`. `cancel` sends ComfyUI an interrupt and then waits and verifies that the job stopped, so it blocks for up to about 40 seconds (the honor window is 30 seconds, `COMFYUI_MCP_INTERRUPT_S`, and an escalation adds up to 12). With a `prompt_id` it interrupts only when that job is the running one; a job that is not running answers that there is nothing to interrupt, and a pending job is left queued. An interrupt ComfyUI does not honor escalates to freeing VRAM and models (`POST /free`), and a job still running after that is reported as wedged and answered as a tool error. A queue it cannot read is also a tool error, which marks the outcome unsettled and does not claim the cancel failed. `clear_pending:true` also drops every pending job and must not be passed. `cancel_queued` removes one pending job and answers a tool error for a job that is running or absent. Neither action has run against a live ComfyUI here.
 
 **Rejected graph.** When ComfyUI answers the submission with an HTTP error, `enqueue` returns a tool error (`isError`) whose text is a JSON envelope `{"error", "message", "details"}`. A graph ComfyUI rejects carries `error:"WORKFLOW_EXECUTION_ERROR"`, a message of the form `ComfyUI rejected the workflow (<status>)` followed by one `- <class> (node <id>): <message>` line per node error, and `details` with the status and ComfyUI's `node_errors`. An empty or unreadable error body and a connection failure carry `error:"CONNECTION_ERROR"`. A 200 whose body cannot be read carries `ENQUEUE_UNVERIFIED` and means the graph may already be queued. The cases are told apart by the envelope's `error`, not by the tool-error flag.
 
@@ -50,7 +54,7 @@ The facade is the only code that names these. The middle column is the retired n
 
 The server speaks stdio by default; `--http` serves streamable HTTP. `COMFYUI_URL` targets a specific instance. A non-loopback host selects remote mode, which skips local path auto-detection and disables local filesystem and process tools; `--force-remote` forces it for port-forwarded installs. `COMFYUI_PATH` is needed for anything that reads ComfyUI's disk. `COMFYUI_API_KEY` switches to Comfy Cloud, which comfy-opt does not target.
 
-The consolidated tools mix read and write actions under one name, so a client-side allowlist by tool name does not isolate writes. `list_local_models` includes `remove`, which deletes model files, and `queue` includes `clear` and `edit`. The server has its own restriction environment, set per process:
+The consolidated tools mix read and write actions under one name, so a client-side allowlist by tool name does not isolate writes. `list_local_models` includes `remove`, which deletes model files, and `queue` includes `clear`, `edit`, `move` and `cancel`, which interrupts whatever is running when no `prompt_id` is given. The server has its own restriction environment, set per process:
 
 - `COMFYUI_MCP_TOOL_PRESET`: `readonly` withholds anything that queues, writes or spends; `safe` withholds installs, deletes and restarts but still renders. The presets cannot serve a client that submits, because they act per tool: `safe` withholds `queue`, `list_local_models`, `upload_image` and `create_workflow` wholesale, and `readonly` also withholds `enqueue_workflow` and `get_image`.
 - `COMFYUI_MCP_TOOL_ALLOW` and `COMFYUI_MCP_TOOL_DENY`: exact tool names; a withheld tool is never registered or reachable through `call_tool`.
