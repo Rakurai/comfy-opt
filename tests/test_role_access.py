@@ -40,6 +40,8 @@ EXPECTED_PAIRS = {
     "create_workflow:node_info",
     "enqueue_workflow:enqueue",
     "queue:status",
+    "queue:cancel",
+    "queue:cancel_queued",
     "get_history:list",
     "get_image:get",
     "upload_image:image",
@@ -62,6 +64,8 @@ def run_scripts(tmp_path: Path) -> dict[tuple[str, str], Handler]:
         NODE_INFO: lambda _a: reply("{}"),
         ENQUEUE: lambda _a: reply(enqueued("p1")),
         QUEUE_STATUS: lambda _a: reply(job_status(done=True, status_str="success")),
+        ("queue", "cancel"): lambda _a: reply("Interrupted the running job (p1)."),
+        ("queue", "cancel_queued"): lambda _a: reply("Queued job p1 removed successfully."),
         HISTORY: lambda _a: reply(history_entry("p1", {"9": ["a.png"]})),
         GET_IMAGE: save,
         UPLOAD: lambda _a: reply(uploaded("stored.png")),
@@ -77,6 +81,8 @@ def exercise_every_operation(client: ComfyClient, tmp_path: Path) -> None:
     client.raw_node_info("KSampler")
     prompt_id = client.submit({"1": {"class_type": "X", "inputs": {}}})
     client.await_completion(prompt_id, poll_s=0)
+    client.dequeue(prompt_id)  # type: ignore[attr-defined]
+    client.interrupt(prompt_id)  # type: ignore[attr-defined]
     [output] = client.run_outputs(prompt_id)
     client.fetch_output(output, tmp_path / "out")
     client.upload_reference(ref, "stored.png")
