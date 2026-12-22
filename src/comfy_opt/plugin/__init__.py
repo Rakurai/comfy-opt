@@ -92,4 +92,4 @@ class ComfyOptPlugin:
         return execute_sample(request, self._connect, DEFAULT_COMFYUI_URL, COMFYUI_URL)
 
     def observe(self, request: ObservationRequest) -> Sequence[Observation]:
-        return observe_outputs(request)
+        return observe_outputs(request, self.describe().identity)
