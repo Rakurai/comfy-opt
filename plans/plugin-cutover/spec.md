@@ -41,7 +41,7 @@ Everything in the story. One coordinated cutover with no dual support and no rea
 
 ## Observe settled in slice 225
 
-- `describe` declares nine measurements. A `run` question names one by `measurement_id`, and the answer type and scope in the table are the only ones it answers.
+- `describe` declares ten measurements. A `run` question names one by `measurement_id`, and the answer type and scope in the table are the only ones it answers.
 
   | `measurement_id` | Scope | Answer type | Value |
   |---|---|---|---|
