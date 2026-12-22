@@ -2,9 +2,9 @@
 
 comfy-opt is the Optimus domain plugin for ComfyUI image workflows. It supplies the ComfyUI expertise for the loop Optimus governs: what a workflow change can be, whether a candidate is valid, how to render it and what can be observed about the images. An operator can change a workflow in words, search for a better one under a goal, or render a revision and look at its outputs. comfy-opt executes, measures and advises. Optimus governs the process and records it. The caller commissions the work and decides what to adopt. Nothing in comfy-opt ranks candidates, recommends one or decides when to stop.
 
-This document is the authority for comfy-opt's intended behavior, contracts and terminology. It describes where the product is going. The [Optimus product requirements](https://github.com/Rakurai/optimus/blob/6c025bf/docs/PRD.md) and the [plugin contract](https://github.com/Rakurai/optimus/blob/6c025bf/docs/plugin-contract.md) (commit `6c025bf`) outrank it, and a conflict is a defect here. [Architecture](architecture.md) describes how the code is built and [model](model.md) the semantics of its computations; both describe the implementation until it catches up with this document. **Essential** requirements protect the product's purpose or the integrity of its results, and a cleanup or simplification may not remove one. **Contract** requirements are agreements another party depends on: Optimus, a plugin author, a reader of local evidence or an operator running the CLI. A contract changes by agreement with its consumers. Each requirement names its source: an unprefixed ID such as O4, R1 or C4 is an Optimus PRD requirement, "contract" names a row of the plugin contract, and "existing" names behavior this repository has today and still wants. A requirement qualified by an open question or an Optimus gap is tested provisionally at the recommended behavior.
+This document is the authority for comfy-opt's intended behavior and contracts. It is a target-state document: it describes where the product is going, and the code does not yet behave this way. The [Optimus product requirements](https://github.com/Rakurai/optimus/blob/main/docs/PRD.md), [caller contract](https://github.com/Rakurai/optimus/blob/main/docs/caller-contract.md) and [plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) outrank it, and a conflict is a defect here. [Architecture](architecture.md) describes how the code is built and [model](model.md) the semantics of its computations; both describe the implementation until the cutover brings it to this document. The [glossary](../CONTEXT.md) owns the terms. **Essential** requirements protect the product's purpose or the integrity of its results, and a cleanup or simplification may not remove one. **Contract** requirements are agreements another party depends on: Optimus, a plugin author, a reader of local evidence or an operator running the CLI. A contract changes by agreement with its consumers. Each requirement names its source: an unprefixed ID such as O4, R1 or C4 is an Optimus PRD requirement, "contract" names a row of the plugin contract, and "existing" names behavior this repository has today and still wants. A requirement qualified by an open question is tested provisionally at the recommended behavior.
 
-Earlier adapter, record and layout formats carry no compatibility obligation. Moving to the redesigned Optimus is a cutover, not a migration. These replace existing behavior:
+Earlier adapter, record and layout formats carry no compatibility obligation. Moving to the redesigned Optimus is one coordinated cutover with no period of dual support. These replace existing behavior:
 
 - A rubric of typed questions replaces `goal.yaml`, the weighted blend, the primary metric and output checks.
 - Optimus's declared summaries and target conditions replace comfy-opt's aggregation, instability reading and eligibility signals.
@@ -35,44 +35,30 @@ Out of scope:
 
 ## Vocabulary
 
-Optimus's terms are used as it defines them: try, change, optimization, rubric, observation, availability, sample, output, attempt, Check, repair, abandon, halt, evidence reference. comfy-opt adds:
-
-| Term | Meaning |
-|---|---|
-| Workflow | `workflow.json` at the project root, in ComfyUI API format: node ids mapping to `{"class_type", "inputs"}`, where an input is a value or a connection `["<node id>", <output index>]`. The artifact under study and, by default, its only editable file. |
-| UI workflow | LiteGraph JSON saved by ComfyUI's web UI. Never executed; `comfy-opt import` converts it. |
-| Frozen input | A `{node_id, key}` pair in the plugin policy that the builder may not change. |
-| Seed input | An integer workflow input, not a boolean and not a connection, whose key is `seed`, `noise_seed` or `rand_seed` (case-insensitive) or which the node catalog marks `control_after_generate`. |
-| Sample | One render of the workflow. Samples after the first change only seed inputs. Samples are realizations of one candidate, not candidates. |
-| Output | One image saved by a `SaveImage` node in one sample, keyed by node id and output index. |
-| Project image | A regular file in the project, such as `input/photo.png`, that a `LoadImage` or `LoadImageMask` node's `image` input names. |
-| Dedupe group | Outputs of one execution with the same `sha256`. |
-| Observer | The model-backed image reader behind `vlm` questions. It is a measurement instrument, not an Optimus role. |
-| Measurement | A deterministic or model-produced answer source for a question: `run` or `vlm`. |
-
-The terms goal, goal axis, output check, results manifest, seed replica, batch, has-comparable-output, analyst skipped, evaluator identity, feedback and plugin evaluator belong to the retired design and are removed from `CONTEXT.md`.
+Optimus's terms are used as it defines them. The terms comfy-opt adds, such as workflow, sample, output, project image, frozen input, seed input, dedupe group and observer, are defined in the glossary. The observer is a measurement instrument behind `vlm` questions, not an Optimus role. The retired design's terms (goal, goal axis, output check, results manifest, seed replica, batch, comparable output, analyst skipped, evaluator identity, feedback and plugin evaluator) are not used.
 
 ## Plugin hooks
 
-Each row is a capability of the plugin contract and what comfy-opt does for it. Hook names, signatures and call order are Optimus's to define (gap G7). The table is a **Contract** with Optimus: comfy-opt implements every required row and the optional rows marked supported.
+Each row is a capability of the plugin contract and what comfy-opt does for it. Hook names, signatures and call order are the plugin contract's. All hooks are synchronous and run on worker threads under Optimus's deadline. The table is a **Contract** with Optimus: comfy-opt implements every required row and the optional rows marked supported.
 
 | ID | Contract capability | Level | comfy-opt behavior | Source |
 |---|---|---|---|---|
-| H0 | Project setup | Required | Supplies the starting manifest in memory with no ComfyUI contact. A started project needs no edit before its first request. | O1; existing `bootstrap` |
-| H1 | Describe the domain | Required | Declares the workflow as the artifact and surface, the project images as inputs, `COMFYUI_URL` and the analyst key variable as environment, policy and process settings with types, bounds and defaults, and the measurements it can answer (B3). | P1; W3 |
-| H2 | Advise the proposer | Required | Supplies guidance of D3. | P1; D3 |
-| H3 | Support the builder | Required | Supplies guidance of D2 and the Check of K1. | P1; D2, K1 |
-| H4 | Validate the candidate | Required | Returns objections for domain validity (K1). Never objects to quality. | P1; K1 |
-| H5 | Execute | Required | Renders the workflow (X1) and reports sample and output identities and failure facts (F1). | P1; X1 |
-| H6 | Observe | Required | Answers the rubric's `run` and `vlm` questions (B1) for each output, sample or execution. | P1; B1 |
-| H7 | Advise the evaluator | Required | Supplies guidance of D4. | P1; D4 |
-| H8 | Retain local evidence | Required | Writes the evidence layout of X6. | P1; X6 |
-| H9 | Discover resources | Optional, supported | Converts a UI workflow (V1) and reports the node catalog and installed model files from a live ComfyUI as choices. Whether the choices enter the published schema is open (Q4). | P1; existing import |
-| H10 | Extend role guidance | Optional, open | Reversal strategies, failure patterns and sample-variation advice beyond the base guidance (D3, D4). Open (Q3). | P1 |
-| H11 | Control sampling | Optional, supported | Accepts a requested count, reports realized seeds and reports a single realization when no seed input exists (X3, X4). | P1; C4 |
-| H12 | Report incremental results | Optional, not claimed | Sample and output progress while an execution runs. Open (Q6). | C3 |
-| H13 | Analyze an image | Optional, supported | The observer of B4. | P1 |
-| H14 | Reuse measurements | Optional, supported | Shares one analysis among identical images (B5). | P1 |
+| H0 | Project setup | Not a plugin hook | The plugin contract has no hook for it and Optimus leaves the project-setup commands open. Until it is settled the plugin keeps its scaffold probe and a starting manifest that needs no ComfyUI contact. | O1; existing `bootstrap` |
+| H1 | Describe the domain | Required | `describe`: declares the workflow as the artifact and surface, the project images as a directory input, `COMFYUI_URL` and the analyst key as environment with the hooks that receive them and the key marked secret, domain configuration, execution controls with bounds, sampling as `seeded` or `single_realization`, reuse, the row kinds and the measurements it can answer (B3). | P1; W3 |
+| H2 | Advise the proposer | Required | `guidance` for the proposer: D3. | P1; D3 |
+| H3 | Support the builder | Required | `guidance` for the builder: D2. | P1; D2, K1 |
+| H4 | Validate the candidate | Required | `check`: objections for domain validity (K1). Never objects to quality. | P1; K1 |
+| H5 | Execute | Required | `execute`: renders the workflow (X1) and reports sample and output identities and failure facts (F1). | P1; X1 |
+| H6 | Observe | Required | `observe`: answers the `run` questions (B1) for each output, sample or execution. An empty rubric still reaches the hook. | P1; B1 |
+| H7 | Advise the evaluator | Required | `guidance` for the evaluator: D4. | P1; D4 |
+| H8 | Retain local evidence | Required | Writes the evidence of X6 under the attempt's evidence directory and reports a reference for each output. | P1; X6 |
+| H9 | Discover resources | Optional, supported | `discover`: reports the node catalog and installed model files from a live ComfyUI as choices, with the unavailable ones and their reasons. Conversion of a UI workflow stays the plugin's own command (V1), which the contract leaves outside the interface. Whether the choices enter the published schema is open (Q4). | P1; existing import |
+| H10 | Extend role guidance | Optional, open | `extend_guidance`: reversal strategies, failure patterns and sample-variation advice beyond the base guidance (D3, D4). Waits for the first comparison of real guidance (Q3). | P1 |
+| H11 | Control sampling | Optional, supported | Accepts a first sample index and a count, reports realized seeds and reports `single_realization` when no seed input exists (X3, X4). | P1; C4 |
+| H12 | Report incremental results | Optional, not claimed | `execute_incrementally`: sample and output progress while an execution runs. Open (Q6). | C3 |
+| H13 | Analyze an image | Optional, supported | `analyze`: the observer of B4, once per output that has `vlm` questions, after `observe`. | P1 |
+| H14 | Reuse measurements | Optional, supported | Shares one analysis among identical images (B5), using `content_digest`, `measurement_context` and the earlier answers a request carries. | P1 |
+| H15 | Cancel | Optional, supported | `cancel`: interrupts the ComfyUI job of an abandoned execution, best effort, and tolerates a later call starting while the interrupt is still taking effect (X7). Needs a queue-interrupt action in the facade's allowlist. | F3 |
 
 ## Workflow and project
 
@@ -84,20 +70,20 @@ Each row is a capability of the plugin contract and what comfy-opt does for it. 
 
 **Acceptance.** Two nodes naming one file cause one upload. The recorded digest matches the file at the executed revision.
 
-**W3 · Contract · Plugin settings.** Settings that vary per request or project (frozen inputs, default sample count, analyst endpoint) live in the plugin policy. Process settings (output root, timeouts) live in the plugin configuration. Both reject unknown keys, name the offending field and are published as JSON Schema with their types, bounds and defaults so a caller needs no copy of the models. The ComfyUI address is `COMFYUI_URL`, defaulting to `http://localhost:8188`. The analyst key is read from `COMFY_OPT_ANALYST_API_KEY` and is never stored. Source: C1 and the contract's configuration rows; existing architecture. The exact split between Optimus's policy and the plugin's is gap G6.
+**W3 · Contract · Plugin settings.** Each setting has one owner. Optimus owns the default sample count, the try, Check, repair and model-turn limits and the time deadlines, and comfy-opt does not restate them. comfy-opt declares in its description: the sampling limits it supports, execution controls with bounds inside Optimus's deadlines, and domain configuration (the analyst endpoint, a non-secret address, and frozen inputs, each a `{node_id, key}` pair the plugin enforces in Check against the parent tree). Optimus owns frozen files and directories, which arrive as supplied inputs. Domain configuration rejects unknown keys, names the offending field and is published as JSON Schema with its types, bounds and defaults, so a caller needs no copy of the models. The ComfyUI address is `COMFYUI_URL`, defaulting to `http://localhost:8188`, declared as environment for the hooks that reach ComfyUI. The analyst key is `COMFY_OPT_ANALYST_API_KEY`, declared as a secret for `analyze` and never recorded. Source: C1, R1, N2 and the contract's settings ownership table; existing architecture.
 
-**Acceptance.** A form renders a sample-count control with its default and bounds from the schema alone. The default the form shows is the default the plugin applies.
+**Acceptance.** A form renders a sample-count control with its default and bounds from Optimus's published schema alone. A configuration with an unknown key is refused naming the key. The recorded provenance holds no key.
 
 ## Check
 
 **K1 · Essential · Domain validity only.** Before a candidate renders, after Optimus's surface and syntax rules, the plugin returns every domain objection in one round. Objections cover:
 
-- a frozen input changed from the parent;
+- a frozen input changed from the parent, compared against the parent's tree;
 - a project image path under `input/` that is no file;
 - a `workflow.json` that is in UI format or cannot be read;
 - with ComfyUI reachable, a `class_type` that is not installed, and a loader naming a model file that is not installed, with some of the installed names.
 
-An objection names the node and key and the correction. With ComfyUI unreachable the live-catalog objections are skipped with a warning and the execution then reports an infrastructure fact (F2). A low score, a missing subject, a style or any measured result is never an objection. Source: contract Validate row; existing architecture. Whether an objection may name a value now that no value is confidential is open (Q7).
+An objection names the node and key and the correction, and the path of the file when it has one. With ComfyUI unreachable the live-catalog objections are skipped with a warning and the execution then reports an infrastructure fact (F2). A low score, a missing subject, a style or any measured result is never an objection. Source: contract Validate row; existing architecture. Whether an objection may name a value now that no value is confidential is open (Q7).
 
 **Acceptance.** Each listed case yields one objection naming its node and key. A workflow whose images would score badly yields none.
 
@@ -111,25 +97,25 @@ An objection names the node and key and the correction. With ComfyUI unreachable
 
 **Acceptance.** A prompt-only edit records the seeds of its parent. An edit of the seed input records a different seed. A repair within one try keeps its seeds.
 
-**X3 · Contract · Sample count.** A request carries a sample count. Without one the plugin policy's default applies (four, minimum one). The execution reports the requested and actual counts. With no seed input the workflow renders once and the execution reports that single realization as a limitation. Source: O2, O3, O4 sample controls; C4; existing `seed_replicas`.
+**X3 · Contract · Sample count.** A request carries a sample count. Without one Optimus's default applies, and the plugin renders however many samples the request names, within the limits it declared. The execution reports the samples it realized. With no seed input the workflow renders once and the execution reports `single_realization`. Source: O2, O3, O4 sample controls; C4; existing `seed_replicas`.
 
 **Acceptance.** A request for one sample renders one image. A request for four against a workflow with no seed input renders one and says why.
 
-**X4 · Contract · Continuing the sequence.** A request for N more samples at a recorded revision renders samples whose seeds continue the sequence of earlier samples at that revision and never repeat one, so additional evidence is new evidence. The plugin needs the index at which to start (gap G2). Source: C4.
+**X4 · Contract · Continuing the sequence.** A request for N more samples at a recorded revision carries the index at which to start. The plugin renders samples whose seeds continue the sequence of earlier samples at that revision and never repeat one, so additional evidence is new evidence. Source: C4; contract `first_sample_index`.
 
 **Acceptance.** After four samples, two more at the same revision have sample indices 5 and 6 and seeds distinct from the first four.
 
-**X5 · Essential · Rendering a revision.** `clo run --at <commit>` renders that revision's workflow without the operator's checkout changing. comfy-opt needs from Optimus a readable tree of the revision, holding the workflow, its project images and its rubric. It reads the workflow and images from that tree and submits the graph to ComfyUI. ComfyUI holds no per-branch state: nothing is saved to its workflow library, so any revision reaches ComfyUI by submission and its images by upload. Source: O4; existing runner. The tree's form is gap G1.
+**X5 · Essential · Rendering a revision.** `clo run --at <commit>` renders that revision's workflow without the operator's checkout changing. Optimus supplies a detached, read-only tree of the revision as the project directory and the revision's rubric in the request, and never the operator's checkout. The plugin reads the workflow and images from that tree, treats frozen files and directories as the supplied inputs the request names, and submits the graph to ComfyUI. ComfyUI holds no per-branch state: nothing is saved to its workflow library, so any revision reaches ComfyUI by submission and its images by upload. Source: O4; contract `project_dir`; existing runner.
 
 **Acceptance.** With the operator on another branch with uncommitted work, a run at an older commit renders that commit's workflow and leaves the checkout untouched.
 
-**X6 · Contract · Execution evidence.** Every execution has its own location, assigned by Optimus, which the plugin never reuses or overwrites. It holds a status record (`running`, `complete` or `failed`, replaced atomically), the observation records, captured ComfyUI logs when available and each output at `outputs/sample-<s>/<node id>-<output index>/<file>`. Each output records its sample, node, output index, file, `sha256`, decoded flag and dimensions. Each sample records its seeds and graph digest, and the execution records the project images uploaded. The layout carries a version and changes additively. Readers distinguish missing, unreadable, unsupported and mismatched evidence. Source: G2, P1 Retain row; existing run directory.
+**X6 · Contract · Execution evidence.** Every attempt has its own writable evidence directory, assigned by Optimus, which the plugin never reuses or overwrites. It holds a status record (`running`, `complete` or `failed`, replaced atomically), the observation records, captured ComfyUI logs when available and each output at `outputs/sample-<s>/<node id>-<output index>/<file>`. Each output is reported with an evidence reference: a path relative to the evidence directory with forward slashes, never absolute and never escaping it, a media type and a `sha256:` digest. Each output also records its sample, node, output index, decoded flag and dimensions, each sample its seeds and graph digest, and the execution the project images uploaded. The layout changes additively. A reader reports a reference as exactly one of missing, unreadable, unsupported or mismatched. Source: G2, contract evidence references; existing run directory.
 
 **Acceptance.** Re-reading a stored output against its recorded digest detects a changed file. Two executions never share a directory.
 
-**X7 · Essential · Bounded work.** The wait for ComfyUI and each observer request have a deadline; the plugin reports which one was exhausted. Source: N1; existing `run_timeout_s`, `analyst_timeout_s`.
+**X7 · Essential · Bounded work.** The whole of an `execute` call, every sample included, runs inside the deadline the request carries, and the plugin budgets its waits for ComfyUI within it. Each observer request has its own deadline inside the `analyze` call's. A wait the plugin itself bounds, such as a per-sample limit it declared as an execution control, is reported as `limit_exceeded`. A lapse of Optimus's deadline is Optimus's to record, and the plugin's `cancel` (H15) then interrupts the ComfyUI job, best effort. The plugin tolerates two calls in flight, because a repair may execute while an abandoned call is still stopping, and serializes its submissions to ComfyUI itself. Source: N1; contract hook rules; existing `run_timeout_s`, `analyst_timeout_s`.
 
-**Acceptance.** A ComfyUI that never finishes ends the sample at its deadline with a runtime fact naming the wait.
+**Acceptance.** A ComfyUI that never finishes ends the sample at the plugin's declared limit with a `limit_exceeded` fact naming the wait. An abandoned execution's job is interrupted when ComfyUI answers the interrupt.
 
 ## Observation
 
@@ -141,7 +127,7 @@ An objection names the node and key and the correction. With ComfyUI unreachable
 
 **Acceptance.** A directed change with four samples and an empty rubric shows four outputs and no number the plugin computed from the images.
 
-**B3 · Contract · The `run` source.** The plugin answers `run` questions from facts and deterministic measures it already produces: execution and sample facts (sample count, seeds), output facts (dimensions, decoded, `sha256`) and the five image measures (sharpness, luminance mean, luminance spread, clipped dark fraction, clipped bright fraction). Each is versioned. The plugin declares this set (H1). Source: contract Question fields; existing objective metrics. How a question names one of them is gap G3. Whether execution timing joins the set is open (Q5).
+**B3 · Contract · The `run` source.** The plugin answers `run` questions from facts and deterministic measures it already produces: execution and sample facts (sample count, seeds), output facts (dimensions, decoded, `sha256`) and the five image measures (sharpness, luminance mean, luminance spread, clipped dark fraction, clipped bright fraction). The plugin declares each as a measurement with an ID and a label (H1), and a `run` question names one by that ID. Source: contract Question fields and Domain description; existing objective metrics. Whether execution timing joins the set is open (Q5).
 
 **Acceptance.** A rubric asking for sharpness as a float answers each decodable output with the same value a second run of the same image gives, and answers an undecodable output unavailable.
 
@@ -149,23 +135,23 @@ An objection names the node and key and the correction. With ComfyUI unreachable
 
 **Acceptance.** An unreachable endpoint leaves `vlm` answers unavailable with the reason and the `run` answers present. A marker placed in the goal and in the proposer's hypothesis never appears in the observer's request.
 
-**B5 · Contract · Shared analysis.** Outputs of one execution with identical bytes share one analysis per question and measurement context and each keeps its own output record and answer. Reuse across executions happens only when Optimus supplies the earlier answer (gap G2). Source: contract Reuse measurements; N3.
+**B5 · Contract · Shared analysis.** Outputs of one execution with identical bytes share one analysis per question and measurement context and each keeps its own output record and answer. The plugin sets `content_digest` and `measurement_context` on every output record, so two contexts are equivalent only when the strings are equal and any change to the endpoint, model or instruction text changes it. Reuse across executions happens only when Optimus supplies the earlier answer in the request, and an answer reused carries `reused_from`. Source: contract Reuse measurements and Output record fields; N3.
 
 **Acceptance.** Two byte-identical outputs make one observer call and produce two answered output records.
 
-**B6 · Contract · Provenance.** Each answer records identifiers of what produced it: plugin version, measurement version, observer model identifier, observer prompt version and settings, and an evidence reference. Never a URL, a key or free text. Source: contract Observation fields; N3.
+**B6 · Contract · Provenance.** Each answer records what produced it: the plugin's package name and source revision, the measurement ID for a `run` answer, the settings that apply, including the observer's model identifier and instruction text identifier, and evidence references. Never a URL, a key or free text. Source: contract Observation fields; N3.
 
 ## Failure reporting
 
-**F1 · Essential · Facts, not decisions.** The plugin reports what happened: phase (`submit`, `runtime`, `unreachable`, `decode`, `mcp`), code, failed node id and ComfyUI's message for that node. It does not decide to retry, repair, abandon or halt, and it does not turn a failed read into an empty result. Source: F1, F2; existing `Failure`.
+**F1 · Essential · Facts, not decisions.** The plugin reports what happened as failure facts: a responsibility (`candidate` or `infrastructure`), a kind, a bounded message, an optional diagnostic and the failing sample, output or node when known. A graph ComfyUI rejects is `invalid_candidate`. A node that fails at runtime is `execution_error`, and an execution that ends with no image is `no_usable_output`. Missing samples with usable output remaining are `partial_output`. A plugin-declared limit that lapsed is `limit_exceeded`. An unreachable ComfyUI or MCP server is `service_unavailable`, and a refused credential `authentication_failed`. Memory exhaustion is `resource_exhausted`, classified as candidate when the workflow's own settings caused it. The plugin does not decide to retry, repair, abandon or halt, and it does not turn a failed read into an empty result. A message states the failure and never quotes a rubric question. A failure to observe an answer is an unavailable answer with a reason, not a failure fact. Source: F1, F2; contract Failure facts; existing `Failure`.
 
-**Acceptance.** A graph ComfyUI rejects reports `submit`, the node and ComfyUI's message, and no execution outcome beyond the facts.
+**Acceptance.** A graph ComfyUI rejects reports `invalid_candidate` with the node and ComfyUI's message, and no execution outcome beyond the facts.
 
-**F2 · Contract · Fault scope and infrastructure.** A fault confined to one sample stays on that sample, and the others render and are observed. A fault that spoiled every sample is reported at the execution. An unreachable ComfyUI and an unusable tool interface are reported as infrastructure facts, distinct from facts about the candidate, so Optimus can halt instead of abandoning. Usable outputs survive a partial failure. Source: F2; existing comparable-output rules. How the distinction is carried is gap G4.
+**F2 · Contract · Fault scope and infrastructure.** A fault confined to one sample stays on that sample, and the others render and are observed. A fault that spoiled every sample is reported at the execution. The responsibility field carries the distinction Optimus needs to halt on infrastructure and abandon on a candidate. Usable outputs survive a partial failure. Source: F2; contract Failure facts.
 
-**Acceptance.** One sample failing at runtime in four leaves three outputs observable and the failed slot recorded with its phase.
+**Acceptance.** One sample failing at runtime in four leaves three outputs observable and the failed slot recorded with its kind and node.
 
-**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: phase, node id, code and ComfyUI's message for the failing node. Whether ComfyUI's own words are released in full or as fixed sentences is open (Q2). Source: R1 builder row; existing released feedback.
+**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. Whether ComfyUI's own words are released in full or as fixed sentences is open (Q2). Source: R1 builder row; contract Failure facts; existing released feedback.
 
 **F4 · Essential · Credentials stay out of records.** The analyst key, any credential embedded in an endpoint address and ComfyUI's echo of node input values are never written to a file, Git or a log. Source: G2, N2. This is hygiene within one trust domain, not a trust boundary.
 
@@ -183,7 +169,7 @@ An objection names the node and key and the correction. With ComfyUI unreachable
 
 **D4 · Contract · Evaluator guidance.** The evaluator is told what each measurement means and where it fails: the five image measures and their definitions, that a `vlm` answer is one model's reading of one image, that identical images share an answer, that sample variation is not an effect of the edit, that seeds are fixed across edits so a difference follows the edit, how to tell an intervention that never ran from one that ran and disappointed using the diff, and the failure phases with their usual causes. Source: P1 Advise the evaluator; `52f04ce:docs/agent-design.md` failure patterns.
 
-**D5 · Contract · Guidance is a product artifact.** Guidance ships as versioned markdown in the plugin package and is rendered with typed inputs. Optimus routes it to the role. Layered user-editable skill files, trusted-tier mounting and an output-scrubbing transform from the draft are not carried forward. Source: existing coding standards; one trust domain. The delivery mechanism is gap G5.
+**D5 · Contract · Guidance is a product artifact.** Guidance ships as markdown in the plugin package and is rendered as plain text, once per role per operation, from the project tree with the rubric withheld, the effective settings, the declared environment and the operation. The same text carries no persona or role framing. Optimus routes it to the role. Layered user-editable skill files, trusted-tier mounting and an output-scrubbing transform from the draft are not carried forward. Source: contract Guidance; existing coding standards; one trust domain.
 
 ## Command line
 
@@ -210,28 +196,13 @@ These exercise interactions that isolated requirements cannot. Scripted ComfyUI 
 | X-A11 · Identical images | Two samples produce the same bytes. | Two output records, one observer call. |
 | X-A12 · Conversion | Import a UI export with a bypassed node, a reroute and a subgraph. | The first two convert and the subgraph fails naming its node. |
 
-## Gaps for Optimus
-
-The plugin contract is silent or ambiguous on these. They are recorded for Optimus, not decided here.
-
-| ID | Gap | What comfy-opt needs |
-|---|---|---|
-| G1 | How a plugin receives a revision for `clo run --at` | A readable tree of the revision, not the operator's checkout. The recommendation is a detached, read-only checkout passed as the plugin's project directory, as an optimization's linked checkout is today. |
-| G2 | How a plugin learns the sample sequence and earlier answers | A starting sample index for N more samples and, for sharing across batches, the earlier answers for identical bytes. |
-| G3 | How a `run` question names a measurement | The question fields are ID, text, type, source, scope and bounds. None names which of a plugin's `run` measurements is requested. |
-| G4 | How a plugin marks a failure as infrastructure rather than candidate | F2 depends on the classification and the contract names failure facts without a vocabulary. |
-| G5 | How guidance is delivered | Static text or a function of context (the artifact, the installed models), and whether it is read once or per call. |
-| G6 | Which settings Optimus's policy owns and which the plugin's | Sample count default, analyst endpoint, timeouts and frozen inputs sit on either side of that line. |
-| G7 | Hook names, signatures, ordering and sync or async | None is given. ADR 0015's facade design depends on the answer. |
-| G8 | What an `evidence reference` is | The plugin writes a layout (X6) and Optimus records a pointer. The pointer's shape, relative to what root, and the integrity field are unspecified. |
-
 ## Open questions for the owner
 
 | ID | Question | Recommendation |
 |---|---|---|
 | Q1 | Are the Essential marks on seed fidelity (X2) and bounded work (X7) right? They carry existing behavior and were not stated by the owner. | Keep both Essential. |
 | Q2 | Does the builder get ComfyUI's own error words, or fixed sentences? The wall that justified fixed sentences is gone and F1 lets mechanical failure details through. | Release the failing node's message, bounded in length, and keep the full text in local evidence. |
-| Q3 | Which parts of the `52f04ce` draft survive: the mutation ladder, planner strategies, success classes and failure-responsibility list? | Carry facts and advice only. Drop the vocabularies Optimus's independent proposer and evaluator now own. |
+| Q3 | Which parts of the `52f04ce` draft survive: the mutation ladder, planner strategies, success classes and failure-responsibility list? | Carry facts and advice only. Drop the vocabularies Optimus's independent proposer and evaluator now own. The content of D3 and D4, and whether `extend_guidance` is used at all, waits for Optimus's first comparison of real guidance (E1). |
 | Q4 | Do installed model files and node classes enter the published schema as choices? | Defer until the schema export (C1) is built. |
 | Q5 | Does execution timing join the `run` measurements? The runner records none today. | Not until a rubric needs it. |
 | Q6 | Does comfy-opt claim incremental delivery of samples and outputs (H12)? | Not at cutover. |

@@ -1,6 +1,6 @@
 # Project guidance
 
-comfy-opt is the optimus `PlatformAdapter` for ComfyUI workflows: a project holds one `workflow.json` and one operation changes it and measures the result. The `comfy-opt` CLI only converts a UI export. Read `CONTEXT.md` for the domain vocabulary before editing docs or code; its disambiguation rules are binding.
+comfy-opt is the Optimus domain plugin for ComfyUI image workflows: a project holds one `workflow.json`, and comfy-opt supplies the ComfyUI expertise for the loop Optimus governs. The `comfy-opt` CLI only converts a UI export. Read `docs/PRD.md` for the intended product and `CONTEXT.md` for the vocabulary before editing docs or code. The code still implements the earlier adapter until the cutover feature replaces it.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
@@ -8,15 +8,15 @@ At assignment start, apply published and local-only entries in `docs/agents/over
 
 ## Document owners
 
-- `docs/intent.md` owns durable product purpose, users, behavior, and boundaries across features.
-- `docs/architecture.md` owns approved engineering structure and architectural constraints, including the optimus contract comfy-opt targets.
-- `docs/model.md` owns distinctive computational semantics (seeds, run evidence, scoring and the results manifest).
+- `docs/PRD.md` owns the intended product: purpose, users, requirements, contracts with Optimus. It is a target-state document, outranked by Optimus's own product requirements and plugin contract.
+- `docs/architecture.md` owns the engineering structure of the code as built. It is rewritten at the cutover.
+- `docs/model.md` owns the computational semantics of the code as built (seeds, run evidence, scoring). It is rewritten at the cutover.
 - `docs/primer-comfyui-mcp.md` owns upstream facts about the `comfyui-mcp` server: the tool surface, the facade's tool mapping and verified behavior. It records no comfy-opt decisions.
-- `CONTEXT.md` owns the glossary. Use its canonical terms.
+- `CONTEXT.md` owns the glossary of terms. Use its canonical terms.
 - `docs/operator-proof.md` owns the operator walkthrough from an empty directory to a second change.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
 - `docs/roadmap.md` owns the project roadmap: candidate and active features, and open items that span features.
-- `docs/stories/<slug>/story.md` owns the feature's outcome, behavior and acceptance criteria. It outlives the feature.
+- `docs/stories/<slug>/story.md` owns the feature's outcome, behavior and acceptance criteria. It outlives the feature unless the PRD supersedes it, in which case it is retired with its plan.
 - `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
 - `plans/<feature>/plan.md` owns the feature's route through slices and spikes. Tentative later work is planning context.
 - `plans/<feature>/notes.md` and `spike-results/` hold unresolved reasoning and supporting evidence.
