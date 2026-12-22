@@ -46,6 +46,7 @@ CATALOG: tuple[MeasurementSpec, ...] = (
     MeasurementSpec(
         "clipped_bright_fraction", "Clipped bright fraction", "output", "float", _IMAGE_SETTINGS
     ),
+    MeasurementSpec("sample_seed", "Seed realized for the sample", "sample", "integer"),
 )
 
 BY_ID: dict[str, MeasurementSpec] = {spec.measurement_id: spec for spec in CATALOG}
