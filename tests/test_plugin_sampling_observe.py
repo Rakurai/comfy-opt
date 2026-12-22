@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.models.plugin import ExecutionResult, Question, SampleRecord
+from clo.models.plugin import (
+    EvidenceReference,
+    ExecutionResult,
+    OutputRecord,
+    Question,
+    SampleRecord,
+)
 
 from tests.support.plugin import (
     execution_request,
@@ -41,14 +47,27 @@ def seed_question(
 
 
 def observe_samples(
-    tmp_path: Path, samples: list[SampleRecord], questions: list[Question]
+    tmp_path: Path,
+    samples: list[SampleRecord],
+    questions: list[Question],
+    outputs: list[OutputRecord] | None = None,
 ) -> list[Any]:
     project = workflow_project(tmp_path)
     evidence_dir = tmp_path / "evidence"
     evidence_dir.mkdir()
     request = execution_request(project, evidence_dir, count=len(samples))
-    result = ExecutionResult(samples=samples)
+    result = ExecutionResult(samples=samples, outputs=outputs or [])
     return list(make_plugin().observe(observation_request(request, result, questions)))
+
+
+def output_of(sample_id: str) -> OutputRecord:
+    """An output record whose file is absent: a scope mismatch needs no file to be unavailable."""
+    reference = EvidenceReference(
+        path=f"{sample_id}/9-0.png", media_type="image/png", digest="sha256:" + "0" * 64
+    )
+    return OutputRecord(
+        output_id="9-0", sample_id=sample_id, media_type="image/png", evidence=reference
+    )
 
 
 def sample(index: int, **realized: Any) -> SampleRecord:
@@ -114,7 +133,9 @@ def test_a_sample_with_several_realized_seeds_is_unavailable_never_chosen_from(
 def test_a_seed_question_with_another_scope_or_type_is_unavailable(
     tmp_path: Path, asked: Question
 ) -> None:
-    answers = observe_samples(tmp_path, [sample(1, **{"3.seed": 7})], [asked])
+    answers = observe_samples(
+        tmp_path, [sample(1, **{"3.seed": 7})], [asked], outputs=[output_of("sample-1")]
+    )
 
     assert answers
     assert {(a.availability, a.value) for a in answers} == {("unavailable", None)}
