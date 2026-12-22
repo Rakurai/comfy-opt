@@ -8,9 +8,9 @@ from __future__ import annotations
 from importlib import metadata
 
 import pytest
-from comfy_opt.plugin.settings import PluginSettings  # type: ignore[import-untyped]
 from pydantic import ValidationError
 
+from comfy_opt.plugin.settings import PluginSettings
 from tests.support.plugin import make_plugin
 
 ABSENT_HOOKS = [

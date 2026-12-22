@@ -17,7 +17,7 @@ from tests.support.ui import FIXTURES
 
 
 def make_plugin() -> Any:
-    from comfy_opt.plugin import ComfyOptPlugin  # type: ignore[import-untyped]
+    from comfy_opt.plugin import ComfyOptPlugin
 
     return ComfyOptPlugin()
 
