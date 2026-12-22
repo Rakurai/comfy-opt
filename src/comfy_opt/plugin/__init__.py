@@ -1,0 +1,94 @@
+"""The comfy-opt domain plugin for Optimus."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from importlib import metadata
+
+from clo.models.plugin import (
+    CheckContext,
+    DomainDescription,
+    EnvironmentDeclaration,
+    ExecutionRequest,
+    ExecutionResult,
+    GuidanceContext,
+    Identity,
+    InputDeclaration,
+    Objection,
+    Observation,
+    ObservationRequest,
+    Role,
+)
+
+from comfy_opt.comfy_client import ComfyClient
+from comfy_opt.core.catalog import CatalogSource
+from comfy_opt.plugin.guidance import base_guidance
+from comfy_opt.plugin.settings import PluginSettings
+
+PACKAGE = "comfy-opt"
+COMFYUI_URL = "COMFYUI_URL"
+IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
+
+Facade = CatalogSource
+Connect = Callable[[str], AbstractContextManager[Facade]]
+
+
+def _revision() -> str:
+    """The installed commit when the package came from a VCS checkout, else its version."""
+    distribution = metadata.distribution(PACKAGE)
+    direct = distribution.read_text("direct_url.json")
+    if direct:
+        commit = json.loads(direct).get("vcs_info", {}).get("commit_id")
+        if commit:
+            return str(commit)
+    return distribution.version
+
+
+def _open_comfy(url: str) -> AbstractContextManager[Facade]:
+    return ComfyClient.connect(url)
+
+
+class ComfyOptPlugin:
+    """Optimus's `DomainPlugin` for ComfyUI image workflows."""
+
+    def __init__(self, connect: Connect = _open_comfy) -> None:
+        self._connect = connect
+
+    def describe(self) -> DomainDescription:
+        return DomainDescription(
+            identity=Identity(plugin=PACKAGE, revision=_revision()),
+            surface=["workflow.json"],
+            inputs=[
+                InputDeclaration(
+                    name="images",
+                    kind="directory",
+                    destination="input",
+                    media_types=IMAGE_MEDIA_TYPES,
+                    required=False,
+                )
+            ],
+            environment=[
+                EnvironmentDeclaration(
+                    name=COMFYUI_URL, required=False, hooks=["check", "execute"], secret=False
+                )
+            ],
+            configuration=[PluginSettings.model_json_schema()],
+            row_kinds=[],
+            measurements=[],
+            execution_controls=[],
+            sampling="seeded",
+        )
+
+    def guidance(self, role: Role, context: GuidanceContext) -> str:
+        return base_guidance(role)
+
+    def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:
+        raise NotImplementedError
+
+    def execute(self, request: ExecutionRequest) -> ExecutionResult:
+        raise NotImplementedError
+
+    def observe(self, request: ObservationRequest) -> Sequence[Observation]:
+        raise NotImplementedError

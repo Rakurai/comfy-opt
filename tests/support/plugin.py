@@ -42,13 +42,13 @@ def edit_workflow(project: Path, mutate: Any) -> None:
 
 def make_plugin(source: FakeRunSource | None = None, *, fail: Exception | None = None) -> Any:
     """The plugin over a connector that hands out `source` (a fresh fake by default), or fails."""
-    from comfy_opt.plugin import ComfyOptPlugin  # type: ignore[import-untyped]
+    from comfy_opt.plugin import ComfyOptPlugin
 
     connector = Connector(
         source if source is not None else FakeRunSource(),
         fail=fail,
     )
-    plugin = ComfyOptPlugin(connect=connector)
+    plugin: Any = ComfyOptPlugin(connect=connector)
     plugin.connector = connector
     return plugin
 

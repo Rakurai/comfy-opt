@@ -16,9 +16,9 @@ from clo.models.plugin import (
     GuidanceContext,
     Role,
 )
-from comfy_opt.plugin.settings import PluginSettings  # type: ignore[import-untyped]
 from pydantic import ValidationError
 
+from comfy_opt.plugin.settings import PluginSettings
 from tests.support.plugin import make_plugin
 
 ROLES = get_args(Role)
