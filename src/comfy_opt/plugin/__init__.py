@@ -26,6 +26,7 @@ from comfy_opt.comfy_client import ComfyClient
 from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.execute import ComfyFacade, Connect, execute_sample
 from comfy_opt.plugin.guidance import base_guidance
+from comfy_opt.plugin.observe import observe_outputs
 from comfy_opt.plugin.settings import PluginSettings
 
 PACKAGE = "comfy-opt"
@@ -90,4 +91,4 @@ class ComfyOptPlugin:
         return execute_sample(request, self._connect, DEFAULT_COMFYUI_URL, COMFYUI_URL)
 
     def observe(self, request: ObservationRequest) -> Sequence[Observation]:
-        raise NotImplementedError
+        return observe_outputs(request)

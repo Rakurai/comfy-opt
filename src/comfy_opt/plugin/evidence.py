@@ -179,6 +179,12 @@ def _resolve(evidence_dir: Path, path: str) -> Path | None:
     return target if target.is_relative_to(root) else None
 
 
+def locate(evidence_dir: Path, path: str) -> Path | None:
+    """The file an evidence path names inside `evidence_dir`, or None when the path is absolute,
+    uses a backslash or `..`, or leads outside through a link. It need not exist."""
+    return _resolve(evidence_dir, path)
+
+
 def verify_reference(evidence_dir: Path, reference: EvidenceReference) -> Verdict:
     """Read the stored file back against its reference: `ok`, `missing` (no such file),
     `unreadable` (a path that leaves the directory, or a file that cannot be read),
