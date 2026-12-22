@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from clo.models.plugin import (  # type: ignore[import-not-found]
+from clo.models.plugin import (
     CheckContext,
     ExecutionRequest,
     ObservationRequest,

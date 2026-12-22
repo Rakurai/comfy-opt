@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from clo.models.plugin import SampleRecord  # type: ignore[import-not-found]
+from clo.models.plugin import SampleRecord
 
 from comfy_opt.comfy_client import ComfyUnreachableError
 from comfy_opt.core.errors import ComfyOptError

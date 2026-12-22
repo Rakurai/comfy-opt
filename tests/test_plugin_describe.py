@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from clo.models.plugin import (  # type: ignore[import-not-found]
+from clo.models.plugin import (
     DomainPlugin,
     GuidanceContext,
     Role,
