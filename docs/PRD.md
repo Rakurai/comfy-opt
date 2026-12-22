@@ -6,7 +6,9 @@ This document describes the intended product. The current adapter still operates
 
 Optimus commissions and governs work on a revision. comfy-opt equips agents to do that work in ComfyUI. The caller can request a directed change, pursue an objective through successive experiments or render a recorded revision. The caller decides what to adopt. Optimus owns role independence, the editable surface, budgets, retries, records, rubric summaries, target conditions and termination. Comfy-opt supplies domain expertise, permissions appropriate to each responsibility, observations and evidence. It never ranks candidates or chooses a winner.
 
-The scope is image workflows on an operator-managed ComfyUI in one trust domain. Installation, process management, model downloads, training, destructive queue operations, video, parallel candidate search, exporting back to the UI and rescoring old files without rendering are outside scope. Agents may reason about compatibility without a maintained compatibility database.
+All configured models are locally owned and trusted with project content. comfy-opt adds no privacy tiers, content filtering or filesystem sandbox for model interactions. Separate role contexts protect the experiment. For example, showing the evaluator a predicted improvement could bias its judgment even when every participant is trusted.
+
+The scope is image workflows on an operator-managed ComfyUI. Installation, process management, model downloads, training, destructive queue operations, video, parallel candidate search, exporting back to the UI and rescoring old files without rendering are outside scope. Agents may reason about compatibility without a maintained compatibility database.
 
 ## How agents work
 
@@ -20,7 +22,7 @@ The scope is image workflows on an operator-managed ComfyUI in one trust domain.
 
 **A3 · Essential · Authority follows the assignment.** Optimus authorizes the revision, permitted work, limits and evidence destination. comfy-opt supplies the relevant skills, domain instructions, environment and MCP permissions. Enforce permissions outside the prompt, including actions on tools that combine inspection and mutation. An agent cannot widen its authority by choosing another tool or invocation form. A plugin declaration launches nothing. Operator policy approves the pinned server and constrains its environment. If the host cannot enforce a required grant, refuse that assignment with the missing capability identified. No agent may administer the installation. The operator starts ComfyUI.
 
-**Acceptance.** An agent can inspect installed models while deletion through the same tool is denied before it takes effect. A builder cannot retrieve prior outcomes through shared history, the queue, files, image retrieval or indirect tool responses. A denied render consumes no ComfyUI job. Verify restrictions without issuing destructive operations against a real installation.
+**Acceptance.** An agent can inspect installed models while deletion through the same tool is denied before it takes effect. The builder receives the assignment and mechanical diagnostics. Its configured tools exclude history, queue inspection and output retrieval, and its work on the assignment proceeds without prior outcomes. A denied render consumes no ComfyUI job. Verify restrictions without issuing destructive operations against a real installation.
 
 ### Division of work
 
@@ -146,11 +148,11 @@ Optimus governs bounded retries. If observation is unavailable or the response r
 
 **Acceptance.** One sample failing at runtime in four leaves three outputs observable and the failed slot recorded with its kind and node.
 
-**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. Keep the actionable wording while excluding credentials, input echoes and outcome information. Source: R1 builder row; contract Failure facts; existing released feedback.
+**F3 · Contract · Failure detail for repair.** The facts reach the builder as mechanical failure details: kind, node id and ComfyUI's message for the failing node, bounded in length. Keep actionable wording and relevant input values. Omit credentials and evaluation feedback. Source: R1 builder row; contract Failure facts; existing released feedback.
 
-**F4 · Essential · Credentials stay out of records.** Model credentials, any credential embedded in an endpoint address and diagnostic echoes of node input values are never written to a file, Git or a log. Source: G2, N2. This is hygiene within one trust domain, not a trust boundary.
+**F4 · Essential · Credentials stay out of records.** Keep model credentials and credentials embedded in endpoint addresses out of evidence, Git and logs. Ordinary workflow values may appear in requests, diagnostics and execution evidence. Source: G2, N2. This is hygiene within one trust domain, not a trust boundary.
 
-**Acceptance.** A scan of every file a run writes finds neither the key nor the endpoint address.
+**Acceptance.** A diagnostic can identify an invalid workflow value. No credential from a configured model or endpoint appears in the retained records or logs.
 
 ## Domain guidance
 
@@ -160,7 +162,7 @@ Optimus governs bounded retries. If observation is unavailable or the response r
 
 **D2 · Builder.** Supply API workflow conventions, a starting graph, project image handling, frozen inputs and minimal edits. Equip the builder to inspect actual node interfaces, connections and installed models. Preserve unrelated parameters.
 
-**D3 · Proposer.** Explain interventions, model dependencies, sources of variation and neutral questions. Specify what a comparison should hold constant and what may vary without passing the prediction to execution. Optimus can restrict the fields delivered but cannot certify the neutrality of free text. Test the instructions and resulting handoff for leakage.
+**D3 · Proposer.** Explain interventions, model dependencies, sources of variation and neutral questions. Specify what a comparison should hold constant and what may vary without passing the prediction to execution. Optimus can restrict the fields delivered but cannot certify the neutrality of free text. Check the handoff for predictions that could bias execution.
 
 **D4 · Evaluator.** Explain measurement limits, duplicate images, sample variation and possible confounders. Use verification status to qualify conclusions. Distinguish a failed intervention from one that ran and disappointed using the submitted configuration and evidence.
 
@@ -172,7 +174,7 @@ Optimus governs bounded retries. If observation is unavailable or the response r
 
 **V1 · Contract · Conversion in the first change.** `clo start` creates the project and setup commit without a try. The first `clo change` can describe a workflow from scratch or supply a UI export as an optional declared file input with an editable instruction such as “Establish the workflow from this.” For an export, the builder passes the graph inline to the upstream MCP conversion action, checks diagnostics and writes the API graph to `workflow.json`. The export remains an unchanged input. No separate comfy-opt CLI, setup hook or special operation.
 
-Grant conversion only when the supplied export can be isolated from withheld files and unrelated paths, even on the first change. Without that capability report the limitation. A description-only change needs no conversion grant.
+Equip the builder for conversion only on a first change with a supplied export. The upstream action also accepts paths. That fact alone does not block conversion or require custom tooling. A description-only change needs no conversion capability.
 
 The ordinary Check and execution process follows. Only the executor may render. The completed change produces the first try card. For a supplied export, expose its name, in-tree path and digest on that card. Where faithful conversion cannot be established, identify the affected node and connection for correction instead of presenting a lossy graph as a successful conversion.
 
@@ -180,7 +182,7 @@ The ordinary Check and execution process follows. Only the executor may render. 
 
 ## Worked experiment
 
-An operator wants more detail in fabric while preserving composition. The proposer inspects the workflow and available nodes using upstream skills and MCP. It prescribes a conditioning edit and asks for two renders varying only the downstream detail noise. The predicted improvement stays private. The builder inspects the conditioning interface, edits the permitted text and returns the diff. Check examines frozen values, workflow format and project image paths. Optimus pins the accepted candidate and grants two submissions.
+An operator wants more detail in fabric while preserving composition. The proposer inspects the workflow and available nodes using upstream skills and MCP. It prescribes a conditioning edit and asks for two renders varying only the downstream detail noise. Only the proposer uses the prediction at this stage. The builder inspects the conditioning interface, edits the permitted text and returns the diff. Check examines frozen values, workflow format and project image paths. Optimus pins the accepted candidate and grants two submissions.
 
 The executor traces a custom detail node to its integer source, checks that the source does not drive composition and uses the two authorized settings. It uploads the project image once and submits each graph through MCP. The runtime must enforce the grant and retain evidence linking both calls to jobs. The agent retrieves two images per job. Evidence checks tie four files to two samples of one revision. A missing fourth file retains its slot.
 
@@ -211,11 +213,11 @@ These are design dependencies for discussion. No change to the Optimus contract 
 
 | Question | What would settle it |
 |---|---|
-| How does Optimus commission execution and observation? | Reconcile R1 and O4 with an independent executor and model-backed standalone runs. Agree on isolation, capability failures, cost reporting and the measurement context shared for reuse. Measure execution cost in E1. |
+| How does Optimus commission execution and observation? | Reconcile R1 and O4 with an independent executor and model-backed standalone runs. Agree on independent role contexts, capability failures, cost reporting and the measurement context shared for reuse. Measure execution cost in E1. |
 | How are agents equipped? | Demonstrate role-specific skill loading, instructions, environment and direct upstream MCP access in the host runtime. Verify upstream licensing and provenance. Preserve domain description, configuration schemas, resource discovery and unavailable reasons for callers. |
 | Can the runtime enforce authority? | Demonstrate action-level denial, parallel budget enforcement, deadline behavior and safe job cancellation where supported. Measure turns, latency and cost per experiment. A permission list by tool name alone cannot separate mixed actions. |
 | What proves execution? | The pinned MCP history summary omits submitted inputs. Test runtime call records, MCP responses and retrieved metadata against known submissions, including failures. Resolve any upstream gap without bypassing MCP. Agree how provisional progress reconciles with final records. |
 | How are experiment controls exchanged? | Agree how caller controls and the proposer’s neutral instructions reach execution, how to continue earlier draws and how callers display actual samples separately from image counts. |
 | How do callers present verification? | Confirm caller field placement, per-source counts, sample-level exclusions and the proposed treatment of incomplete evidence for targets and selection. Preserve missing slots and execution failures in durable change and try records. |
-| How is conversion isolated? | Demonstrate that the builder can supply an inline export without gaining access to paths outside its assignment. The action allowlist alone cannot enforce this. |
+| How does Optimus assess role independence? | Reconcile R1’s current test of what a role could retrieve with a test of the context actually delivered and used during conversion, execution and repair. Explicitly review that change with Optimus. |
 | Which local facilities are necessary? | Verify host and upstream facilities before retaining local evidence parsing or storage code. Preserve typed answers, independence and integrity. |
