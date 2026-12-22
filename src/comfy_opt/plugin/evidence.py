@@ -58,12 +58,23 @@ class Slot(BaseModel):
     path: str | None = None
 
 
+class SampleSeeds(BaseModel):
+    """One submitted sample and the seed inputs it realized, keyed `"<node id>.<input>"`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sample_id: str
+    index: int
+    seeds: dict[str, int]
+
+
 class StatusRecord(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     state: State
     uploads: tuple[Upload, ...] = ()
     slots: tuple[Slot, ...] = ()
+    samples: tuple[SampleSeeds, ...] = ()
 
 
 def _write_atomically(target: Path, record: StatusRecord, *, exclusive: bool) -> None:

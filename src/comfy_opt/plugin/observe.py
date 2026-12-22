@@ -27,6 +27,7 @@ from clo.models.plugin import (
     OutputRecord,
     Provenance,
     Question,
+    SampleRecord,
     Subject,
 )
 from PIL import Image
@@ -154,7 +155,7 @@ def _answer_question(
                 identity,
                 spec,
                 None,
-                lambda: _no_value("the plugin has no sample-scope measurement"),
+                partial(_sample_value, spec, sample),
                 problem,
             )
             for sample in result.samples
@@ -177,8 +178,20 @@ def _answer_question(
     ]
 
 
-def _no_value(reason: str) -> AnswerValue:
-    raise _Unavailable(reason)
+def _sample_value(spec: MeasurementSpec | None, sample: SampleRecord) -> AnswerValue:
+    if spec is None or spec.measurement_id != "sample_seed":
+        raise _Unavailable("the plugin cannot measure this sample question")
+    seeds = list(sample.realized_inputs.values())
+    if not seeds:
+        raise _Unavailable("the sample realized no seed input")
+    if len(seeds) > 1:
+        raise _Unavailable(
+            f"the sample realized {len(seeds)} seed inputs, so no single seed answers"
+        )
+    seed = seeds[0]
+    if not isinstance(seed, int):
+        raise _Unavailable("the sample's realized seed is not an integer")
+    return seed
 
 
 def _mismatch(question: Question, spec: MeasurementSpec | None) -> str | None:

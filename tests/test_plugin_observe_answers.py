@@ -44,6 +44,7 @@ EXPECTED_MEASUREMENTS = IMAGE_MEASURES | {
     "output_height",
     "output_decoded",
     "output_sha256",
+    "sample_seed",
 }
 
 
@@ -312,7 +313,8 @@ def test_one_observation_per_question_and_subject_in_question_order(tmp_path: Pa
 def test_every_declared_measurement_answers_a_decodable_output(tmp_path: Path) -> None:
     types = {"sample_count": "integer", "output_width": "integer", "output_height": "integer"}
     types |= {"output_decoded": "boolean", "output_sha256": "text"}
-    scopes = {"sample_count": "execution"}
+    types["sample_seed"] = "integer"
+    scopes = {"sample_count": "execution", "sample_seed": "sample"}
     asks = [
         question(
             m.measurement_id,

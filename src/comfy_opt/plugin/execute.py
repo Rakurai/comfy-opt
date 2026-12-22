@@ -1,11 +1,14 @@
-"""The plugin's `execute` hook: render sample 1 of the workflow once and retain its evidence.
+"""The plugin's `execute` hook: render the requested samples of the workflow and retain their
+evidence.
 
-The evidence directory is claimed first, so an attempt that fails early still leaves its status
-record. The workflow is submitted as written, apart from project image loaders, which read the
-stored copy of their image for this submission only. The hook decides nothing about retries or
-repairs: a fault it can classify becomes a failure fact, any other fault is recorded as a
-`failed` status and propagates. Pure of the plugin class: it takes the facade opener as an
-argument.
+A request naming no valid samples is refused before the evidence directory is claimed. The
+directory is claimed next, so an attempt that fails early still leaves its status record. Each
+sample submits the workflow with its seed inputs realized (`plugin.sampling`) and project image
+loaders reading the stored copy of their image, for that submission only.
+
+The hook decides nothing about retries or repairs: a fault it can classify becomes a failure
+fact, any other fault is recorded as a `failed` status and propagates. Pure of the plugin class:
+it takes the facade opener as an argument.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from clo.models.plugin import (
     ExecutionRequest,
@@ -29,16 +32,19 @@ from clo.models.plugin import (
     SampleRecord,
     Subject,
 )
+from pydantic import JsonValue
 
 from comfy_opt.catalog_check import CatalogSource
 from comfy_opt.comfy_client import ComfyUnreachableError, OutputRef, RunOutcome
+from comfy_opt.core.catalog import NodeCatalog
 from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.media import probe_image
 from comfy_opt.core.project_images import ImageUpload, plan_uploads
 from comfy_opt.core.workflow_file import WORKFLOW_FILE, expected_outputs, read_workflow, wire_images
 from comfy_opt.core.workflow_format import ApiWorkflow
 from comfy_opt.plugin import evidence
-from comfy_opt.plugin.evidence import Slot, StatusRecord, Upload
+from comfy_opt.plugin.evidence import SampleSeeds, Slot, StatusRecord, Upload
+from comfy_opt.plugin.sampling import SeedInput, plan_sample, sample_indices, seed_inputs
 
 _LOG = logging.getLogger(__name__)
 
@@ -77,6 +83,9 @@ class _Attempt:
     request: ExecutionRequest
     sample_index: int
     uploads: list[Upload] = field(default_factory=list)
+    samples: list[SampleRecord] = field(default_factory=list)
+    seeded: list[SampleSeeds] = field(default_factory=list)
+    limitation: Literal["single_realization"] | None = None
     slots: dict[str, Slot] = field(default_factory=dict)
     outputs: list[OutputRecord] = field(default_factory=list)
     failures: list[FailureFact] = field(default_factory=list)
@@ -112,16 +121,21 @@ class _Attempt:
         evidence.write_status(
             self.request.evidence_dir,
             StatusRecord(
-                state=state, uploads=tuple(self.uploads), slots=tuple(self.slots.values())
+                state=state,
+                uploads=tuple(self.uploads),
+                slots=tuple(self.slots.values()),
+                samples=tuple(self.seeded),
             ),
         )
 
     def finish(self) -> ExecutionResult:
-        ended = any(fact.kind != "partial_output" for fact in self.failures)
-        self.record("failed" if ended else "complete")
+        usable = any(slot.status == "decoded" for slot in self.slots.values())
+        self.record("failed" if self.failures and not usable else "complete")
+        samples = self.samples or [SampleRecord(sample_id=self.sample_id, index=self.sample_index)]
         return ExecutionResult(
-            samples=[SampleRecord(sample_id=self.sample_id, index=self.sample_index)],
+            samples=samples,
             outputs=self.outputs,
+            sampling_limitation=self.limitation,
             failures=self.failures,
         )
 
@@ -129,8 +143,14 @@ class _Attempt:
 def execute_sample(
     request: ExecutionRequest, connect: Connect, default_url: str, url_name: str
 ) -> ExecutionResult:
-    """Render the first sample of `request` once and return what it left in the evidence
-    directory."""
+    """Render the samples `request` names and return what they left in the evidence directory."""
+    if request.first_sample_index < 1 or request.count < 1:
+        raise ComfyOptError(
+            "invalid_sampling",
+            f"first_sample_index {request.first_sample_index} and count {request.count} must "
+            "both be at least 1",
+            {"first_sample_index": request.first_sample_index, "count": request.count},
+        )
     started = time.monotonic()
     evidence.claim(request.evidence_dir)
     attempt = _Attempt(request, request.first_sample_index)
@@ -140,11 +160,7 @@ def execute_sample(
     except ComfyOptError as error:
         attempt.fail("invalid_candidate", "candidate", _unreadable(error))
         return attempt.finish()
-    for node_id in expected_outputs(graph):
-        slot_id = evidence.output_id(attempt.sample_index, node_id, 0)
-        attempt.slots[slot_id] = Slot(
-            output_id=slot_id, node_id=node_id, output_index=0, status="missing"
-        )
+    _expect_slots(attempt, graph, seed_inputs(graph, None))
     url = request.environment.get(url_name) or default_url
     try:
         with connect(url) as facade:
@@ -160,6 +176,31 @@ def execute_sample(
         _abandon(attempt)
         raise
     return attempt.finish()
+
+
+def _expect_slots(attempt: _Attempt, graph: ApiWorkflow, inputs: tuple[SeedInput, ...]) -> None:
+    """Hold a missing slot for each expected output of each sample the request renders."""
+    request = attempt.request
+    attempt.slots.clear()
+    for index in sample_indices(request.first_sample_index, request.count, inputs):
+        for node_id in expected_outputs(graph):
+            slot_id = evidence.output_id(index, node_id, 0)
+            attempt.slots[slot_id] = Slot(
+                output_id=slot_id, node_id=node_id, output_index=0, status="missing"
+            )
+
+
+def _catalog(facade: CatalogSource, graph: ApiWorkflow) -> NodeCatalog | None:
+    """The node catalog for the graph's classes, or None when ComfyUI cannot give it (an
+    unreachable ComfyUI still ends the attempt)."""
+    classes = {n["class_type"] for n in graph.values() if isinstance(n.get("class_type"), str)}
+    try:
+        return facade.node_catalog(classes)
+    except ComfyUnreachableError:
+        raise
+    except ComfyOptError as error:
+        _LOG.warning("node catalog unavailable (%s); seed inputs found by name", error.code)
+        return None
 
 
 def _abandon(attempt: _Attempt) -> None:
@@ -210,42 +251,75 @@ def _upload_all(
 
 def _render(
     attempt: _Attempt,
-    facade: RunFacade,
+    facade: ComfyFacade,
     graph: ApiWorkflow,
     plans: tuple[ImageUpload, ...],
     started: float,
 ) -> None:
-    submitted = wire_images(graph, _upload_all(attempt, facade, plans))
-    attempt.record("running")
-    prompt_id = facade.submit(submitted)
-    remaining = max(attempt.request.deadline_seconds - (time.monotonic() - started), 0.0)
-    outcome = facade.await_completion(prompt_id, timeout_s=remaining)
-    if outcome.error is not None:
-        error = outcome.error
-        attempt.fail(
-            "execution_error",
-            "candidate",
-            f"{error.node_type} (node {error.node_id}) failed: {error.message}",
+    request = attempt.request
+    inputs = seed_inputs(graph, _catalog(facade, graph))
+    if not inputs:
+        attempt.limitation = "single_realization"
+    _expect_slots(attempt, graph, inputs)
+    stored = _upload_all(attempt, facade, plans)
+    expected = list(expected_outputs(graph))
+    for index in sample_indices(request.first_sample_index, request.count, inputs):
+        attempt.sample_index = index
+        plan = plan_sample(graph, inputs, index)
+        attempt.samples.append(
+            SampleRecord(
+                sample_id=attempt.sample_id,
+                index=index,
+                realized_inputs=dict[str, JsonValue](plan.realized_inputs),
+            )
         )
-        return
-    if outcome.status != "success":
-        attempt.fail(
-            "execution_error", "candidate", f"The run ended with status {outcome.status!r}."
+        attempt.seeded.append(
+            SampleSeeds(sample_id=attempt.sample_id, index=index, seeds=plan.realized_inputs)
         )
-        return
-    _collect(attempt, facade, prompt_id, list(expected_outputs(graph)))
+        attempt.record("running")
+        prompt_id = facade.submit(wire_images(plan.graph, stored))
+        remaining = max(request.deadline_seconds - (time.monotonic() - started), 0.0)
+        outcome = facade.await_completion(prompt_id, timeout_s=remaining)
+        if outcome.error is not None:
+            error = outcome.error
+            attempt.fail(
+                "execution_error",
+                "candidate",
+                f"{error.node_type} (node {error.node_id}) failed: {error.message}",
+            )
+        elif outcome.status != "success":
+            attempt.fail(
+                "execution_error", "candidate", f"The run ended with status {outcome.status!r}."
+            )
+        else:
+            _collect(attempt, facade, prompt_id, expected)
+    _decide_missing(attempt)
 
 
 def _collect(attempt: _Attempt, facade: RunFacade, prompt_id: str, expected: list[str]) -> None:
     """Retain every output of the expected nodes; each slot with none stays missing."""
     refs = facade.run_outputs(prompt_id)
-    request = attempt.request
     for node_id in expected:
         for index, ref in enumerate(ref for ref in refs if ref.node_id == node_id):
             _retain(attempt, facade, ref, index)
-    missing = [slot for slot in attempt.slots.values() if slot.status == "missing"]
+
+
+def _decide_missing(attempt: _Attempt) -> None:
+    """After the last sample, name each slot still missing: a `partial_output` while any decoded
+    output remains in the execution, `no_usable_output` otherwise. A sample whose run already
+    failed has its `execution_error` fact; its slots add none."""
+    failed = {
+        fact.subject.sample_id
+        for fact in attempt.failures
+        if fact.kind == "execution_error" and fact.subject is not None
+    }
     usable = any(slot.status == "decoded" for slot in attempt.slots.values())
-    for slot in missing:
+    for slot in attempt.slots.values():
+        if slot.status != "missing":
+            continue
+        attempt.sample_index = _sample_of(slot.output_id)
+        if attempt.sample_id in failed:
+            continue
         if usable:
             attempt.fail(
                 "partial_output",
@@ -259,9 +333,13 @@ def _collect(attempt: _Attempt, facade: RunFacade, prompt_id: str, expected: lis
                 "no_usable_output",
                 "candidate",
                 f"ComfyUI produced no file for output {slot.node_id} (slot {slot.output_id}) "
-                f"and no usable output remains in execution {request.execution_id}.",
+                f"and no usable output remains in execution {attempt.request.execution_id}.",
                 slot.output_id,
             )
+
+
+def _sample_of(output_id: str) -> int:
+    return int(output_id.split("/", 1)[0].removeprefix("sample-"))
 
 
 def _retain(attempt: _Attempt, facade: RunFacade, ref: OutputRef, index: int) -> None:
