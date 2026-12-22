@@ -38,3 +38,21 @@ Everything in the story. One coordinated cutover with no dual support and no rea
 - `observe` answers one `Observation` per question and subject. An empty rubric has no questions, so it returns nothing and writes `observations.json` beside the outputs: one record per output with its identity, evidence path, `sha256:` digest, dimensions and decode status, and no computed value. A non-empty rubric is not supported until the slice that answers questions, and fails loudly.
 - Until the sampling slice, `execute` renders one sample whatever `count` says, reports that sample, and names no realized inputs.
 - Optimus's contract names no way to register a plugin, so the plugin adds no entry point. Optimus's `clo.platforms` group still serves the old adapter.
+
+## Observe settled in slice 225
+
+- `describe` declares nine measurements. A `run` question names one by `measurement_id`, and the answer type and scope in the table are the only ones it answers.
+
+  | `measurement_id` | Scope | Answer type | Value |
+  |---|---|---|---|
+  | `sample_count` | execution | integer | the number of samples in the execution result |
+  | `output_width`, `output_height` | output | integer | pixels of the decoded image |
+  | `output_decoded` | output | boolean | whether the retained file decodes as an image |
+  | `output_sha256` | output | text | `sha256:` and the lowercase hex digest of the retained bytes, the form evidence references use |
+  | `sharpness`, `luminance_mean`, `luminance_spread`, `clipped_dark_fraction`, `clipped_bright_fraction` | output | float | the five objective measures of the decoded image, reused from `comfy_opt.core.objective_metrics` (`luminance_spread` is its `luminance_std`) |
+
+- Seeds are not a measurement until the sampling slice realizes them. Sample-scope questions have no measurement in this slice, so they are answered unavailable.
+- A question is answered unavailable, with a reason, when it names no measurement or an undeclared one, when its scope or answer type differs from the measurement's, when the file cannot be read or decoded for a measurement that needs it, or when the value is not finite or breaks the question's bounds or allowed values. Types compare strictly: a boolean is not an integer and an integer is not a float. A value is never defaulted. `output_decoded` and `output_sha256` stay answerable for a file that exists but does not decode.
+- One `Observation` is returned per question and subject, in question order and then subject order: the execution once, each sample of the result, each output record of the result. An output-scope observation carries its `OutputRecord`.
+- Provenance holds `PACKAGE`, the revision `describe` reports, the question's measurement ID when it names a declared measurement (otherwise none), settings and evidence. Settings are `{"metrics": "metrics-1"}` (the objective metrics version) for the five image measures and empty for the rest. Evidence is the output's reference for output scope and empty otherwise.
+- `observations.json` keeps its per-output records and gains an `observations` list holding the returned observations. A `vlm` question, or any non-`run` source, still raises `unsupported_rubric` before anything is written.
