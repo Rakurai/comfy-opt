@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from importlib import metadata
 
 from clo.models.plugin import (
+    CheckContext,
     DomainDescription,
     EnvironmentDeclaration,
     Identity,
     InputDeclaration,
+    Objection,
 )
 
+from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.settings import PluginSettings
 
 PACKAGE = "comfy-opt"
@@ -64,3 +68,6 @@ class ComfyOptPlugin:
             execution_controls=[],
             sampling="single_realization",
         )
+
+    def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:
+        return check_candidate(context)
