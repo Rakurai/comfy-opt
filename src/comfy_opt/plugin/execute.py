@@ -129,8 +129,8 @@ class _Attempt:
         )
 
     def finish(self) -> ExecutionResult:
-        ended = any(fact.kind != "partial_output" for fact in self.failures)
-        self.record("failed" if ended else "complete")
+        usable = any(slot.status == "decoded" for slot in self.slots.values())
+        self.record("failed" if self.failures and not usable else "complete")
         samples = self.samples or [SampleRecord(sample_id=self.sample_id, index=self.sample_index)]
         return ExecutionResult(
             samples=samples,
@@ -293,23 +293,33 @@ def _render(
             )
         else:
             _collect(attempt, facade, prompt_id, expected)
+    _decide_missing(attempt)
 
 
 def _collect(attempt: _Attempt, facade: RunFacade, prompt_id: str, expected: list[str]) -> None:
     """Retain every output of the expected nodes; each slot with none stays missing."""
     refs = facade.run_outputs(prompt_id)
-    request = attempt.request
     for node_id in expected:
         for index, ref in enumerate(ref for ref in refs if ref.node_id == node_id):
             _retain(attempt, facade, ref, index)
-    own = f"{attempt.sample_id}/"
-    missing = [
-        slot
-        for slot in attempt.slots.values()
-        if slot.status == "missing" and slot.output_id.startswith(own)
-    ]
+
+
+def _decide_missing(attempt: _Attempt) -> None:
+    """After the last sample, name each slot still missing: a `partial_output` while any decoded
+    output remains in the execution, `no_usable_output` otherwise. A sample whose run already
+    failed has its `execution_error` fact; its slots add none."""
+    failed = {
+        fact.subject.sample_id
+        for fact in attempt.failures
+        if fact.kind == "execution_error" and fact.subject is not None
+    }
     usable = any(slot.status == "decoded" for slot in attempt.slots.values())
-    for slot in missing:
+    for slot in attempt.slots.values():
+        if slot.status != "missing":
+            continue
+        attempt.sample_index = _sample_of(slot.output_id)
+        if attempt.sample_id in failed:
+            continue
         if usable:
             attempt.fail(
                 "partial_output",
@@ -323,9 +333,13 @@ def _collect(attempt: _Attempt, facade: RunFacade, prompt_id: str, expected: lis
                 "no_usable_output",
                 "candidate",
                 f"ComfyUI produced no file for output {slot.node_id} (slot {slot.output_id}) "
-                f"and no usable output remains in execution {request.execution_id}.",
+                f"and no usable output remains in execution {attempt.request.execution_id}.",
                 slot.output_id,
             )
+
+
+def _sample_of(output_id: str) -> int:
+    return int(output_id.split("/", 1)[0].removeprefix("sample-"))
 
 
 def _retain(attempt: _Attempt, facade: RunFacade, ref: OutputRef, index: int) -> None:
