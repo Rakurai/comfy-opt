@@ -66,6 +66,8 @@ def execution_request(
     *,
     environment: dict[str, str] | None = None,
     deadline_seconds: float = 120.0,
+    first_sample_index: int = 1,
+    count: int = 1,
 ) -> Any:
     return ExecutionRequest(
         project_dir=project,
@@ -73,8 +75,8 @@ def execution_request(
         execution_id="exec-1",
         attempt_id="attempt-1",
         rubric=[],
-        first_sample_index=1,
-        count=1,
+        first_sample_index=first_sample_index,
+        count=count,
         deadline_seconds=deadline_seconds,
         environment={"COMFYUI_URL": COMFYUI_URL} if environment is None else environment,
     )

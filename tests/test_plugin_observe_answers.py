@@ -44,6 +44,7 @@ EXPECTED_MEASUREMENTS = IMAGE_MEASURES | {
     "output_height",
     "output_decoded",
     "output_sha256",
+    "sample_seed",
 }
 
 

@@ -58,7 +58,9 @@ def test_the_result_reports_one_sample_and_each_output_with_its_evidence(tmp_pat
 
     result = make_plugin(source).execute(execution_request(project, evidence_dir))
 
-    assert result.samples == [SampleRecord(sample_id="sample-1", index=1)]
+    assert result.samples == [
+        SampleRecord(sample_id="sample-1", index=1, realized_inputs={"3.seed": 156680208700286})
+    ]
     assert result.failures == []
     [output] = result.outputs
     assert output.output_id == "sample-1/9-0"
