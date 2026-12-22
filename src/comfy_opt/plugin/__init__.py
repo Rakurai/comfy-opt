@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from importlib import metadata
 
@@ -22,9 +22,9 @@ from clo.models.plugin import (
     Role,
 )
 
-from comfy_opt.catalog_check import CatalogSource
 from comfy_opt.comfy_client import ComfyClient
 from comfy_opt.plugin.check import check_candidate
+from comfy_opt.plugin.execute import ComfyFacade, Connect, execute_sample
 from comfy_opt.plugin.guidance import base_guidance
 from comfy_opt.plugin.settings import PluginSettings
 
@@ -32,9 +32,6 @@ PACKAGE = "comfy-opt"
 COMFYUI_URL = "COMFYUI_URL"
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
 IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
-
-Facade = CatalogSource
-Connect = Callable[[str], AbstractContextManager[Facade]]
 
 
 def _revision() -> str:
@@ -48,7 +45,7 @@ def _revision() -> str:
     return distribution.version
 
 
-def _open_comfy(url: str) -> AbstractContextManager[Facade]:
+def _open_comfy(url: str) -> AbstractContextManager[ComfyFacade]:
     return ComfyClient.connect(url)
 
 
@@ -90,7 +87,7 @@ class ComfyOptPlugin:
         return check_candidate(context, self._connect, DEFAULT_COMFYUI_URL, COMFYUI_URL)
 
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
-        raise NotImplementedError
+        return execute_sample(request, self._connect, DEFAULT_COMFYUI_URL, COMFYUI_URL)
 
     def observe(self, request: ObservationRequest) -> Sequence[Observation]:
         raise NotImplementedError
