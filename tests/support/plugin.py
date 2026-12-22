@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from clo.models.plugin import (
     CheckContext,
@@ -17,11 +17,18 @@ from clo.models.plugin import (
     ObservedExecutionRequest,
 )
 
+from tests.support.catalogs import catalog, node_spec, t2i_catalog, widget
 from tests.support.fakes import Connector
 from tests.support.run_source import FakeRunSource
 from tests.support.ui import FIXTURES
 
 COMFYUI_URL = "http://comfy.test:8188"
+LOAD_IMAGE = node_spec("LoadImage", widget("image"))
+
+
+def installed_catalog() -> Any:
+    """The text-to-image nodes plus `LoadImage`, which a real ComfyUI always has."""
+    return catalog(*t2i_catalog().nodes.values(), LOAD_IMAGE)
 
 
 def workflow_project(root: Path, name: str = "project") -> Path:
@@ -45,10 +52,10 @@ def make_plugin(source: FakeRunSource | None = None, *, fail: Exception | None =
     from comfy_opt.plugin import ComfyOptPlugin
 
     connector = Connector(
-        source if source is not None else FakeRunSource(),
+        source if source is not None else FakeRunSource(catalog=installed_catalog()),
         fail=fail,
     )
-    plugin: Any = ComfyOptPlugin(connect=connector)
+    plugin: Any = ComfyOptPlugin(connect=cast(Any, connector))
     plugin.connector = connector
     return plugin
 

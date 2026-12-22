@@ -22,13 +22,15 @@ from clo.models.plugin import (
     Role,
 )
 
+from comfy_opt.catalog_check import CatalogSource
 from comfy_opt.comfy_client import ComfyClient
-from comfy_opt.core.catalog import CatalogSource
+from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.guidance import base_guidance
 from comfy_opt.plugin.settings import PluginSettings
 
 PACKAGE = "comfy-opt"
 COMFYUI_URL = "COMFYUI_URL"
+DEFAULT_COMFYUI_URL = "http://localhost:8188"
 IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
 
 Facade = CatalogSource
@@ -85,7 +87,7 @@ class ComfyOptPlugin:
         return base_guidance(role)
 
     def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:
-        raise NotImplementedError
+        return check_candidate(context, self._connect, DEFAULT_COMFYUI_URL, COMFYUI_URL)
 
     def execute(self, request: ExecutionRequest) -> ExecutionResult:
         raise NotImplementedError
