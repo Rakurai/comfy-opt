@@ -46,7 +46,7 @@ One image saved by a `SaveImage` node in one sample, keyed by node id and output
 _Avoid_: image, when the identity matters.
 
 **Project image**:
-A file in the project, such as `input/photo.png`, that an image-loader node's `image` input names. The plugin uploads it when the workflow runs.
+A file in the project, such as `input/photo.png`, that an image-loader node's `image` input names. The executor uploads it when the workflow runs.
 
 **Dedupe group**:
 Outputs of one execution with the same `sha256`. The observer analyzes a group once per question and each output keeps its own answer.
