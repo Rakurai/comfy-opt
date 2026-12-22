@@ -13,6 +13,7 @@ ERROR_CODES = frozenset(
         "comfy_response_unrecognized",
         "comfy_unreachable",
         "endpoint_key_missing",
+        "evidence_dir_reused",
         "git_failed",
         "internal_error",
         "invalid_goal",
