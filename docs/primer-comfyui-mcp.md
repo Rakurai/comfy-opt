@@ -22,7 +22,7 @@ The facade is the only code that names these. The middle column is the retired n
 
 ## Capabilities outside the adapter allowlist
 
-**UI conversion.** `get_workflow` with `action:"strip"`, an inline `graph` and `format:"api"` converts a UI export without a library write or render. For UI input the first text block summarizes the conversion and reports warnings. The second contains the API graph as JSON. A successful call can still report a lost connection or a substituted value. The action also accepts paths, so permission to call it can expose files beyond an assigned workflow.
+**UI conversion.** `get_workflow` with `action:"strip"`, an inline `graph` and `format:"api"` converts a UI export without a library write or render. For UI input the first text block summarizes the conversion and reports warnings. The second contains the API graph as JSON. A successful call can still report a lost connection or a substituted value. The same action accepts `graph`, `path` or `filename`. In the pinned source, `toolActionAllowed` matches only the tool name and action. The action allowlist cannot require inline data or restrict path prefixes. An inline example does not establish filesystem isolation.
 
 Live checks on 14 and 15 December 2026 matched the frontend API export for a 13-node fixture with muted and bypassed nodes, a reroute, a primitive and a custom node. The second check used an inline graph. These checks did not establish fidelity for subgraphs, group nodes or missing node types, or behavior when ComfyUI is unavailable.
 

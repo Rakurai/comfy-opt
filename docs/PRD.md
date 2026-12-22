@@ -1,6 +1,6 @@
 # comfy-opt product requirements
 
-This document describes the intended product. The current adapter still operates ComfyUI through a Python facade. The decisions below replace that direction for comfy-opt. They do not amend Optimus's published contracts. Where those contracts conflict with this design, integration requires agreement before implementation. **Essential** requirements protect product intent. **Contract** requirements describe externally visible behavior. Proposed responsibilities and unresolved agreements are identified explicitly.
+This document describes the intended product. The current adapter still operates ComfyUI through a Python facade. The decisions below replace that direction for comfy-opt. Integration requires approval of amendments to Optimus R1, O4, P1 and its plugin and caller contracts, including the implications for S4 reference executions and N2 usage reporting. **Essential** requirements protect product intent. **Contract** requirements describe externally visible behavior. Proposed responsibilities and unresolved agreements are identified explicitly.
 
 ## Purpose
 
@@ -18,9 +18,9 @@ The scope is image workflows on an operator-managed ComfyUI in one trust domain.
 
 **Acceptance.** For each custom component identify the guarantee, the existing facility considered and concrete evidence of the gap. An installed custom noise node unfamiliar to the plugin can participate in an experiment using its published interface without a code change, class registration or new input-name rule.
 
-**A3 · Essential · Authority follows the assignment.** Optimus authorizes the revision, permitted work, limits and evidence destination. comfy-opt supplies the relevant skills, domain instructions, environment and MCP permissions. Enforce permissions outside the prompt, including actions on tools that combine inspection and mutation. An agent cannot widen its authority by choosing another tool or invocation form. No agent may administer the installation. The operator starts ComfyUI.
+**A3 · Essential · Authority follows the assignment.** Optimus authorizes the revision, permitted work, limits and evidence destination. comfy-opt supplies the relevant skills, domain instructions, environment and MCP permissions. Enforce permissions outside the prompt, including actions on tools that combine inspection and mutation. An agent cannot widen its authority by choosing another tool or invocation form. A plugin declaration launches nothing. Operator policy approves the pinned server and constrains its environment. If the host cannot enforce a required grant, refuse that assignment with the missing capability identified. No agent may administer the installation. The operator starts ComfyUI.
 
-**Acceptance.** An agent can inspect installed models while deletion through the same tool is denied before it takes effect. A builder cannot retrieve prior outcomes through history, files or tool responses. A denied render consumes no ComfyUI job. Verify restrictions without issuing destructive operations against a real installation.
+**Acceptance.** An agent can inspect installed models while deletion through the same tool is denied before it takes effect. A builder cannot retrieve prior outcomes through shared history, the queue, files, image retrieval or indirect tool responses. A denied render consumes no ComfyUI job. Verify restrictions without issuing destructive operations against a real installation.
 
 ### Division of work
 
@@ -34,7 +34,7 @@ The scope is image workflows on an operator-managed ComfyUI in one trust domain.
 | Observer | Receives one image and its requested questions with measurement instructions. | Typed answers or reasons for unavailability. No search context or tool access to other images. |
 | Evaluator | Uses the executed diff, permitted evidence, observations, rubric and relevant domain knowledge. | Independent interpretation, including uncertainty. No predicted effect, builder rationale, editing or adoption decision. |
 
-**Acceptance.** A directed change starts with the caller's instruction. Only the executor can submit the resulting candidate. A standalone `clo run`, including a request for more samples, incurs executor model work even with an empty rubric. It requires no proposer, builder, evaluator, new commit or lesson. Optimus accounts for those calls and any requested observation work. A failed execution may lead Optimus to commission a repair.
+**Acceptance.** A directed change starts with the caller's instruction. Only the executor can submit the resulting candidate. A standalone `clo run`, including a request for more samples, incurs executor model work even with an empty rubric. It requires no proposer, builder, evaluator, new commit or lesson. Optimus accounts for those calls and any requested observation work. A failed standalone run reports failure facts, preserves its revision and never repairs. Only change and optimization may commission a builder repair.
 
 ## What callers can discover
 
@@ -55,6 +55,8 @@ The scope is image workflows on an operator-managed ComfyUI in one trust domain.
 **Acceptance.** Two nodes naming one file cause one upload. The recorded digest matches the file at the executed revision.
 
 **W3 · Contract · Plugin settings.** Optimus owns default sample count, try, Check, repair and model-turn limits, deadlines and frozen files and directories. comfy-opt declares supported sampling limits, bounded execution controls and frozen workflow inputs as `{node_id, key}` pairs. Publish typed domain settings, bounds and defaults as JSON Schema. Reject unknown keys by name. Supply `COMFYUI_URL` to the authorized MCP server, defaulting to `http://localhost:8188`. Model endpoints and keys belong to Optimus and stay out of plugin settings.
+
+Publish caller-settable variation controls with types and bounds. Standalone runs accept count and declared execution controls only. Directed changes also carry caller instructions and context. Report conflicts as typed data identifying the affected input and prevailing constraint.
 
 **Acceptance.** A form renders a sample-count control with its default and bounds from Optimus's published schema alone. A configuration with an unknown key is refused naming the key. The recorded provenance holds no key.
 
@@ -78,7 +80,7 @@ Check makes no live queries. The builder can inspect installed nodes and models 
 2. Experiment controls determine what must stay fixed and what may vary. During optimization the proposer defines them within the caller's scope. For a directed change or standalone run they come from the caller's request. A change to the candidate gives no implicit permission to vary the edited parameter across samples.
 3. Within those bounds, the executor uses the workflow's evident intent, published interfaces and connections to identify sources of randomness and choose which to vary. Changing a prompt, sampler, conditioning image or other non-random setting between samples requires explicit authorization.
 
-Trace linked and shared inputs to their sources. Neither an input name nor a widget flag establishes its meaning. If variation cannot be isolated safely, preserve the setting and report the limitation. Record every variation by sample, including the affected node and input, original and submitted values and any uncontrolled randomness. No universal seed schedule or mandatory sampling sidecar. A configuration diff informs the evaluator but cannot establish comparability or guarantee identical pixels.
+Trace linked and shared inputs to their sources. Neither an input name nor a widget flag establishes its meaning. If variation cannot be isolated safely, preserve the setting and report the limitation. Record every variation as typed sample settings, including the affected node and input, original and submitted values and any uncontrolled randomness. No universal seed schedule or mandatory sampling sidecar. A configuration diff informs the evaluator but cannot establish comparability or guarantee identical pixels.
 
 **Acceptance.** Hold upstream composition and restoration fixed while varying a custom downstream noise source reached through a linked integer. Only the authorized source changes. If the same source also drives the locked restoration step, report the conflict without changing it or rewiring the candidate. In a separate experiment explicitly varying composition, the permitted difference changes accordingly.
 
@@ -96,13 +98,13 @@ Trace linked and shared inputs to their sources. Neither an input name nor a wid
 
 Keep generated files outside Git. Correlate revision, attempt, sample, authorized differences, submitted graph, MCP response, ComfyUI job and retained outputs. Separate what the agent requested from what the server acknowledged and what completed. A digest or agent account alone cannot establish that the candidate ran.
 
-Carry a machine-readable verification status separately from completion and answer availability. Identify the affected samples or outputs and the evidence behind each limitation. Distinguish verified execution, incomplete corroboration and an observed mismatch. Retain outputs and observations with incomplete corroboration and expose the limitation to callers and the evaluator. A proven mismatch cannot substantiate a claim about the intended revision. Agree field names and placement with Optimus.
+Carry a machine-readable verification status separately from completion and answer availability. Identify the affected samples or outputs and the evidence behind each limitation. Distinguish verified execution, incomplete corroboration and an observed mismatch. Retain outputs and observations with incomplete corroboration and expose the limitation to callers and the evaluator. A proven mismatch cannot substantiate a claim about the intended revision. A deterministic local check reads the host’s captured tool arguments and results against the authorized graph and retained files. It makes no MCP calls. Keep execution verification independent of a later file integrity check.
 
 When the upstream MCP server lacks required evidence, document the gap with a reproducible issue or contribution to Artokun. Keep the limitation visible until resolved. No alternate ComfyUI access path.
 
-**Acceptance.** A completed render with a known job and file but insufficient proof of the submitted settings retains both the image and a structured limitation. A changed file, wrong job or unauthorized graph difference is flagged as a mismatch. Neither condition erases verified evidence from other samples. An ambiguous submission stays unresolved until corroborated.
+**Acceptance.** A completed render with a known job and file but insufficient proof of the submitted settings retains both the image and a structured limitation. A wrong job or unauthorized graph difference contradicts attribution. A later change to a file produces an evidence digest mismatch without rewriting the execution record. Neither condition erases verified evidence from other samples. An ambiguous submission stays unresolved until corroborated.
 
-**X7 · Essential · Bounded work.** Optimus controls model turns, renders, deadlines and retries across the entire assignment. Enforce limits before dispatch, including concurrent calls and alternate actions capable of rendering. A timeout after submission leaves a possibly live job. Prevent further unauthorized work, preserve the job identity when known and report its state. Attempt interruption only through an authorized agent using MCP when the specific job can be safely targeted. Never clear the queue or interrupt an unrelated job. Distinguish a plugin limit from expiration of the host deadline.
+**X7 · Essential · Bounded work.** Optimus controls model turns, renders, deadlines and retries across the entire assignment. Enforce limits before dispatch, including concurrent calls and alternate actions capable of rendering. A timeout after submission leaves a possibly live job. Prevent further unauthorized work, preserve the job identity when known and report its state. On SIGINT, stop without another model call or cancellation attempt. Only after a deadline may Optimus commission a separately authorized, turn- and time-bounded cancellation through an agent using MCP, and only for a safely identifiable job. Record the outcome separately. Include outstanding or ambiguous jobs, known identifiers and sample scope in the terminal event and error result. Never clear the queue or interrupt an unrelated job. Distinguish a plugin limit from expiration of the host deadline.
 
 **Acceptance.** With one render remaining, two competing submissions can start at most one job. Losing its acknowledgement does not authorize a replacement. A deadline ends the assignment even if ComfyUI continues working. A late result cannot overwrite a repair's evidence.
 
@@ -156,7 +158,7 @@ Optimus governs bounded retries. If observation is unavailable or the response r
 
 **D2 · Builder.** Supply API workflow conventions, a starting graph, project image handling, frozen inputs and minimal edits. Equip the builder to inspect actual node interfaces, connections and installed models. Preserve unrelated parameters.
 
-**D3 · Proposer.** Explain interventions, model dependencies, sources of variation and neutral questions. Specify what a comparison should hold constant and what may vary without passing the prediction to execution.
+**D3 · Proposer.** Explain interventions, model dependencies, sources of variation and neutral questions. Specify what a comparison should hold constant and what may vary without passing the prediction to execution. Optimus can restrict the fields delivered but cannot certify the neutrality of free text. Test the instructions and resulting handoff for leakage.
 
 **D4 · Evaluator.** Explain measurement limits, duplicate images, sample variation and possible confounders. Use verification status to qualify conclusions. Distinguish a failed intervention from one that ran and disappointed using the submitted configuration and evidence.
 
@@ -166,11 +168,11 @@ Optimus governs bounded retries. If observation is unavailable or the response r
 
 ## Establishing a workflow from a UI export
 
-**V1 · Contract · Conversion in the first change.** `clo start` creates the project and setup commit without a try. The caller supplies the UI export as a declared input to the first `clo change` with the instruction “Establish the workflow from this.” The builder passes the supplied graph to the upstream MCP conversion action, checks diagnostics and writes the API graph to `workflow.json`. The export remains an unchanged input. No separate comfy-opt CLI, setup hook or special operation.
+**V1 · Contract · Conversion in the first change.** `clo start` creates the project and setup commit without a try. The first `clo change` can describe a workflow from scratch or supply a UI export as an optional declared file input with an editable instruction such as “Establish the workflow from this.” For an export, the builder passes the graph inline to the upstream MCP conversion action, checks diagnostics and writes the API graph to `workflow.json`. The export remains an unchanged input. No separate comfy-opt CLI, setup hook or special operation.
 
-The ordinary Check and execution process follows. Only the executor may render. The completed change records the conversion as the project's first card. Where faithful conversion cannot be established, identify the affected node and connection for correction instead of presenting a lossy graph as a successful conversion.
+The ordinary Check and execution process follows. Only the executor may render. The completed change produces the first try card. For a supplied export, expose its name, in-tree path and digest on that card. Where faithful conversion cannot be established, identify the affected node and connection for correction instead of presenting a lossy graph as a successful conversion.
 
-**Acceptance.** Starting a project creates no card. The first successful change produces one card with the supplied export and candidate traceable to the change. Compare bypass, reroute and primitive wiring with an independently exported API graph. A dropped required connection reported alongside a returned graph prevents acceptance.
+**Acceptance.** Start creates a `project_setup` card and no try card. A description alone can establish the workflow. With an export, the first change card identifies both the supplied input and the candidate. Compare bypass, reroute and primitive wiring with an independently exported API graph. A dropped required connection reported alongside a returned graph prevents acceptance.
 
 ## Worked experiment
 
@@ -210,6 +212,6 @@ These are design dependencies for discussion. No change to the Optimus contract 
 | Can the runtime enforce authority? | Demonstrate action-level denial, parallel budget enforcement, deadline behavior and safe job cancellation where supported. Measure turns, latency and cost per experiment. A permission list by tool name alone cannot separate mixed actions. |
 | What proves execution? | The pinned MCP history summary omits submitted inputs. Test runtime call records, MCP responses and retrieved metadata against known submissions, including failures. Resolve any upstream gap without bypassing MCP. Agree how provisional progress reconciles with final records. |
 | How are experiment controls exchanged? | Agree how caller controls and the proposer’s neutral instructions reach execution, how to continue earlier draws and how callers display actual samples separately from image counts. |
-| How do callers present verification? | Agree on typed status, scope and reasons for incomplete or contradictory evidence, independently of execution outcome. |
-| How does Trellis start from a UI export? | Align the new-project flow with Start followed by an ordinary Change carrying the export and instruction. Confirm the first card traces back to that input. |
+| How do callers present verification? | Agree on typed status, scope, reasons and the consequences for summaries, target conditions, combined batches and selection. Preserve missing slots and execution failures in durable change and try records. |
+| How does Trellis start from a UI export? | Align the new-project flow with Start followed by an ordinary Change carrying the export and instruction. Show the optional input on the first change card after the setup card. |
 | Which local facilities are necessary? | Verify host and upstream facilities before retaining local evidence parsing or storage code. Preserve typed answers, independence and integrity. |
