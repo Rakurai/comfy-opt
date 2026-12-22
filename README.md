@@ -64,7 +64,7 @@ Supply it with `--file workflow.json=../lighthouse-settings/workflow.json` on th
 ## Where to read next
 
 - [`docs/operator-proof.md`](docs/operator-proof.md): the walkthrough from an empty directory to a second change.
-- [`docs/intent.md`](docs/intent.md): what comfy-opt is for and its boundaries.
+- [`docs/PRD.md`](docs/PRD.md): what comfy-opt is for, its requirements and its contracts with Optimus.
 - [`docs/architecture.md`](docs/architecture.md) and [`docs/model.md`](docs/model.md): how it is built, and the meaning of seeds, run evidence and scoring.
 - [`CONTEXT.md`](CONTEXT.md): the project's vocabulary.
 - [`AGENTS.md`](AGENTS.md): guidance for agents working in this repository.
