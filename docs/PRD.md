@@ -137,7 +137,7 @@ An objection names the node and key and the correction. With ComfyUI unreachable
 
 **Acceptance.** The conformance cases of the contract hold: two samples and three outputs with one execution question yield one answer and three output records; an undecodable image makes its answers unavailable and leaves siblings available.
 
-**B2 · Essential · No default measurements.** The plugin takes no measurement the rubric did not request. With an empty rubric it still returns one record per output: identity, file, `sha256`, dimensions and decode status, with no answers, score or verdict. Source: M1, A1, contract conformance case "No requested measurements".
+**B2 · Essential · No default measurements.** The plugin takes no measurement the rubric did not request. With an empty rubric it still returns one record per output: identity, file, `sha256`, dimensions and decode status, with no answers, score or verdict. Source: M1, A1, contract conformance case "No requested measurements"; confirmed by the owner.
 
 **Acceptance.** A directed change with four samples and an empty rubric shows four outputs and no number the plugin computed from the images.
 
@@ -224,7 +224,6 @@ The plugin contract is silent or ambiguous on these. They are recorded for Optim
 | G6 | Which settings Optimus's policy owns and which the plugin's | Sample count default, analyst endpoint, timeouts and frozen inputs sit on either side of that line. |
 | G7 | Hook names, signatures, ordering and sync or async | None is given. ADR 0015's facade design depends on the answer. |
 | G8 | What an `evidence reference` is | The plugin writes a layout (X6) and Optimus records a pointer. The pointer's shape, relative to what root, and the integrity field are unspecified. |
-| G9 | Whether `clo run` with an empty rubric keeps a plugin's deterministic measurements | The Optimus PRD's Design basis says `run` retains deterministic domain measurements while the contract says no requested measurement yields no implicit answer. B2 follows the contract. |
 
 ## Open questions for the owner
 
