@@ -1,47 +1,46 @@
 # Roadmap
 
-As of 22 December 2026. The [product requirements](PRD.md) are merged and describe where comfy-opt is going: the Optimus domain plugin for ComfyUI image workflows. The code still implements the earlier adapter and the documents that describe the code say so. The route below replaces the earlier order of caller needs, which Optimus's operations now cover.
+As of 22 December 2026. The [product requirements](PRD.md) describe where comfy-opt is going: the Optimus domain plugin that equips agents to work in ComfyUI. The code on `main` still implements the earlier adapter, in which the plugin drove ComfyUI itself through a Python facade, and the documents that describe the code say so. The route below replaces the earlier plan for a plugin-driven port, which the agent-driven design supersedes.
 
 ## Route
 
-The port is one coordinated cutover. There is no period of dual support, and no earlier record, layout or adapter format is read. The cutover is a single feature, [the plugin cutover](#the-plugin-cutover), whose slices are planned when it starts.
+The direction is that Optimus commissions independent agents (builder, executor, observer) and comfy-opt equips them with ComfyUI skills, instructions, permitted MCP actions and deterministic checks. Agents operate ComfyUI only through Artokun's MCP server (A1). Optimus's amendments to its roles, plugin contract and caller contract land before comfy-opt is used, so they do not gate the planning below. They gate what can be tested end to end.
 
-Optimus's [product requirements](https://github.com/Rakurai/optimus/blob/main/docs/PRD.md), [caller contract](https://github.com/Rakurai/optimus/blob/main/docs/caller-contract.md) and [plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) are merged and outrank the PRD. Optimus's next feature builds the plugin interface and `clo run`. That feature and the comfy-opt port are on the critical path of Optimus's first live comparison of its independent roles against the current baseline (E1). The comparison's baseline arm is the current comfy-opt at the current Optimus pin, and its new arm is the ported comfy-opt.
+The change is one coordinated replacement with no dual support. The current adapter stays on `main`, unchanged, as the baseline arm of Optimus's first live comparison of its independent roles (E1) until the replacement merges. No earlier record, layout or adapter format is read afterward.
 
-The Optimus pin stays where it is on `main` until the cutover merges. The pin moves only on the cutover feature's branch, to an Optimus commit that carries the plugin interface. A change on Optimus's `main` that the old adapter does not need is not a reason to bump it.
+Work divides into three features and one spike:
 
-## The plugin cutover
-
-Outcome: Optimus's `clo change`, `clo optimize` and `clo run` work on a ComfyUI project through a comfy-opt plugin that meets the PRD. The four caller needs of 21 December arrive as part of it: a sample count per request (X3), more samples for a recorded revision (X4, `clo run --at --count`), objectives as rubric summaries and target conditions that Optimus owns, and a machine-readable schema for forms (W3, H1).
-
-Not started. Optimus is landing the plugin interface types on `main` ahead of `clo run`. The feature's story and first slice start against those types as soon as they merge, without waiting for the rest of Optimus's feature. An end-to-end run through `clo run` waits for it.
-
-The smallest capability worth building first is a plugin that describes the domain, validates a candidate and executes one sample against a live ComfyUI, so that, once Optimus has `clo run`, it returns a typed execution result with evidence references. It unlocks everything else: observation, the observer, sampling controls and the guidance all attach to a running plugin, and Optimus's own `clo run` work needs a real plugin to test against.
-
-What the cutover replaces, from the PRD: the rubric replaces `goal.yaml`, the blend and the output checks, Optimus's summaries replace comfy-opt's aggregation and instability reading, and `clo run` replaces `clo evaluate`. `evaluator.py`, the goal and output-check modules and the `has_comparable_output` notion retire. The runner, facade, importer, Check logic and objective measures survive. The tests that track retired behavior go with it.
-
-When the cutover completes it also rewrites `architecture.md`, `model.md`, `operator-proof.md`, the README and the coding and testing standards that name the retired contract, and drops the scaffold probe, delivers incremental samples and outputs (`execute_incrementally`) as a late slice, and moves the builder and observer guidance in `src/comfy_opt/skills/` to the PRD's wording.
-
-## Contract handoffs
-
-These are the points where the cutover depends on, or must agree with, Optimus. Each is recorded here so the feature planner raises it on the right issue.
-
-| Handoff | Direction | What is needed | Resolves when |
+| Order | Work | Outcome | Starts |
 |---|---|---|---|
-| Cancel | comfy-opt, for the facade | `cancel` interrupts the ComfyUI job of an abandoned execution, so the facade's action allowlist needs a queue-interrupt action. The primer lists the `queue` tool's actions as `list`, `status`, `clear` and `edit`, so whether the pinned server offers an interrupt is unverified. | A spike or the first slice that touches the facade confirms the action or finds none, and the PRD's H15 is kept or dropped |
-| Default sample count | Optimus | The default count moves out of comfy-opt's policy into Optimus's policy file, as the contract's settings ownership table assigns. comfy-opt stops declaring one. | The cutover removes the plugin-side default after Optimus publishes its own |
-| Cancel overlap | comfy-opt | A repair's `execute` can start while an abandoned call is still stopping. The plugin serializes its submissions to ComfyUI itself (X7). | Covered by the cutover's execute slice |
-| Project creation | Optimus | Closed. Optimus is retiring its scaffold commands, so `comfy-opt import` stays the way projects are created and the cutover drops the scaffold probe (H0). | Done at the cutover |
+| 1 | Domain hooks (feature, [story](stories/domain-hooks/story.md)) | The deterministic parts of the plugin work against Optimus's interface types and fixtures: description and settings schema, Check, `run` measurements over retained evidence, and reading evidence references. | Now |
+| 1 | Source spike: what the pinned server proves | A read-only reading of the pinned MCP server and its restriction environment answers whether a submission can be proved from tool arguments and responses, and whether per-action grants can be expressed. | Now, alongside the feature |
+| 2 | Equip the agents (feature, tentative) | Skills, permission declarations and instructions for the executor, builder and proposer, plus the local check that reads the host's captured calls and reports `verified`, `incomplete` or `contradicted`. | When Optimus publishes the agent interface and the spike returns |
+| 3 | Replace the adapter (feature, tentative) | The facade, runner, evaluator, goal and output-check modules, derived seeds, importer and scaffold probe are removed; architecture, model, operator proof, README, standards and skills guidance describe the new code. | After 2 |
+
+Domain hooks and the spike are independent and start together. Domain hooks first because it is useful under every outcome of the spike: Check, `run` measurements and evidence reading do not depend on how the executor is equipped. The spike goes alongside because its answer shapes feature 2 and the verification check, which is the part of the design with the least evidence behind it.
+
+The Optimus pin on `main` moves only when a merged feature needs a change on Optimus's `main`. Each feature's branch moves it to the commit it needs. The existing `plugin-cutover` feature is retired (below); its pin move goes with it.
+
+### What the retired `plugin-cutover` feature leaves
+
+The earlier feature planned a plugin that rendered through the facade. Three slices merged to its feature branch (never to `main`) and a fourth had only a design and red tests. The branch remains as a source to port from; nothing on it is merged.
+
+- **Carried into domain hooks:** the plugin's Check, the `run`-source measurement answers with availability and provenance, the evidence layout and reference reading, and the settings schema.
+- **Dropped:** the plugin's render loop, derived seeds and sampling, failure classification from the plugin's own runs, plugin-side cancel and serialized submission, and the observer client. The design makes the executor agent responsible for rendering, Optimus for limits and the observer, and the host for cancellation after a deadline.
+- **Kept as input to feature 2:** slice 4's reading of the pinned server's `queue` tool. It offers `cancel` and `cancel_queued`, and `cancel` interrupts whatever runs when no job is named, so the executor's grant must require a job identity. The primer records it.
 
 ## Waiting on a finding
 
-- **Role guidance content.** The proposer, builder and evaluator guidance (D2 to D4), whether `extend_guidance` is used, and which of the role-guidance draft at `52f04ce:docs/agent-design.md` survives (PRD Q3), wait for E1. The draft is the input: only content that advises survives and the vocabularies Optimus's independent roles now own do not. The cutover ships a minimal base guidance so every role has text, and E1 shapes the rest.
-- **Product limits.** Optimus sets try, repair and model-turn limits from E1's measured cost and latency. comfy-opt declares only its own execution controls.
+- **Role guidance content.** What the proposer, builder and evaluator are told beyond the minimum (D2 to D4), and which of the role-guidance draft at `52f04ce:docs/agent-design.md` survives, wait for E1. The draft is input: only content that advises survives, and vocabularies Optimus's independent roles now own do not. Feature 2 ships the guidance the executor and builder need to work at all.
+- **Product limits.** Optimus sets try, repair, model-turn and render limits from E1's measured cost and latency. comfy-opt declares only its own execution controls.
+- **Whether the runtime can enforce the design.** Action-level denial, parallel budget enforcement and proof from the host's call record are Optimus's and the joint feasibility check's to demonstrate (see [the directive](optimus-directive.md)). If enforcement fails, the design refuses the operations that need it. Reopen feature 2's scope when that check reports.
 
 ## Open decisions
 
-- The PRD's remaining open questions (Q1, Q3, Q5, Q7 and Q8) stay open until the cutover planner needs them.
-- Ambiguous timeout diagnostics.
+- **The importer.** The PRD's conversion section has the builder convert a UI export inline in the first change, with no comfy-opt command, setup hook or special operation. That reverses the earlier decision to keep `comfy-opt import`. Until the engineer confirms, the importer and its conversion code stay in the retirement list of feature 3 as undecided.
+- **A loadable plugin before the agent interface.** Optimus's interface today requires `execute`. Until Optimus publishes how a plugin declares agent execution, domain hooks tests its hooks directly against the interface types and fixtures and cannot claim to load into `clo`.
+- **Upstream gaps.** Gaps in Artokun's server that the spike finds are recorded here and in the primer. Nothing is filed upstream without a new decision.
+- The PRD's table of agreements still needed with Optimus stays open until a feature planner needs one.
 
 ## Not planned
 
@@ -49,3 +48,4 @@ Reopen one when an operator's failure or need names it.
 
 - **Further graph checks.** Unsupported graph constructs on a real import, video when a suitable workflow exists, and more checks as failures warrant.
 - **Calibration of observer answers.** Score anchors and performance tuning, after E1 shows what the observer's answers are worth.
+- **Incremental progress events.** H12 waits until the agent interface shows what the executor can report as it works.
