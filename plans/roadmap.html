@@ -30,55 +30,53 @@
 
     <li class="slice" id="s-equip-agents" data-state="active">
       <h3>Equip the agents</h3>
-      <p>Optimus loads the plugin in agent execution. The builder, executor, proposer, evaluator and observer have the skills, instructions and MCP connections for their assignments, and <code>observe</code> answers <code>run</code> questions from the executor's report. The plugin registers on the entry point.</p>
-      <p class="why">Slice 1, observing the run, has merged (#253, PR #258). Slice 2 declares agent execution and the per-role equipment, and registers the plugin (#259). Slice 3, the live proof against ComfyUI, waits for Optimus's agent runtime.</p>
+      <p>comfy-opt declares agent execution and equips the builder, executor, proposer, evaluator and observer with the skills, instructions and MCP connections for their assignments. <code>observe</code> answers <code>run</code> questions from the executor's report, and the caller's form offers a question for every declared measurement. It is finished against Optimus's plugin contract and does not wait for Optimus's runtime.</p>
+      <p class="why">Slices 1 and 2 have merged into the feature branch: observing the run (#253, PR #258) and declaring agent execution and equipping the five roles (#259, PR #264). The contract changes below finish the feature, and the live scenarios move to First change in ComfyUI.</p>
       <aside>
         <p class="requires"><a href="#s-domain-hooks">Domain hooks</a> — builds on the plugin package it added.</p>
-        <p class="awaits"><a href="#d-runtime">Whether Optimus's runtime runs agent execution</a></p>
-        <p class="awaits"><a href="#d-comfyui-url">Where the <code>COMFYUI_URL</code> default lives</a></p>
         <p class="links"><a href="../docs/stories/equip-agents/story.md">Story</a> · <a href="https://github.com/Rakurai/comfy-opt/issues/259">Slice issue #259</a></p>
       </aside>
       <details>
+        <summary>comfy-opt changes that finish the feature</summary>
+        <p><strong>Contract.</strong> Optimus's plugin contract at <code>b89afe8</code> defines plugin discovery, tool server settings, environment names and skill paths.</p>
+        <ol>
+          <li>Register the plugin for Optimus's discovery on <code>clo.plugins</code>, named by plugin ID, instead of <code>clo.platforms</code>.</li>
+          <li>Give each connection the server configuration Optimus passes through: <code>command</code> <code>npx</code>, <code>args</code> <code>-y comfyui-mcp@1.3.0</code> and <code>env</code>. Set <code>COMFYUI_MCP_PANEL_AUTOINSTALL=0</code> and <code>COMFYUI_MCP_AUTOUPDATE=0</code>, because by default the server installs its sidebar panel and updates itself, which defeats the pin.</li>
+          <li>Stop declaring <code>COMFYUI_URL</code>. The plugin reads it when it builds the connection and supplies <code>http://localhost:8188</code> when it is unset.</li>
+          <li>Read Artokun's skills through its server. Allow <code>list_packs</code> with <code>skill_list</code> and <code>skill_read</code>, tell the builder and executor which skills to read, and leave <code>Equipment.skills</code> empty, so the skills always match the pinned server. The bundled <code>comfyui-core</code> skill says <code>enqueue_workflow</code> randomizes seeds, but the server uses the seeds as supplied. Keep that fact, from the <a href="../docs/primer-comfyui-mcp.md">primer</a>, in the executor's guidance.</li>
+          <li>Give each role its own actions. The builder's list leaves out <code>enqueue_workflow</code> and <code>queue</code> <code>cancel</code>. The executor's leaves out <code>create_workflow</code> <code>modify</code>. This is configuration only, because each role already has its own connection.</li>
+          <li>Publish question templates in <code>row_kinds</code>: one for each declared measurement, plus yes or no, bounded rating and free text templates for judgment.</li>
+          <li>Remove <code>PluginSettings.sample_count</code>. Optimus owns the sample count.</li>
+        </ol>
+      </details>
+      <details>
         <summary>Carried in from domain hooks and the retired plugin-cutover feature</summary>
-        <p><strong>Settings.</strong> <code>PluginSettings.sample_count</code> goes unless a concrete consumer needs it, because Optimus owns the sample count.</p>
-        <p><strong>Sampling.</strong> <code>single_realization</code> is reconsidered when agent sampling is implemented. The executor's discretion over randomness does not imply that only one realization is possible.</p>
-        <p><strong>Questions.</strong> An empty <code>row_kinds</code> is acceptable until measurements and question templates are introduced.</p>
         <p><strong>Maintenance.</strong> Unused error serialization (<code>ComfyOptError.to_wire</code> and <code>details</code>) and the duplicate UI-format wording are retired during related changes.</p>
-        <p><strong>From <code>feature/plugin-cutover/main</code> (never merged), still a source to port from.</strong> The <code>run</code> measurement declarations and <code>observe</code> answers are narrowed to what the executor's report and the output files support. Dropped: the plugin's render loop, derived seeds, failure classification from its own runs, plugin-side cancel and serialized submission, and the observer client. The executor renders, Optimus sets limits and runs the observer, and the host stops work. For the executor's instructions: the pinned server's <code>queue</code> tool, with no job named, <code>cancel</code> interrupts whatever runs, so an instruction to stop a job names the job. The <a href="../docs/primer-comfyui-mcp.md">primer</a> records it.</p>
+        <p><strong>From <code>feature/plugin-cutover/main</code> (never merged), still a source to port from.</strong> The <code>run</code> measurement declarations and <code>observe</code> answers are narrowed to what the executor's report and the output files support. Dropped: the plugin's render loop, derived seeds, failure classification from its own runs, plugin-side cancel and serialized submission, and the observer client. The executor renders, Optimus sets limits and runs the observer, and the host stops work. For the executor's instructions: the pinned server's <code>queue</code> tool, with no job named, <code>cancel</code> interrupts whatever runs, so an instruction to stop a job names the job.</p>
         <p><strong>Guidance content.</strong> Optimus sets product limits (X7). Feature 2 ships the guidance each role needs (D2 to D6) and the observer's anchors (B4). The draft at <code>52f04ce:docs/agent-design.md</code> is input: only content that advises survives.</p>
       </details>
     </li>
 
-    <li class="decision" id="d-runtime">
-      <h3>Does Optimus's <code>main</code> already run agent execution?</h3>
-      <p>Optimus's plugin contract covers agent execution. The roadmap has not confirmed that its runtime runs it.</p>
-      <ul class="options">
-        <li data-recommended><strong>Confirm against Optimus's <code>main</code> at slice 3 intake</strong> Slices 1 and 2 are independent of the runtime. <span class="then">Slice 3 and the feature PR start when it runs.</span></li>
-        <li><strong>Treat it as unavailable</strong> <span class="then">Slice 3 stays blocked, and a gap is recorded for the project planner to file against Optimus. There is no stand-in runtime.</span></li>
-      </ul>
-      <aside>
-        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — slice 3 and the feature PR.</p>
-      </aside>
-    </li>
-
-    <li class="decision" id="d-comfyui-url">
-      <h3>Where does the <code>COMFYUI_URL</code> default live?</h3>
-      <p>Optimus's description declares required environment names only, so the default <code>http://localhost:8188</code> belongs to the code that reads the variable.</p>
-      <ul class="options">
-        <li data-recommended><strong>Decide in slice 2 with the MCP configuration</strong> The slice configures the connection and so touches the variable. <span class="then">The default is carried to the reading code and the attribution is settled with the equipment.</span></li>
-        <li><strong>Defer</strong> <span class="then">The default is undocumented until the connection is configured.</span></li>
-      </ul>
-      <aside>
-        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — the equipment declaration.</p>
-      </aside>
-    </li>
-
-    <li class="slice" id="s-rewrite-documents" data-state="proposed" data-tentative>
+    <li class="slice" id="s-rewrite-documents" data-state="proposed" data-next>
       <h3>Rewrite the documents</h3>
       <p>Architecture, model, operator proof, README, standards and skills guidance describe the new code. Until then the documents that describe the retired adapter say so.</p>
-      <p class="why">Its scope depends on what feature 2 leaves in place, so it stays unlinked to a story until feature 2 completes.</p>
+      <p class="why">It starts as soon as Equip the agents merges. Its scope depends on what that feature leaves in place, so it has no story yet.</p>
+      <aside>
+        <p class="requires"><a href="#s-equip-agents">Equip the agents</a> — merged.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-first-change" data-state="proposed" data-tentative>
+      <h3>First change in ComfyUI</h3>
+      <p>The first real use of the finished applications together, not a separate trial. Nothing in comfy-opt waits for it. It proves the story's criteria 3 to 6 against a live ComfyUI, under the repository's smoke policy.</p>
+      <ul>
+        <li><strong>Criteria 3, 4 and 6.</strong> A builder converts a UI export with bypassed nodes, reroutes and primitive inputs, and names any unresolved connection by node and input. An executor assigned four samples reports requested and realized counts separately with settings, files and failure causes. With a locked source shared by two randomness inputs, the executor leaves it fixed and reports why.</li>
+        <li><strong>Criterion 5.</strong> A builder uploads a supplied portrait once for two loaders under a name that another project's <code>portrait.png</code> cannot replace. After ComfyUI loses the upload, the executor restores it from the recorded path under the same name, and when that path is missing the run fails and names the file and path. The proof includes two supplied images with the same filename in different directories.</li>
+      </ul>
       <aside>
         <p class="requires"><a href="#s-equip-agents">Equip the agents</a></p>
+        <p class="awaits">Optimus's <em>Directed change</em> feature — for criteria 3, 4 and 6.</p>
+        <p class="awaits">Optimus's <em>Branching and additional runs</em> feature — for criterion 5, which needs additional runs that resolve an iteration's recorded inputs again.</p>
       </aside>
     </li>
 
@@ -97,6 +95,9 @@
 <section id="settled">
   <h2>Settled direction</h2>
   <ul>
+    <li><strong>No substitute runtime.</strong> Optimus's runtime is not built for comfy-opt's sake. The live scenarios wait for it in First change in ComfyUI, and Equip the agents does not.</li>
+    <li><strong>The plugin supplies the <code>COMFYUI_URL</code> default and does not declare the variable.</strong> The connection code reads it and uses <code>http://localhost:8188</code> when it is unset.</li>
+    <li><strong>Each role has its own MCP actions</strong>, and Artokun's skills are read through the pinned server, so they always match it.</li>
     <li><strong>The importer is retired</strong> with the adapter. The builder converts UI exports through MCP in the first change, with no replacement command or setup hook.</li>
     <li><strong>No plugin-side concurrency, cancellation or progress.</strong> Optimus's Stop, deadlines and phase reporting cover them. The optional <code>cancel</code> and <code>execute_incrementally</code> hooks belong to hook execution, which comfy-opt does not declare.</li>
     <li><strong>No source spike or feasibility check gates feature 2.</strong> Feature 2 checks the facts the equipment depends on, such as which actions the pinned server withholds under its restriction environment, against its own configuration. The primer marks them unverified until then.</li>
