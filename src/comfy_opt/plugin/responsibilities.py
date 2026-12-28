@@ -10,10 +10,12 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from typing import Any, Literal, get_args
+from urllib.parse import urlsplit
 
 from clo.models.plugin import Equipment, Role, ToolConnection
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from comfy_opt.core.errors import ComfyOptError
 from comfy_opt.core.policy import FreezeEntry
 
 Kind = Literal["connection", "guidance"]
@@ -247,14 +249,40 @@ def responsibilities_for(role: Role) -> tuple[Responsibility, ...]:
     return tuple(record for record in RESPONSIBILITIES if record.role == role)
 
 
+def _comfyui_url() -> str:
+    """Return the configured ComfyUI URL, refusing one that carries credentials.
+
+    Optimus records connection settings, so userinfo in the URL would be recorded in the clear.
+    The error names the variable only and is built outside any ``except`` block, so neither
+    the URL nor a parse error is chained into it.
+    """
+    url = os.environ.get(COMFYUI_URL, DEFAULT_COMFYUI_URL)
+    try:
+        parts = urlsplit(url)
+        has_credentials = parts.username is not None or parts.password is not None
+    except ValueError:
+        has_credentials = False
+    if has_credentials:
+        raise ComfyOptError(
+            code="comfyui_url_has_credentials",
+            message=(
+                f"{COMFYUI_URL} carries credentials in its URL; "
+                "remove the user name and password from the URL."
+            ),
+            details={"variable": COMFYUI_URL},
+        )
+    return url
+
+
 def _connection_settings(role: Role) -> dict[str, Any]:
+    url = _comfyui_url()
     actions = ALLOWED_ACTIONS[role]
     tools = tuple(dict.fromkeys(tool for tool, _ in actions))
     return {
         "command": "npx",
         "args": ["-y", SERVER_REFERENCE],
         "env": {
-            COMFYUI_URL: os.environ.get(COMFYUI_URL, DEFAULT_COMFYUI_URL),
+            COMFYUI_URL: url,
             "COMFYUI_MCP_PANEL_AUTOINSTALL": "0",
             "COMFYUI_MCP_AUTOUPDATE": "0",
             "COMFYUI_MCP_TOOL_ALLOW": ",".join(tools),
