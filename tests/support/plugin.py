@@ -38,9 +38,5 @@ def edit_workflow(project: Path, mutate: Callable[[dict[str, Any]], object]) -> 
     path.write_text(json.dumps(workflow, indent=2) + "\n")
 
 
-def check_context(
-    project: Path, parent: Path, *, environment: dict[str, str] | None = None, **settings: Any
-) -> Any:
-    return CheckContext(
-        project_dir=project, parent_dir=parent, settings=settings, environment=environment or {}
-    )
+def check_context(project: Path, parent: Path, **settings: Any) -> Any:
+    return CheckContext(project_dir=project, parent_dir=parent, settings=settings)
