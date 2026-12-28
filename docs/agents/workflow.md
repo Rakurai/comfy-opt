@@ -10,7 +10,8 @@ This primer owns repository-specific choices. Setup resolves values from reposit
 | Feature branch convention | `feature/<slug>/main` |
 | Slice branch convention | `feature/<slug>/slice-<issue-number>` |
 | Feature planning directory | `plans/<feature>/` |
-| Project roadmap surface | Repository Markdown: `docs/roadmap.md`. Edited in place; reviewed through PRs. |
+| Project roadmap surface | Repository HTML: `plans/roadmap.html`, assets in `plans/roadmap-assets/` (engineer, 2026-12-28; replaces `docs/roadmap.md`). |
+| Project roadmap editable source and published view | `plans/roadmap.html` is the one editable source. There is no separate hosted view. Edits reach `main` through planning PRs. |
 | Feature stories | Repository Markdown: `docs/stories/<slug>/story.md` (headings Outcome, Behavior, Acceptance criteria, Scope boundaries, Open questions). Drafts live under `.scratch/<feature>/story/` until feature intake commits them on the feature branch. |
 | Feature slice plan surface | Repository Markdown: `plans/<feature>/plan.md`. |
 | Feature plan retention | At feature completion, retain `plans/<feature>/plan.md` beside the story as `docs/stories/<slug>/plan.md`, check its links from there, then remove `plans/<feature>/`. `story.md` stays. |
