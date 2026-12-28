@@ -17,7 +17,8 @@ Check compares frozen inputs with the basis of the change, including a starting 
 3. A change to two frozen inputs in a starting workflow produces both objections in one round. Each names the file, node, input, value and correction where applicable.
 4. An unreadable workflow gives its cause. A UI export in the artifact position prompts the operator to supply it as an input to the first change. A valid first workflow needs no parent workflow.
 5. The description and Check work offline using Optimus’s published types. A loader can name an image in ComfyUI without a local copy. ComfyUI reports missing images at submission.
+6. The baseline adapter, its dedicated import CLI, conversion code, scaffold probe and their tests are removed, along with the entry point that loads the adapter. The package type-checks and the described tests run at the current Optimus pin.
 
 ## Scope boundaries
 
-This feature covers description, settings and local Check. Agent equipment, rendering, integration with the running CLI and observation are separate work. Later measurement work uses the executor’s report and the output files it names.
+This feature covers description, settings and local Check. Agent equipment, rendering, integration with the running CLI and observation are separate work. The removed baseline has no replacement here: loading and registering the new plugin belong to the next feature. Later measurement work uses the executor’s report and the output files it names.
