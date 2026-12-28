@@ -1,9 +1,7 @@
 # Agents operate ComfyUI directly through Artokun’s MCP server
 
-The facade reduced live node definitions to widget and link data, then inferred randomness from input names and a UI control flag. Even perfect identification of a seed would leave the experimental question unanswered. A downstream detail pass and an upstream composition pass can both use seeds while only one should vary.
+A downstream detail pass and an upstream composition pass can both use seeds while only one should vary. An agent can inspect their interfaces and connections and choose which randomness to vary for the experiment.
 
-We chose agents equipped with upstream tools and skills for discovery and execution. Giving agents discovery alone would leave us maintaining a second implementation of the operational knowledge the server and skills already supply. Optimus still governs the work. Permissions, budgets and independent evidence checks must withstand an agent making a mistake.
+Agents use upstream tools and skills for discovery, conversion and execution. Optimus commissions the roles and owns the runtime. Separate assignments help each role concentrate on its judgment.
 
-All configured models are locally owned and trusted. We separate responsibilities to avoid bias. Requiring a privacy sandbox for every upstream tool that can read a file would add a second integration problem without serving that goal.
-
-An independent executor keeps rendered outcomes out of the builder's context while allowing agents to operate ComfyUI. Standalone runs incur model work even without observation. Optimus owns the runtime for both execution and isolated vision observation so the plugin needs no second model client. The host contract and evidence mechanisms still need agreement.
+The executor reports what each sample produced. Standalone runs incur model work even without observation. Optimus commissions the observer for questions that require judgment about an image.
