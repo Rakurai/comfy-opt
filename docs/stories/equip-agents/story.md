@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Optimus loads comfy-opt for agent execution and commissions a builder, executor, proposer, evaluator and observer that can do their assignments in ComfyUI through Artokun's MCP server. A run's deterministic measurements come from the executor's own report and the files it names.
+comfy-opt declares agent execution and equips a builder, executor, proposer, evaluator and observer to do their assignments in ComfyUI through Artokun's MCP server, in the shape Optimus's plugin contract defines. Each role receives only the operations its assignment needs. A run's deterministic measurements come from the executor's own report and the files it names, and the caller's form offers a question for every measurement the plugin declares. Using the finished applications together on a real change belongs to [First change in ComfyUI](../../../plans/roadmap.html#s-first-change).
 
 ## Behavior
 
@@ -16,20 +16,16 @@ The builder can convert a supplied UI export inline, inspect an unfamiliar node'
 
 1. Optimus's interface types accept the plugin: it satisfies `DomainPlugin` without `execute`, and the description declares agent execution and equipment for each role. Offline.
 2. `observe` returns the answers the PRD describes for a readable image, a corrupt sibling, a zero value and an empty question list, with provenance. Offline, against Optimus's fixtures and local images.
-3. A builder commissioned with a UI export containing bypassed nodes, reroutes and primitive inputs writes the intended API workflow, and an unresolved connection is named by node and input (V1).
-4. An executor assigned four samples reports requested and realized counts separately with settings, files and any failure cause (X3, X6).
-5. A builder given a supplied portrait uploads it once for two loaders under a name that another project's `portrait.png` cannot replace, and the recorded workflow stays unchanged across additional runs. After ComfyUI loses the upload, the executor restores it under the same name, and when the source path is also missing the run fails and names the file and path (W2, X4).
-6. With a locked source shared by two randomness inputs, the executor leaves it fixed and reports why (X2).
-7. The configured MCP connection withholds the operations outside scope, checked against the server the plugin pins.
+7. The configured MCP connections withhold the operations outside each role's scope, checked against the server the plugin pins alone, without Optimus or ComfyUI. A role's connection leaves out the operations belonging to the other roles, such as `enqueue_workflow` and `queue` `cancel` for the builder and `create_workflow` `modify` for the executor.
 8. Each retained responsibility names the capability of Optimus, the agent runtime or the upstream tools that does not already provide it (A2).
+9. Every measurement the description declares has a question template in `row_kinds`, so the caller's form can offer it. The templates also include the judgment questions the PRD needs: yes or no, a bounded rating and free text (B1, B4).
 
-Criteria 3 to 7 run against a live ComfyUI under the repository's smoke policy.
+The criteria keep their numbers. Criteria 3 to 6, which need a live ComfyUI and Optimus's runtime, belong to First change in ComfyUI. This feature's criteria run offline except criterion 7, which needs only the pinned MCP server.
 
 ## Scope boundaries
 
-Description, settings and local Check belong to [domain hooks](../domain-hooks/story.md). The baseline adapter and its entry point were removed there. Registering the plugin on the entry point belongs to this feature. Optimus owns the agent runtime, limits, stop, progress and the roles' general prompts.
+Description, settings and local Check belong to [domain hooks](../domain-hooks/story.md). The baseline adapter and its entry point were removed there. Registering the plugin for Optimus's discovery belongs to this feature. Building a UI export into a workflow, rendering samples, restoring a lost supplied image and holding a locked source fixed are proven in First change in ComfyUI, after Optimus's Directed change and Branching and additional runs. Optimus owns the agent runtime, limits, stop, progress and the roles' general prompts.
 
 ## Open questions
 
-- Whether Optimus accepts an unset `COMFYUI_URL` when the description declares it, given that the plugin supplies the default (see the [roadmap](../../../plans/roadmap.html)).
-- Optimus's runtime does not yet run agent execution. Criteria 3 to 7 wait for it, and criterion 5 also needs additional runs (see the roadmap).
+None. Optimus's plugin contract defines how plugins are discovered, how a declared tool server is configured and what the environment declaration lists.
