@@ -4,7 +4,7 @@ from typing import Any
 
 
 class ComfyOptError(Exception):
-    """A failure with a machine-readable code, as the CLI contract reports it."""
+    """A failure with a machine-readable code, for a workflow the plugin cannot read."""
 
     def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(message)

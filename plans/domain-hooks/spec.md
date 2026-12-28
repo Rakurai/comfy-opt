@@ -58,7 +58,7 @@ Everything in the story: `describe` and `check`, and the retirement of the basel
 
 The story's five criteria, plus:
 
-6. The Optimus pin is `e21d2a2` and the vendored fixtures name that commit. The pin move is the only dependency change from `main`.
+6. The Optimus pin is `e21d2a2` and the vendored fixtures name that commit. The pin move and the dependencies the retirement frees (`typer`, `mcp`, `pyyaml`, `pillow`, `httpx`) are the only dependency changes from `main`.
 7. Each hook is exercised with no `execute`, `guidance` or `observe` method present on the class, and the class is not importable through the `clo.platforms` entry point.
 8. The baseline adapter, import CLI, conversion code, scaffold probe, their tests and the adapter entry point are removed. The package type-checks and the named tests run at the pin.
 9. Code, tests and documents this feature touches say "supplied image", not "project image".

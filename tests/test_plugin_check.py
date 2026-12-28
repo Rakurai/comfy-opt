@@ -106,6 +106,18 @@ def test_an_unreadable_workflow_is_one_objection(tmp_path: Path) -> None:
     assert found.path == "workflow.json"
 
 
+@pytest.mark.parametrize("content", ["[]", '{"3": {"class_type": "KSampler"}}'])
+def test_a_workflow_that_is_no_graph_of_nodes_with_inputs_is_one_objection(
+    tmp_path: Path, content: str
+) -> None:
+    candidate, parent = trees(tmp_path)
+    (candidate / "workflow.json").write_text(content)
+
+    [found] = objections(candidate, parent)
+
+    assert found.path == "workflow.json"
+
+
 def test_invalid_settings_are_an_objection_naming_the_key(tmp_path: Path) -> None:
     candidate, parent = trees(tmp_path)
 
