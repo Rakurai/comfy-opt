@@ -1,6 +1,6 @@
 """What each role is equipped with, and the gap each item fills.
 
-Every skill, connection or guidance section a role receives is one record. `describe` derives
+Every connection or guidance section a role receives is one record. `describe` derives
 equipment from these records, so an item cannot be declared without naming what the agent
 runtime, Optimus or the upstream tools leave undone.
 """
@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from clo.models.plugin import Equipment, Role, ToolConnection
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from comfy_opt.core.policy import FreezeEntry
 
-Kind = Literal["skill", "connection", "guidance"]
+Kind = Literal["connection", "guidance"]
 Provider = Literal["optimus", "agent_runtime", "upstream_tools"]
 
 SERVER = "comfyui"
@@ -24,26 +24,30 @@ SERVER_REFERENCE = "comfyui-mcp@1.3.0"
 COMFYUI_URL = "COMFYUI_URL"
 DEFAULT_COMFYUI_URL = "http://localhost:8188"
 
-ALLOWED_ACTIONS: tuple[tuple[str, str], ...] = (
+# The pairs both server roles may use, with the two that read the server's own skills. The
+# builder adds `create_workflow:modify`; the executor adds enqueueing and cancelling.
+_SHARED_ACTIONS: tuple[tuple[str, str], ...] = (
     ("create_workflow", "node_info"),
-    ("create_workflow", "modify"),
     ("create_workflow", "validate"),
     ("get_workflow", "strip"),
     ("list_local_models", "list"),
     ("upload_image", "image"),
-    ("enqueue_workflow", "enqueue"),
     ("queue", "status"),
     ("queue", "list"),
-    ("queue", "cancel"),
     ("get_history", "list"),
     ("get_image", "get"),
     ("get_system_stats", "stats"),
+    ("list_packs", "skill_list"),
+    ("list_packs", "skill_read"),
 )
-ALLOWED_TOOLS: tuple[str, ...] = tuple(dict.fromkeys(tool for tool, _ in ALLOWED_ACTIONS))
+ALLOWED_ACTIONS: dict[Role, tuple[tuple[str, str], ...]] = {
+    "builder": (*_SHARED_ACTIONS, ("create_workflow", "modify")),
+    "executor": (*_SHARED_ACTIONS, ("enqueue_workflow", "enqueue"), ("queue", "cancel")),
+}
 
 
 class Responsibility(BaseModel):
-    """One skill, connection or guidance section a role receives, with the gap it fills.
+    """One connection or guidance section a role receives, with the gap it fills.
 
     `provider` names the capability that lacks the item: the agent runtime, Optimus or the
     upstream tools. The item is equipped or written because that capability leaves `gap` undone.
@@ -69,14 +73,9 @@ class Responsibility(BaseModel):
 KINDS: tuple[str, ...] = get_args(Kind)
 PROVIDERS: tuple[str, ...] = get_args(Provider)
 
-_CORE = (
-    "Names the workflow format, node types and pipeline patterns; the runtime knows ComfyUI only "
-    "in general and would guess input names and wiring."
-)
-
-# The proposer, evaluator and observer have no skill: no upstream skill serves them. Their
-# only gap is guidance on what a ComfyUI result varies with and how to rate it. The
-# `comfy:color-correction` skill needs `analyze_color`, which no role is equipped with.
+# The proposer, evaluator and observer have no connection: no upstream skill serves them. Their
+# only gap is guidance on what a ComfyUI result varies with and how to rate it. No role has a
+# skill directory; the builder and executor read the server's skills through `list_packs`.
 _EQUIPPED: tuple[Responsibility, ...] = (
     Responsibility(
         role="builder",
@@ -89,23 +88,6 @@ _EQUIPPED: tuple[Responsibility, ...] = (
         ),
     ),
     Responsibility(
-        role="builder",
-        kind="skill",
-        subject="comfy:comfyui-core",
-        provider="agent_runtime",
-        gap=_CORE,
-    ),
-    Responsibility(
-        role="builder",
-        kind="skill",
-        subject="comfy:model-compatibility",
-        provider="agent_runtime",
-        gap=(
-            "Which loaders, samplers, resolutions and LoRAs suit each model family; the live "
-            "tools list installed models but not what combines with what."
-        ),
-    ),
-    Responsibility(
         role="executor",
         kind="connection",
         subject=SERVER,
@@ -113,24 +95,6 @@ _EQUIPPED: tuple[Responsibility, ...] = (
         gap=(
             "Running a workflow means enqueueing it, following the queue and fetching outputs; "
             "Optimus does not execute workflows for an agent."
-        ),
-    ),
-    Responsibility(
-        role="executor",
-        kind="skill",
-        subject="comfy:comfyui-core",
-        provider="agent_runtime",
-        gap=_CORE,
-    ),
-    Responsibility(
-        role="executor",
-        kind="skill",
-        subject="comfy:troubleshooting",
-        provider="agent_runtime",
-        gap=(
-            "Reading a failed run's error (out of memory, missing nodes, dtype mismatches, black "
-            "images) takes ComfyUI knowledge the runtime lacks; the tools report the error "
-            "without interpreting it."
         ),
     ),
 )
@@ -177,6 +141,17 @@ GUIDANCE: tuple[Responsibility, ...] = (
         "source filename and is distinct across projects. Write the name the server returns in "
         "every loader that uses the image.",
     ),
+    _section(
+        "builder",
+        "read-served-skills",
+        "agent_runtime",
+        "The equipment cannot carry skill directories and the agent runtime does not know the "
+        "server serves them, so nothing tells the builder that the workflow format and the "
+        "model families are documented there.",
+        "Before you edit, read the server's skills `comfyui-core` and `model-compatibility`: "
+        "list them with `list_packs` action `skill_list`, then read each with `list_packs` "
+        "action `skill_read`.",
+    ),
     _section("builder", "frozen-inputs", "optimus", _FROZEN_GAP, _FROZEN_TEXT),
     _section(
         "executor",
@@ -213,6 +188,26 @@ GUIDANCE: tuple[Responsibility, ...] = (
         "given a job.",
         "When you stop a job, name it with its `prompt_id`; without one, cancel interrupts "
         "whatever is running.",
+    ),
+    _section(
+        "executor",
+        "read-served-skills",
+        "agent_runtime",
+        "The equipment cannot carry skill directories and the agent runtime does not know the "
+        "server serves them, so nothing tells the executor that the workflow format and the "
+        "reading of a failed run are documented there.",
+        "Before you run, read the server's skills `comfyui-core` and `troubleshooting`: list "
+        "them with `list_packs` action `skill_list`, then read each with `list_packs` action "
+        "`skill_read`.",
+    ),
+    _section(
+        "executor",
+        "seeds-as-supplied",
+        "upstream_tools",
+        "The bundled `comfyui-core` skill says enqueueing randomizes seeds; the pinned server "
+        "does not (docs/primer-comfyui-mcp.md, \"Seeds\").",
+        "`enqueue_workflow` uses the seeds exactly as supplied, whatever the `comfyui-core` "
+        "skill says about randomizing them.",
     ),
     _section("executor", "frozen-inputs", "optimus", _FROZEN_GAP, _FROZEN_TEXT),
     _section(
@@ -252,28 +247,32 @@ def responsibilities_for(role: Role) -> tuple[Responsibility, ...]:
     return tuple(record for record in RESPONSIBILITIES if record.role == role)
 
 
-def _connection_settings() -> dict[str, dict[str, str]]:
+def _connection_settings(role: Role) -> dict[str, Any]:
+    actions = ALLOWED_ACTIONS[role]
+    tools = tuple(dict.fromkeys(tool for tool, _ in actions))
     return {
+        "command": "npx",
+        "args": ["-y", SERVER_REFERENCE],
         "env": {
             COMFYUI_URL: os.environ.get(COMFYUI_URL, DEFAULT_COMFYUI_URL),
-            "COMFYUI_MCP_TOOL_ALLOW": ",".join(ALLOWED_TOOLS),
-            "COMFYUI_MCP_TOOL_ACTION_ALLOW": ",".join(
-                f"{tool}:{action}" for tool, action in ALLOWED_ACTIONS
-            ),
-        }
+            "COMFYUI_MCP_PANEL_AUTOINSTALL": "0",
+            "COMFYUI_MCP_AUTOUPDATE": "0",
+            "COMFYUI_MCP_TOOL_ALLOW": ",".join(tools),
+            "COMFYUI_MCP_TOOL_ACTION_ALLOW": ",".join(f"{t}:{a}" for t, a in actions),
+        },
     }
 
 
 def equipment() -> dict[Role, Equipment]:
-    """Each role's skills and connections, read from `RESPONSIBILITIES`."""
+    """Each role's connections, read from `RESPONSIBILITIES`. No role carries a skill directory."""
     return {
         role: Equipment(
-            skills=[r.subject for r in responsibilities_for(role) if r.kind == "skill"],
+            skills=[],
             connections=[
                 ToolConnection(
                     server=r.subject,
                     reference=SERVER_REFERENCE,
-                    settings=_connection_settings(),
+                    settings=_connection_settings(role),
                 )
                 for r in responsibilities_for(role)
                 if r.kind == "connection"
