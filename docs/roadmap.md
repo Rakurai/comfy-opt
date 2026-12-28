@@ -1,22 +1,22 @@
 # Roadmap
 
-As of 28 December 2026. The [product requirements](PRD.md) describe where comfy-opt is going: the Optimus domain plugin that equips agents to work in ComfyUI. The code on `main` still implements the earlier adapter, in which the plugin drove ComfyUI itself through a Python facade, and the documents that describe the code say so.
+As of 28 December 2026. The [product requirements](PRD.md) describe where comfy-opt is going: the Optimus domain plugin that equips agents to work in ComfyUI. Until feature 1 merges, the code on `main` still implements the earlier adapter, in which the plugin drove ComfyUI itself through a Python facade, and the documents that describe the code say so.
 
 ## Route
 
 Optimus commissions independent agents (proposer, builder, executor, observer, evaluator) and comfy-opt equips them with ComfyUI skills, instructions and configured MCP tools. Agents operate ComfyUI only through Artokun's MCP server (A1). Optimus's [plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) now covers this: a plugin implements `describe`, `guidance`, `check` and `observe` in both execution modes, adds `execute` only for hook execution, and declares per-role equipment. Whether Optimus's runtime already runs agent execution is for feature 2's intake to confirm against Optimus's `main`.
 
-The change is one coordinated replacement with no dual support. The current adapter stays on `main` until the replacement merges, because the entry point moves to the new plugin and the old code goes in the same change. No earlier record, layout or adapter format is read afterward.
+The change is a replacement with no dual support. Feature 1 retires the current adapter: moving the Optimus pin to the merged contract breaks it, and nothing needs it as a baseline any more. No earlier record, layout or adapter format is read afterward. Nothing uses comfy-opt yet, so `main` has no working plugin between feature 1 and feature 2, which registers the new one.
 
 Work divides into three features:
 
 | Order | Work | Outcome | Starts |
 |---|---|---|---|
-| 1 | Domain hooks (feature, [story](stories/domain-hooks/story.md)) | The description, settings schema and local Check work against Optimus's interface types and fixtures. Slice 1 is merged to the feature branch and completes the feature once the branch carries the project-storage changes below. | Correct the feature branch, then review and merge its PR |
-| 2 | Equip the agents (feature, [story](stories/equip-agents/story.md)) | Optimus loads the plugin in agent execution. The builder, executor, proposer, evaluator and observer have the skills, instructions and MCP connections to do their assignments, and `observe` answers `run` questions from the executor's report. | After feature 1 merges |
-| 3 | Replace the adapter (feature, tentative) | The facade, runner, evaluator, goal and output-check modules, derived seeds, dedicated import CLI, Python conversion code and scaffold probe are removed, and the entry point names the new plugin. Architecture, model, operator proof, README, standards and skills guidance describe the new code. | After 2 |
+| 1 | Domain hooks (feature, [story](stories/domain-hooks/story.md)) | The description, settings schema and local Check work against Optimus's interface types and fixtures. Slice 1 is merged to the feature branch. A correction slice carries the project-storage changes below and retires the baseline adapter, its import CLI, conversion code, scaffold probe and their tests, with the `clo.platforms` entry point. | Correct the feature branch, then review and merge its PR |
+| 2 | Equip the agents (feature, [story](stories/equip-agents/story.md)) | Optimus loads the plugin in agent execution. The builder, executor, proposer, evaluator and observer have the skills, instructions and MCP connections to do their assignments, and `observe` answers `run` questions from the executor's report. It registers the plugin on the entry point. | After feature 1 merges |
+| 3 | Rewrite the documents (feature, tentative) | Architecture, model, operator proof, README, standards and skills guidance describe the new code. Until then the documents that describe the retired adapter say so. | After 2 |
 
-Feature 2 builds on the plugin package feature 1 adds, so it starts from `main` once that merges. Feature 3 stays tentative: it is the cutover, and its scope depends on what feature 2 leaves in place.
+Feature 2 builds on the plugin package feature 1 adds, so it starts from `main` once that merges. Feature 3 stays tentative: its scope depends on what feature 2 leaves in place.
 
 The Optimus pin on `main` moves only when a merged feature needs a change on Optimus's `main`. Feature 1 moves it to Optimus's merged project-storage contract (`e21d2a2` on 28 December 2026), which also carries `execution` and `equipment`. Feature 2 moves it again only if it needs a later change.
 
@@ -28,6 +28,7 @@ Optimus's project-storage contract changed what an input declaration means, and 
 - `ui_export` is one optional JSON file whose destination is the path of the copy, such as `ui-export/workflow.json`. The branch declares a directory.
 - Check no longer requires referenced images to exist under `input/`, and the supplied-image wording replaces project image. ComfyUI reports a missing image at submission. Frozen inputs compare with the workflow the change builds on, including a starting workflow.
 - The pin moves to the merged contract.
+- The baseline adapter, its import CLI, conversion code, scaffold probe and their tests are removed with the `clo.platforms` entry point, since the new pin breaks them. The documents that describe that code carry a note that they describe retired code until feature 3 rewrites them.
 
 The feature planner owns the correction: the spec, notes and plan lose the evidence reader, the held slice 2, the `ui-export` directory reasoning and the image check.
 
@@ -42,12 +43,12 @@ The earlier feature planned a plugin that rendered through the facade. Three sli
 
 ## Open decisions
 
-- **Environment attribution.** `COMFYUI_URL` is attributed to `execute`, the only hook name that fit when feature 1 was written. Under agent execution the variable reaches the MCP server's environment. Feature 2 re-attributes it and carries the default `http://localhost:8188` to the code that reads it.
+- **`COMFYUI_URL` default.** Optimus's description declares required environment names only, so the default `http://localhost:8188` belongs to the code that reads the variable. Feature 2 decides where it lives when it configures the MCP connection.
 - **Upstream gaps.** Gaps in Artokun's server are recorded in the primer. Nothing is filed upstream without a new decision.
 
 ## Settled
 
-- **The importer is retired** as part of replacing the adapter. It, its conversion code and the scaffold probe stay in the baseline until then. The builder converts UI exports through MCP in the first change, with no replacement command or setup hook.
+- **The importer is retired** with the adapter in feature 1: its CLI, conversion code and scaffold probe go with it. The builder converts UI exports through MCP in the first change, with no replacement command or setup hook.
 - **No plugin-side concurrency, cancellation or progress.** Optimus's Stop, deadlines and phase reporting cover them. The optional `cancel` and `execute_incrementally` hooks belong to hook execution, which comfy-opt does not declare.
 - **No source spike or joint feasibility check.** The design no longer relies on action-level denial, host-recorded proof of submissions or a verification status, so no investigation gates feature 2. The facts the equipment configuration depends on, such as which actions the pinned server withholds under its restriction environment, are checked by feature 2 against its own configuration. They are marked unverified in the primer until then.
 - **Product limits, guidance content and observer anchors do not wait for a comparison.** Optimus sets limits (X7). Feature 2 ships the guidance each role needs (D2 to D6) and the observer's anchors (B4). The role-guidance draft at `52f04ce:docs/agent-design.md` is input: only content that advises survives, and vocabularies Optimus's roles now own do not.
