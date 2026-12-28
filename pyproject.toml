@@ -13,11 +13,11 @@ dependencies = [
     "pydantic>=2.7",
 ]
 
-[project.entry-points."clo.platforms"]
+[project.entry-points."clo.plugins"]
 comfy-opt = "comfy_opt.plugin:ComfyOptPlugin"
 
 [tool.uv.sources]
-clo = { git = "https://github.com/Rakurai/optimus.git", rev = "e21d2a28b52185e791a65cbde4c060b4a8bfb729" }
+clo = { git = "https://github.com/Rakurai/optimus.git", rev = "b89afe8f7405dd0c1fde7a7790b46cb599a5a764" }
 
 [dependency-groups]
 dev = [
