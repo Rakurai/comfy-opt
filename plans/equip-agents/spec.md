@@ -10,7 +10,7 @@
 
 - Feature branch: `feature/equip-agents/main`, from `origin/main` at `9e7996e`, merged forward to `0865565`. Worktree: `.claude/worktrees/feature-equip-agents`.
 - Slice plan: [`plan.md`](plan.md). At completion it is retained at `docs/stories/equip-agents/plan.md`.
-- Builds on the `plugin/` package and the Optimus pin that [domain hooks](../../docs/stories/domain-hooks/story.md) leaves on `main`. **No slice starts before the domain-hooks PR merges**, because both features would edit the pin in `pyproject.toml` and the package. The first slice branches from `main` after that merge.
+- Builds on the `plugin/` package and the Optimus pin that [domain hooks](../../docs/stories/domain-hooks/story.md) leaves on `main`. Domain hooks merged to `main` (#254, `a5c806d`); the hold is lifted, and slices branch from the feature branch, which carries that merge (merged forward 28 December 2026).
 - This feature edits neither `docs/PRD.md` nor the primer. A needed change goes to the project planner in a `For the project planner:` comment.
 
 ## Optimus runtime status (confirmed at intake)
@@ -37,6 +37,13 @@ Everything in the story, split by whether Optimus's runtime is needed:
 - **Stop instructions name the job.** The pinned server's `queue` `cancel` interrupts whatever runs when no job is named, so the executor's instruction to stop a job names the job (primer, from `plugin-cutover` slice 4).
 - **Unequipped.** Installation, process management, model downloads, training and destructive queue operations (story).
 - **Guidance only where equipment leaves a gap (D1, A2).** Each retained responsibility names the capability of Optimus, the agent runtime or the upstream tools that does not already provide it.
+
+## Taken from domain hooks (roadmap)
+
+- `PluginSettings.sample_count` goes unless a concrete consumer establishes its need, since Optimus owns the sample count.
+- `single_realization` is reconsidered when agent sampling is described (slice 2); the executor's discretion over randomness does not imply one realization.
+- An empty `row_kinds` is acceptable until question templates are introduced.
+- Unused error serialization (`ComfyOptError.to_wire`, `details`) and duplicate UI-format wording are retired during related changes.
 
 ## Deferred
 
