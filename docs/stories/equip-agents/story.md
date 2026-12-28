@@ -27,9 +27,9 @@ Criteria 3 to 7 run against a live ComfyUI under the repository's smoke policy.
 
 ## Scope boundaries
 
-Description, settings and local Check belong to [domain hooks](../domain-hooks/story.md). Removing the baseline adapter and moving the entry point belong to the replacement feature, which follows this one. Optimus owns the agent runtime, limits, stop, progress and the roles' general prompts.
+Description, settings and local Check belong to [domain hooks](../domain-hooks/story.md). The baseline adapter and its entry point were removed there. Registering the plugin on the entry point belongs to this feature. Optimus owns the agent runtime, limits, stop, progress and the roles' general prompts.
 
 ## Open questions
 
-- Whether Optimus's runtime already runs agent execution on its `main`, confirmed at intake.
-- Where `COMFYUI_URL` is attributed and where its default lives (see the roadmap).
+- Whether Optimus accepts an unset `COMFYUI_URL` when the description declares it, given that the plugin supplies the default (see the [roadmap](../../../plans/roadmap.html)).
+- Optimus's runtime does not yet run agent execution. Criteria 3 to 7 wait for it, and criterion 5 also needs additional runs (see the roadmap).

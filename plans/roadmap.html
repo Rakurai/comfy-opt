@@ -31,45 +31,37 @@
     <li class="slice" id="s-equip-agents" data-state="active">
       <h3>Equip the agents</h3>
       <p>Optimus loads the plugin in agent execution. The builder, executor, proposer, evaluator and observer have the skills, instructions and MCP connections for their assignments, and <code>observe</code> answers <code>run</code> questions from the executor's report. The plugin registers on the entry point.</p>
-      <p class="why">Slice 1, observing the run, has merged (#253, PR #258). Slice 2 declares agent execution and the per-role equipment, and registers the plugin (#259). Slice 3, the live proof against ComfyUI, waits for Optimus's agent runtime.</p>
+      <p class="why">Slice 1, observing the run, has merged (#253, PR #258). Slice 2 declares agent execution and the per-role equipment, and registers the plugin (#259). Slice 3, the live proof against ComfyUI, waits for Optimus's agent runtime, which has not landed. It proves that the commissioned agents discover their skills, connect to the pinned MCP server and use them. Passing the equipment schema alone does not show that.</p>
       <aside>
         <p class="requires"><a href="#s-domain-hooks">Domain hooks</a> — builds on the plugin package it added.</p>
-        <p class="awaits"><a href="#d-runtime">Whether Optimus's runtime runs agent execution</a></p>
-        <p class="awaits"><a href="#d-comfyui-url">Where the <code>COMFYUI_URL</code> default lives</a></p>
+        <p class="awaits">Optimus's <em>Directed change</em> feature (agent execution, the executor and observation) — enables the first live proof of slice 3. Optimus's <code>main</code> at <code>fdd970f</code> has the contract but still loads the earlier adapter interface.</p>
+        <p class="awaits">Optimus's <em>Branching and additional runs</em> feature (additional runs that resolve an iteration's recorded inputs again) — needed to prove acceptance criterion 5, restoring a missing supplied image across additional runs. Directed change alone may not complete this feature.</p>
+        <p class="awaits"><a href="#d-environment">Whether declaring <code>COMFYUI_URL</code> makes it mandatory</a></p>
         <p class="links"><a href="../docs/stories/equip-agents/story.md">Story</a> · <a href="https://github.com/Rakurai/comfy-opt/issues/259">Slice issue #259</a></p>
       </aside>
       <details>
         <summary>Carried in from domain hooks and the retired plugin-cutover feature</summary>
         <p><strong>Settings.</strong> <code>PluginSettings.sample_count</code> goes unless a concrete consumer needs it, because Optimus owns the sample count.</p>
         <p><strong>Sampling.</strong> <code>single_realization</code> is reconsidered when agent sampling is implemented. The executor's discretion over randomness does not imply that only one realization is possible.</p>
-        <p><strong>Questions.</strong> An empty <code>row_kinds</code> is acceptable until measurements and question templates are introduced.</p>
+        <p><strong>Questions.</strong> Measurement declarations are on the feature branch while <code>row_kinds</code> is empty. Before the integration is called ready, confirm how Trellis presents the available measurement questions.</p>
+        <p><strong>Per-role grants.</strong> Slice 2 gives the builder and executor the same MCP action permissions, including enqueue and cancel. Confirm that is deliberate. Prefer giving each role the operations it needs through the server's existing configuration, with no custom enforcement.</p>
+        <p><strong>Live proof coverage.</strong> Include two supplied images with the same filename in different directories, so the naming convention that restores a lost upload is exercised.</p>
         <p><strong>Maintenance.</strong> Unused error serialization (<code>ComfyOptError.to_wire</code> and <code>details</code>) and the duplicate UI-format wording are retired during related changes.</p>
         <p><strong>From <code>feature/plugin-cutover/main</code> (never merged), still a source to port from.</strong> The <code>run</code> measurement declarations and <code>observe</code> answers are narrowed to what the executor's report and the output files support. Dropped: the plugin's render loop, derived seeds, failure classification from its own runs, plugin-side cancel and serialized submission, and the observer client. The executor renders, Optimus sets limits and runs the observer, and the host stops work. For the executor's instructions: the pinned server's <code>queue</code> tool, with no job named, <code>cancel</code> interrupts whatever runs, so an instruction to stop a job names the job. The <a href="../docs/primer-comfyui-mcp.md">primer</a> records it.</p>
         <p><strong>Guidance content.</strong> Optimus sets product limits (X7). Feature 2 ships the guidance each role needs (D2 to D6) and the observer's anchors (B4). The draft at <code>52f04ce:docs/agent-design.md</code> is input: only content that advises survives.</p>
       </details>
     </li>
 
-    <li class="decision" id="d-runtime">
-      <h3>Does Optimus's <code>main</code> already run agent execution?</h3>
-      <p>Optimus's plugin contract covers agent execution. The roadmap has not confirmed that its runtime runs it.</p>
+    <li class="decision" id="d-environment">
+      <h3>Does declaring <code>COMFYUI_URL</code> make it mandatory?</h3>
+      <p>The plugin reads <code>COMFYUI_URL</code> when it builds the MCP connection and supplies <code>http://localhost:8188</code> when it is unset. Optimus describes its <code>environment</code> declaration as the <em>required</em> environment names, and the description lists the variable.</p>
       <ul class="options">
-        <li data-recommended><strong>Confirm against Optimus's <code>main</code> at slice 3 intake</strong> Slices 1 and 2 are independent of the runtime. <span class="then">Slice 3 and the feature PR start when it runs.</span></li>
-        <li><strong>Treat it as unavailable</strong> <span class="then">Slice 3 stays blocked, and a gap is recorded for the project planner to file against Optimus. There is no stand-in runtime.</span></li>
+        <li data-recommended><strong>Confirm with Optimus that an unset declared variable is accepted</strong> <span class="then">The description keeps declaring it, and the default stays in comfy-opt's connection configuration.</span></li>
+        <li><strong>Stop declaring it</strong> <span class="then">Optimus no longer hands the variable to the agents, so the connection configuration must receive it another way.</span></li>
       </ul>
       <aside>
-        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — slice 3 and the feature PR.</p>
-      </aside>
-    </li>
-
-    <li class="decision" id="d-comfyui-url">
-      <h3>Where does the <code>COMFYUI_URL</code> default live?</h3>
-      <p>Optimus's description declares required environment names only, so the default <code>http://localhost:8188</code> belongs to the code that reads the variable.</p>
-      <ul class="options">
-        <li data-recommended><strong>Decide in slice 2 with the MCP configuration</strong> The slice configures the connection and so touches the variable. <span class="then">The default is carried to the reading code and the attribution is settled with the equipment.</span></li>
-        <li><strong>Defer</strong> <span class="then">The default is undocumented until the connection is configured.</span></li>
-      </ul>
-      <aside>
-        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — the equipment declaration.</p>
+        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — the equipment declaration in slice 2.</p>
+        <p class="links">Filed by the cross-repository coordinator as a <code>For the project planner:</code> comment once confirmed missing.</p>
       </aside>
     </li>
 
@@ -97,6 +89,8 @@
 <section id="settled">
   <h2>Settled direction</h2>
   <ul>
+    <li><strong>No substitute runtime.</strong> Optimus does not yet run agent execution. Slices 1 and 2 proceed offline, the dependency is recorded here, and the live proof reconfirms it at slice 3 intake.</li>
+    <li><strong>The <code>COMFYUI_URL</code> default lives in comfy-opt's MCP connection configuration,</strong> which reads the variable and supplies <code>http://localhost:8188</code> when it is unset.</li>
     <li><strong>The importer is retired</strong> with the adapter. The builder converts UI exports through MCP in the first change, with no replacement command or setup hook.</li>
     <li><strong>No plugin-side concurrency, cancellation or progress.</strong> Optimus's Stop, deadlines and phase reporting cover them. The optional <code>cancel</code> and <code>execute_incrementally</code> hooks belong to hook execution, which comfy-opt does not declare.</li>
     <li><strong>No source spike or feasibility check gates feature 2.</strong> Feature 2 checks the facts the equipment depends on, such as which actions the pinned server withholds under its restriction environment, against its own configuration. The primer marks them unverified until then.</li>
