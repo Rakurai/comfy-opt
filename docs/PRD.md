@@ -26,7 +26,7 @@ The scope is image workflows on a ComfyUI the operator starts and maintains. Ins
 
 ## What callers can discover
 
-**H1 · Contract · Domain description.** Publish the workflow, editable surface, optional inputs, environment, domain settings, execution controls, sampling capabilities, question templates and available measurements. Declare agent execution. The operator can fill in a form from the choices, bounds and defaults Optimus publishes.
+**H1 · Contract · Domain description.** Publish the workflow, editable surface, environment, domain settings, execution controls, sampling capabilities, question templates and available measurements. Declare agent execution. The form offers two optional inputs. `images` accepts several image files and `ui_export` accepts one UI workflow file. Optimus presents the supported media types, choices, bounds and defaults.
 
 **H9 · Contract · Live resources.** Agents can look up installed nodes and models through MCP. When a resource is unavailable, give the reason so the operator or builder can act on it.
 
@@ -34,23 +34,25 @@ The scope is image workflows on a ComfyUI the operator starts and maintains. Ins
 
 ## Workflow and project
 
-**W1 · Essential · One workflow.** The artifact is the project’s API-format `workflow.json`, by default the only file the builder edits. The operator can open the editable workflow of any iteration that produced one, including a failed change. Editing that copy leaves recorded work and the branch’s current workflow intact.
+**W1 · Essential · One workflow.** The artifact is the project’s API-format `workflow.json`, by default the only file the builder edits. The operator can open the editable workflow of any iteration that produced one, including a failed change. ComfyUI may give the workflow a new layout when it opens. Editing that copy leaves recorded work and the branch’s current workflow intact.
 
-**V1 · Contract · First change.** A new project starts with no iteration. The operator can describe a workflow from scratch or supply a UI export as an optional file with an instruction such as “Establish the workflow from this.” The builder uses MCP to convert the supplied graph inline, keeps the input intact and writes the API workflow. The ordinary Check and execution process follows.
+Optimus alone stores the workflow copies, diffs, input references and run output directories. The operator can inspect past edits and results from the project folder without the original inputs or a running ComfyUI. For future runs, the operator keeps the files at the recorded paths stable. Replacing a file at the same path can change the result without detection.
+
+**V1 · Contract · Starting a project.** A project can start empty or from an existing API-format workflow. Optimus copies the starting workflow unchanged as the initial basis, without a model call or an iteration. For the first `clo change`, the operator can describe a workflow or supply a UI export with an instruction such as “Establish the workflow from this.” The builder converts the export inline through Artokun’s MCP server and edits only the API graph. The ordinary Check and execution process follows.
 
 **Acceptance.** A supplied export with bypassed nodes, reroutes and primitive inputs produces a workflow with the intended connections and values. If conversion cannot resolve a connection, the builder can identify the affected node and input from the diagnostic. The accepted change remains visible with its outcome.
 
-**W2 · Contract · Project images.** A loader can name a supplied file under `input/`. The executor uploads each distinct project image once per execution, uses the returned name in submissions and reports the substitution in sample settings. Other image references retain their ComfyUI meaning.
+**W2 · Contract · Supplied images.** The operator can supply images from any local path. The builder uploads the images the workflow uses through MCP. Each upload name includes the source filename so the executor can match the loader to its recorded path when restoring a missing image. The builder chooses distinct upload names even when source files in different folders share a filename. It writes the name ComfyUI returns into each loader that uses the image. An image already in ComfyUI keeps its existing name. If ComfyUI loses a supplied image, the executor restores it under the same name from the recorded reference. The recorded workflow stays unchanged.
 
-**Acceptance.** Two loaders using the same project file share one upload. The editable workflow keeps the project path.
+**Acceptance.** The operator supplies a portrait and asks for a new background. The recorded workflow opens in ComfyUI with the portrait in both loaders from a single upload. Supplying another project’s `portrait.png` leaves the first portrait available. Additional runs reuse the recorded loader names.
 
-**W3 · Contract · Settings.** Declare the supplied image directory and UI export, supported sampling limits and typed execution controls. Identify each frozen workflow input by node and input name. Publish applicable bounds and defaults. Name unknown or invalid fields and explain the correction. The MCP connection uses `COMFYUI_URL`, defaulting to `http://localhost:8188`. Optimus supplies the operation’s sample count and work limits.
+**W3 · Contract · Settings.** Declare `images` as an optional ordered list of file paths, even for one image, with no destination. Declare `ui_export` as one optional JSON file whose destination names the working copy itself, such as `ui-export/workflow.json`. Publish supported sampling limits and typed execution controls. Identify each frozen workflow input by node and input name. Publish applicable bounds and defaults. Name unknown or invalid fields and explain the correction. The MCP connection uses `COMFYUI_URL`, defaulting to `http://localhost:8188`. Optimus supplies the operation’s sample count and work limits.
 
 ## Check
 
-**K1 · Essential · Local validity.** After Optimus checks the editable surface and syntax, report every local domain objection together. Compare frozen inputs with the parent workflow, require referenced project images under `input/` to be files and object to unreadable workflows and UI exports in place of the API workflow. Name the file, node, input, useful value and correction where applicable. For a UI export, explain how to supply it to the builder.
+**K1 · Essential · Local validity.** After Optimus checks the editable surface and syntax, report every local domain objection together. Compare frozen inputs with the workflow the change builds on, including a starting workflow when present. Object to unreadable workflows and UI exports in place of the API workflow. Name the file, node, input, useful value and correction where applicable. For a UI export, explain how to supply it to the builder.
 
-**Acceptance.** With ComfyUI offline, one Check round identifies both a changed frozen input and a missing project image. The builder can correct both at once. ComfyUI reports a missing installed node or model at submission. Poor image quality belongs to evaluation.
+**Acceptance.** With ComfyUI offline, one Check round names two changed frozen inputs and the builder can correct both at once. ComfyUI reports a missing node, model or image at submission. Poor image quality belongs to evaluation.
 
 ## Runs and samples
 
@@ -68,7 +70,7 @@ Follow linked inputs to their sources and account for shared controls. When a re
 
 **X3 · Contract · Sample count.** Report requested samples, realized samples and file count separately. Use the assigned starting index. Report the actual result even when it differs from the request. Explain a limitation such as a workflow with only one realization. An unfamiliar input name alone does not establish that limitation.
 
-**X4 · Contract · Generate more.** An additional run continues the sequence where supported. Use the recorded workflow, inputs, controls and questions of the chosen iteration. Optimus appends the run and preserves the earlier runs, answers and summaries. It also summarizes the answers across runs.
+**X4 · Contract · Generate more.** An additional run continues the sequence where supported. Optimus resolves the chosen iteration’s recorded input references again. The executor uses that iteration’s workflow and controls, and the same questions apply. Report a missing dependency by path when it is needed. Optimus appends the run and preserves the earlier runs, answers and summaries. It also summarizes the answers across runs.
 
 **X5 · Essential · Run an earlier iteration.** The operator can generate more images for a recorded iteration while another workflow is current. The executor renders that iteration without a new edit or repair. Even a failed or stopped additional run leaves the iteration’s original outcome, assessment and branch selection intact.
 
@@ -102,7 +104,7 @@ Follow linked inputs to their sources and account for shared controls. When a re
 
 **D1 · Good judgment.** Give each role the ComfyUI knowledge useful for its assignment. Tailor context and feedback to the task.
 
-- **D2 · Builder.** Explain API workflow conventions, a starting graph, project images and frozen inputs. Use installed node interfaces and model choices to make focused edits.
+- **D2 · Builder.** Use Artokun’s `create_workflow` actions `node_info`, `modify` and `validate` to inspect node interfaces, edit the API graph and validate the workflow. Choose installed models, respect frozen inputs and upload the supplied images the workflow uses. Put the returned names in the loaders.
 - **D3 · Proposer.** Explain interventions, model dependencies and sources of variation. Identify useful controls and questions for the comparison.
 - **D4 · Evaluator.** Relate the actual edit to the prescription. Consider sample variation, missing answers and other possible explanations when drawing a lesson.
 - **D5 · Skills.** Use Artokun’s skills for domain knowledge and supplement them with project conventions.
@@ -124,7 +126,10 @@ The plugin measures the width of each file. The observer can judge the weave in 
 | Request four samples and receive five realizations | The report shows four requested and five realized, with the files of each sample. |
 | Ask for width and lighthouse visibility | A readable image has a width and can answer false. A mask can have a width and an unavailable visibility answer. A measured zero remains zero. |
 | Generate more from that iteration | The next run continues numbering where supported. Earlier answers stay intact and the combined summaries include the additional answers. |
-| Change a frozen seed and reference a missing file | Check names both problems and gives corrections. |
+| Start with an API-format workflow, then edit it | The unchanged starting copy is the basis of the first change. |
+| Request an edit that changes two frozen inputs | Check names both and gives corrections. |
+| Generate more after ComfyUI loses a supplied image | The executor restores it from the recorded path under the existing loader name. |
+| Run a workflow whose image is missing from ComfyUI and from its supplied path | The run fails and names the missing file and path. |
 | Submit with ComfyUI offline | The accepted change retains the service error and any edit. Without output the previous workflow stays current. |
 | Stop after the first output of a directed change | The stopped iteration retains the output and becomes the basis for the next change. |
 | Open an earlier workflow while exploring | The operator can edit the supplied copy without altering the recorded workflow or the branch’s current one. |
