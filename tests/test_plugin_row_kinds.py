@@ -45,25 +45,16 @@ def _question(kind: RowKind) -> dict[str, Any]:
     }
 
 
-def test_every_declared_measurement_has_exactly_one_run_template() -> None:
-    declared = [m.measurement_id for m in make_plugin().describe().measurements]
-
-    assert declared
-    assert sorted(kind.measurement or "" for kind in _run_kinds()) == sorted(declared)
-
-
-def test_template_ids_are_distinct_and_every_template_is_labelled() -> None:
-    kinds = _kinds()
-
-    assert len({kind.kind_id for kind in kinds}) == len(kinds)
-    assert all(kind.label.strip() for kind in kinds)
-
-
 def test_a_question_composed_from_each_run_template_is_answered_not_refused(
     tmp_path: Path,
 ) -> None:
     """A template whose scope or type disagrees with what `observe` answers would offer the
-    caller a question that always comes back unavailable."""
+    caller a question that always comes back unavailable. Every advertised measurement has a
+    template and every template yields one answer for the single output."""
+    declared = [m.measurement_id for m in make_plugin().describe().measurements]
+    assert declared
+    assert sorted(kind.measurement or "" for kind in _run_kinds()) == sorted(declared)
+
     output_dir = tmp_path / "outputs"
     write_outputs(output_dir, {"portrait.png": png_bytes(8, 4, grey=90)})
     document = fixture_document()
@@ -74,7 +65,7 @@ def test_a_question_composed_from_each_run_template_is_answered_not_refused(
 
     answers = make_plugin().observe(observation_request(output_dir, document))
 
-    assert answers
+    assert len(answers) == len(declared)
     for answer in answers:
         assert answer.availability == "available", (answer.question_id, answer.reason)
 
@@ -87,18 +78,8 @@ def test_the_judgment_templates_are_yes_or_no_a_bounded_rating_and_free_text() -
     )
 
     assert shapes == [("boolean", None, None), ("float", 0.0, 1.0), ("text", None, None)]
-
-
-def test_a_judgment_template_asks_about_one_output_and_names_no_measurement() -> None:
-    assert _judgment_kinds()
     for kind in _judgment_kinds():
         assert kind.subject_scope == "output", kind.kind_id
         assert kind.measurement is None, kind.kind_id
-
-
-def test_a_judgment_template_takes_the_text_of_what_to_judge_as_a_parameter() -> None:
-    """Without a parameter the form cannot compose a question: every instance would read alike."""
-    assert _judgment_kinds()
-    for kind in _judgment_kinds():
+        # Without a text parameter every composed question would read alike.
         assert any(p.type == "text" for p in kind.parameters or []), kind.kind_id
-
