@@ -1,11 +1,7 @@
-"""S2-R2, S2-R5: the plugin describes the domain well enough to render a request form.
-
-Optimus has no loader that can use this class yet, so the hooks are called directly.
-"""
+"""Equip-agents slice 3, R4 and R8 (with slice 2, R2 and R5): the plugin describes the domain
+well enough to render a request form."""
 
 from __future__ import annotations
-
-from importlib import metadata
 
 import pytest
 from pydantic import ValidationError
@@ -15,8 +11,6 @@ from tests.support.plugin import make_plugin
 
 ABSENT_HOOKS = [
     "execute",
-    "guidance",
-    "observe",
     "discover",
     "analyze",
     "cancel",
@@ -63,17 +57,16 @@ def test_the_workflow_is_the_artifact_and_the_plugin_declares_agent_execution() 
 
     assert description.artifact == "workflow.json"
     assert description.execution == "agent"
-    assert description.equipment == {}
 
 
-def test_comfyui_url_is_a_declared_environment_name() -> None:
-    assert make_plugin().describe().environment == ["COMFYUI_URL"]
+def test_no_environment_variable_is_declared_because_comfyui_url_has_a_default() -> None:
+    assert make_plugin().describe().environment == []
 
 
-def test_sampling_is_a_single_realization_with_no_execution_controls() -> None:
+def test_sampling_is_seeded_because_the_executor_can_draw_more_samples() -> None:
     description = make_plugin().describe()
 
-    assert description.sampling == "single_realization"
+    assert description.sampling == "seeded"
     assert description.execution_controls == {}
 
 
@@ -81,20 +74,11 @@ def test_configuration_publishes_one_schema_a_form_can_render() -> None:
     schema = make_plugin().describe().configuration
 
     assert schema["additionalProperties"] is False
-    assert set(schema["properties"]) == {"frozen", "sample_count"}
-    count = schema["properties"]["sample_count"]
-    assert count["type"] == "integer"
-    assert count["minimum"] >= 1
-    assert count["minimum"] <= count["default"] <= count["maximum"]
+    assert set(schema["properties"]) == {"frozen"}
 
 
-def test_settings_default_to_no_frozen_inputs_and_the_published_sample_count() -> None:
-    schema = make_plugin().describe().configuration
-
-    settings = PluginSettings()
-
-    assert settings.frozen == ()
-    assert settings.sample_count == schema["properties"]["sample_count"]["default"]
+def test_settings_default_to_no_frozen_inputs() -> None:
+    assert PluginSettings().frozen == ()
 
 
 def test_frozen_inputs_are_node_and_key_pairs() -> None:
@@ -111,22 +95,16 @@ def test_an_unknown_key_is_refused_by_name(key: str) -> None:
     assert [error["loc"] for error in refused.value.errors()] == [(key,)]
 
 
-def test_a_sample_count_outside_the_published_bounds_is_refused_by_name() -> None:
-    schema = make_plugin().describe().configuration
-    above = schema["properties"]["sample_count"]["maximum"] + 1
+def test_sample_count_is_no_longer_a_setting_because_optimus_owns_it() -> None:
+    """A value the removed field would have accepted is refused as an unknown key."""
+    with pytest.raises(ValidationError) as refused:
+        PluginSettings.model_validate({"sample_count": 2})
 
-    for value in (0, above):
-        with pytest.raises(ValidationError) as refused:
-            PluginSettings.model_validate({"sample_count": value})
-        assert [error["loc"] for error in refused.value.errors()] == [("sample_count",)]
+    assert [(error["type"], error["loc"]) for error in refused.value.errors()] == [
+        ("extra_forbidden", ("sample_count",))
+    ]
 
 
 @pytest.mark.parametrize("hook", ABSENT_HOOKS)
-def test_the_class_has_no_hook_beyond_describe_and_check(hook: str) -> None:
+def test_the_class_lacks_the_hooks_agent_execution_does_not_use(hook: str) -> None:
     assert not hasattr(type(make_plugin()), hook)
-
-
-def test_no_entry_point_loads_the_plugin_into_clo() -> None:
-    targets = [point.value for point in metadata.entry_points(group="clo.platforms")]
-
-    assert not any(target.startswith("comfy_opt") for target in targets)

@@ -1,2 +1,2 @@
-Vendored from Rakurai/optimus docs/fixtures/plugin/*.json at commit e21d2a28b52185e791a65cbde4c060b4a8bfb729.
+Vendored from Rakurai/optimus docs/fixtures/plugin/*.json at commit b89afe8f7405dd0c1fde7a7790b46cb599a5a764.
 Do not edit; refresh by copying from a newer Optimus commit and moving the clo pin to it.
