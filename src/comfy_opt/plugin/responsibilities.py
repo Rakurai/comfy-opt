@@ -50,9 +50,9 @@ _GUIDANCE: dict[Role, tuple[str, ...]] = {
     "builder": (
         "Write the API-format graph to `workflow.json`, including a `SaveImage` node. Read the "
         "definition of each node with `create_workflow` action `node_info` before you use it, "
-        "choose models from `list_local_models`, and run `create_workflow` action `validate` "
-        "before you hand the graph back.",
-        "To start from a UI export, convert it with `get_workflow` action `strip` and report any "
+        "choose models from `list_local_models`, and use `create_workflow` actions `modify` "
+        "and `validate` to edit and validate the graph.",
+        "Convert a UI export inline with `get_workflow` action `strip` and report any "
         "conversion warning by node and input.",
         "Upload each supplied image the workflow needs once with `upload_image`, under a name "
         "that includes the source filename and is distinct across projects. Write the name the "
@@ -63,17 +63,17 @@ _GUIDANCE: dict[Role, tuple[str, ...]] = {
     ),
     "executor": (
         "Submit one graph per sample with `enqueue_workflow`, which uses seeds exactly as "
-        "supplied. Across repeated samples change only seeds that are eligible to vary; keep "
-        "every other input as it is. When you stop a job, pass its `prompt_id`, or cancel "
+        "supplied. For each later sample, including additional runs, vary unfrozen seeds and "
+        "keep other inputs fixed. When you stop a job, pass its `prompt_id`, or cancel "
         "interrupts whatever is running.",
         "Retrieve each sample's output files with `get_image` into the output directory you were "
-        "assigned.",
+        "assigned via `save_dir`.",
         "Report each sample with `mcp__optimus__report_sample` as soon as it finishes. Send "
         "`index` (the assigned 1-based index), `files` (paths relative to the output directory), "
         "`settings` (an object that includes the actual seeds) and, on failure, `error`. Set "
         "`responsibility` to `candidate` or `infrastructure` for a failure. Set `limitation` to "
         "`single_realization` when the workflow can produce only one realization; it can be "
-        "sent alone. Report each sample once.",
+        "sent alone. Report each sample once. Send no final report.",
         "Before you run, read the server's skills `comfyui-core` and `troubleshooting` with "
         "`list_packs` actions `skill_list` and `skill_read`. The `comfyui-core` skill says "
         "enqueueing randomizes seeds; the pinned server does not.",
