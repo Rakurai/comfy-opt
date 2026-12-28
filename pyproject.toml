@@ -31,7 +31,10 @@ packages = ["src/comfy_opt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers"
+addopts = "--strict-markers -m 'not smoke'"
+markers = [
+    "smoke: needs the network or a live service (the pinned MCP server, ComfyUI); run once per merge and logged on the PR",
+]
 
 [tool.ruff]
 target-version = "py312"

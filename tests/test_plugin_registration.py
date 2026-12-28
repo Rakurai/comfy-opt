@@ -1,22 +1,22 @@
-"""Equip-agents slice 2, R5 and R6: the plugin satisfies Optimus's contract and `clo` finds it.
+"""Equip-agents slice 3, R1 and R2: the plugin satisfies Optimus's contract and registers where
+Optimus looks for plugins.
 
-The pinned Optimus's loader (`clo.adapters.registry`) resolves a `clo.platforms` entry point by
-name and instantiates it. Its `load_adapter` goes on to read adapter attributes only the retired
-adapter contract has, so the entry-point step is exercised on its own.
+Optimus's source at the pinned commit has no `clo.plugins` loader, so registration is checked
+through the installed entry-point metadata, which is what a loader would read.
 """
 
 from __future__ import annotations
 
 import tomllib
+from importlib.metadata import entry_points
 from pathlib import Path
 
-from clo.adapters.registry import _load_entry_point
 from clo.models.plugin import DomainPlugin, HookExecution
 
 from tests.support.plugin import make_plugin
 
 ROOT = Path(__file__).parent.parent
-ENTRY_POINT = "comfy-opt"
+OPTIMUS_PIN = "b89afe8f7405dd0c1fde7a7790b46cb599a5a764"
 
 
 def test_the_plugin_satisfies_the_domain_plugin_contract_without_execute() -> None:
@@ -26,16 +26,21 @@ def test_the_plugin_satisfies_the_domain_plugin_contract_without_execute() -> No
     assert not isinstance(plugin, HookExecution)
 
 
-def test_the_plugin_is_declared_on_the_clo_platforms_entry_point() -> None:
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+def test_the_plugin_is_registered_on_clo_plugins_under_its_plugin_id() -> None:
+    [point] = [p for p in entry_points(group="clo.plugins") if p.name == "comfy-opt"]
 
-    points = project["project"]["entry-points"]["clo.platforms"]
+    loaded = point.load()()
 
-    assert points == {ENTRY_POINT: "comfy_opt.plugin:ComfyOptPlugin"}
-
-
-def test_clo_s_loader_finds_and_instantiates_the_plugin() -> None:
-    loaded = _load_entry_point(ENTRY_POINT)
-
+    assert point.name == make_plugin().describe().identity.plugin
     assert type(loaded).__name__ == "ComfyOptPlugin"
     assert isinstance(loaded, DomainPlugin)
+
+
+def test_the_plugin_is_no_longer_registered_on_clo_platforms() -> None:
+    assert [p for p in entry_points(group="clo.platforms") if p.name == "comfy-opt"] == []
+
+
+def test_the_optimus_pin_is_the_commit_that_defines_the_plugin_contract() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+    assert project["tool"]["uv"]["sources"]["clo"]["rev"] == OPTIMUS_PIN
