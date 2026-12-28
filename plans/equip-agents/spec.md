@@ -38,6 +38,16 @@ Everything in the story, split by whether Optimus's runtime is needed:
 - **Unequipped.** Installation, process management, model downloads, training and destructive queue operations (story).
 - **Guidance only where equipment leaves a gap (D1, A2).** Each retained responsibility names the capability of Optimus, the agent runtime or the upstream tools that does not already provide it.
 
+## Slice 2 decisions
+
+- **Optimus pin stays at `e21d2a2`.** `src/clo/models/plugin.py` there is identical to Optimus `main` (`fdd970f`): `DomainPlugin`, `Equipment`, `ToolConnection` and `execution` are all present. The only commits since touch documents. The pinned loader, `clo.adapters.registry`, resolves a `clo.platforms` entry point by name and instantiates it, but `load_adapter` then reads `platform_config_schema` and `platform_policy_schema`, which only the retired adapter contract has. Tests exercise the entry-point step alone; the gap is an Optimus matter.
+- **Server release.** The connection pins `comfyui-mcp@1.3.0`, the release before the latest (`1.3.1`, 27 December 2026). The restriction mechanism was read from that package's `dist/tools/tool-surface-filter.js` and its action enumerations (see the primer); no live run has exercised it.
+- **Restriction environment.** `COMFYUI_MCP_TOOL_ALLOW` names the nine tools (`create_workflow`, `get_workflow`, `list_local_models`, `upload_image`, `enqueue_workflow`, `queue`, `get_history`, `get_image`, `get_system_stats`). `COMFYUI_MCP_TOOL_ACTION_ALLOW` names exactly the allowed pairs (`get_system_stats` only with `stats`); no preset, no wildcard. Connection settings are `{"env": {...}}`; the server is named `comfyui`.
+- **`COMFYUI_URL`.** Declared by name in `environment`. The code that builds the connection reads it from the process environment and supplies `http://localhost:8188` when unset. No other process variable, and no credential, enters the settings (F4).
+- **Equipment.** Builder and executor get the connection and `comfy:comfyui-core`; skills that direct unequipped work (training, installation, downloads, panel and registry publishing) are never equipped. Guidance supplies the role instructions; `Equipment.instructions` stays unset, so each instruction has one home.
+- **Responsibilities.** `comfy_opt.plugin.responsibilities.RESPONSIBILITIES` holds one record per skill, connection or guidance section: role, kind, subject, provider (`optimus`, `agent_runtime` or `upstream_tools`), the gap, and the text for a guidance section. `describe` and `guidance` derive from it (R7).
+- **Sampling.** `describe` declares `seeded`: the executor draws further samples by varying randomness, so `single_realization` is retired. `sample_count` and `row_kinds` stay.
+
 ## Taken from domain hooks (roadmap)
 
 - `PluginSettings.sample_count` goes unless a concrete consumer establishes its need, since Optimus owns the sample count.

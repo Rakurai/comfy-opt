@@ -9,20 +9,22 @@ from importlib import metadata
 from clo.models.plugin import (
     CheckContext,
     DomainDescription,
+    GuidanceContext,
     Identity,
     InputDeclaration,
     Objection,
     Observation,
     ObservationRequest,
+    Role,
 )
 
 from comfy_opt.plugin.catalog import describe_measurements
 from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.observe import observe_run
+from comfy_opt.plugin.responsibilities import COMFYUI_URL, equipment, guidance_text
 from comfy_opt.plugin.settings import PluginSettings
 
 PACKAGE = "comfy-opt"
-COMFYUI_URL = "COMFYUI_URL"
 IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
 
 
@@ -66,9 +68,14 @@ class ComfyOptPlugin:
             row_kinds=[],
             measurements=describe_measurements(),
             execution_controls={},
-            sampling="single_realization",
+            sampling="seeded",
             execution="agent",
+            equipment=equipment(),
         )
+
+    def guidance(self, role: Role, context: GuidanceContext) -> str:
+        settings = PluginSettings.model_validate(context.settings)
+        return guidance_text(role, settings.frozen)
 
     def observe(self, request: ObservationRequest) -> Sequence[Observation]:
         return observe_run(request, self.describe().identity)
