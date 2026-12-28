@@ -2,13 +2,13 @@
 
 ## Source
 
-- Story: [`docs/stories/equip-agents/story.md`](../../docs/stories/equip-agents/story.md), taken from `main` at `9e7996e` (28 December 2026).
+- Story: [`docs/stories/equip-agents/story.md`](../../docs/stories/equip-agents/story.md), taken from `main` at `9e7996e` (28 December 2026); reconciled against `main` at `0865565`, which retires the baseline adapter inside domain hooks.
 - Requirements: [`docs/PRD.md`](../../docs/PRD.md). The IDs the story cites (A1 to A4, B1 to B6, D1 to D6, V1, W2, X1 to X6, H9) are the acceptance reference. Optimus's plugin contract outranks the PRD.
 - Optimus contract: `docs/plugin-contract.md` at Optimus `main`.
 
 ## Context
 
-- Feature branch: `feature/equip-agents/main`, from `origin/main` at `9e7996e`. Worktree: `.claude/worktrees/feature-equip-agents`.
+- Feature branch: `feature/equip-agents/main`, from `origin/main` at `9e7996e`, merged forward to `0865565`. Worktree: `.claude/worktrees/feature-equip-agents`.
 - Slice plan: [`plan.md`](plan.md). At completion it is retained at `docs/stories/equip-agents/plan.md`.
 - Builds on the `plugin/` package and the Optimus pin that [domain hooks](../../docs/stories/domain-hooks/story.md) leaves on `main`. **No slice starts before the domain-hooks PR merges**, because both features would edit the pin in `pyproject.toml` and the package. The first slice branches from `main` after that merge.
 - This feature edits neither `docs/PRD.md` nor the primer. A needed change goes to the project planner in a `For the project planner:` comment.
@@ -19,18 +19,19 @@ Optimus `main` (`fdd970f`, 28 December 2026) does **not** run agent execution. `
 
 Consequence for this feature:
 
-- The plugin side (description, equipment, observation) is built and tested offline against Optimus's types and fixtures.
-- Acceptance criteria 3 to 7 run against a live ComfyUI and need Optimus's agent runtime. They cannot pass until it lands, so the feature PR waits for that runtime. The dependency is recorded for the project planner on the first slice issue.
+- The plugin side (description, equipment, observation) is built and tested offline against Optimus's types and fixtures. Optimus's pin moves to its current `main` when slice 2 needs the execution and equipment types.
+- Acceptance criteria 3 to 7 run against a live ComfyUI and need Optimus's agent runtime. They cannot pass until it lands, so slice 3 stays marked blocked and no stand-in substitutes for it. Optimus is not held. The project planner (28 December 2026) keeps the dependency on the first slice issue and the lead is told of the block.
 
 ## Scope
 
 Everything in the story, split by whether Optimus's runtime is needed:
 
-- **Offline, buildable now:** `observe` and the `run` measurement declarations (criterion 2), the description's agent execution and per-role equipment (criteria 1, 7 and 8), the MCP connection configuration, the role instructions and the `COMFYUI_URL` re-attribution.
+- **Offline, buildable now:** `observe` and the `run` measurement declarations (criterion 2), the description's agent execution and per-role equipment (criteria 1, 7 and 8), the MCP connection configuration, the role instructions and the `COMFYUI_URL` re-attribution, and registering the plugin on the `clo.platforms` entry point (roadmap, feature 2).
 - **Live, waits for Optimus's runtime:** criteria 3 to 6, and the live check of criterion 7 against the pinned server.
 
 ## Settled decisions
 
+- **Baseline is gone.** Domain hooks retires the adapter, import CLI, conversion code, scaffold probe and entry point (`main` at `0865565`). `comfy_opt.core.objective_metrics` no longer exists, so image measures use Pillow (or what the plugin already depends on), justified under A2, and nothing is ported from the baseline.
 - **Port, don't carry.** From the retired `plugin-cutover` branch (`feature/plugin-cutover/main`, a source to port from, never a base): the `run` measurement declarations and `observe` answers, narrowed to what the executor's report and the output files support. Not carried: the evidence reader, the render loop, derived seeds and sampling, failure classification from the plugin's own runs, plugin-side cancel and serialized submission, and the observer client.
 - **`observe` reads Optimus's `ObservationRequest`.** The report comes from the request, the images from the files the report names under the output directory. It answers once per applicable subject, treats zero and false as values, gives a reason for an answer it cannot take, and asks for no measurement when no question is asked (B1 to B3, B6).
 - **Stop instructions name the job.** The pinned server's `queue` `cancel` interrupts whatever runs when no job is named, so the executor's instruction to stop a job names the job (primer, from `plugin-cutover` slice 4).
@@ -45,8 +46,8 @@ Everything in the story, split by whether Optimus's runtime is needed:
 
 - Validation follows the primer: `make check-fast` and only the tests an assignment names. Offline tests use no network, ComfyUI or MCP. Live criteria carry the `smoke` marker and the primer's smoke policy.
 - Reuse what Optimus supplies: its interface types and fixtures. Declare nothing in a shape of our own.
-- Documents that describe the code as built (`architecture.md`, `model.md`) keep describing the baseline until the replacement feature merges. This feature adds no prose to them.
-- The baseline adapter stays in place and the entry point stays unchanged. Moving the entry point belongs to the replacement feature.
+- Documents that describe the retired code (`architecture.md`, `model.md`) carry a note to that effect until feature 3 rewrites them. This feature adds no prose to them.
+- Registering the plugin on `clo.platforms` belongs to this feature (roadmap, feature 2), in slice 2.
 - Credentials never enter a record the plugin writes (F4).
 
 ## Acceptance criteria
