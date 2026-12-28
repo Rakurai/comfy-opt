@@ -13,9 +13,12 @@ from clo.models.plugin import (
     AnswerValue,
     ExecutionResult,
     Measurement,
+    Settings,
     SubjectScope,
 )
 from PIL import Image
+
+from comfy_opt.plugin import image_measures
 
 
 class Unavailable(Exception):  # noqa: N818 - a signal carrying the reason, not an error
@@ -84,6 +87,7 @@ class MeasurementSpec:
     answer_type: AnswerType
     of_execution: Callable[[ExecutionResult], AnswerValue] | None = None
     of_file: Callable[[OutputFile], AnswerValue] | None = None
+    settings: Settings = field(default_factory=dict)
 
     def description(self) -> Measurement:
         return Measurement(measurement_id=self.measurement_id, label=self.label)
@@ -128,6 +132,49 @@ CATALOG: tuple[MeasurementSpec, ...] = (
         "output",
         "text",
         of_file=_sha256,
+    ),
+)
+
+def _image_measure(
+    measurement_id: str, label: str, compute: Callable[[Image.Image], float]
+) -> MeasurementSpec:
+    def of_file(file: OutputFile) -> float:
+        try:
+            return image_measures.finite(measurement_id, compute(file.decode()))
+        except image_measures.NotFinite as error:
+            raise Unavailable(str(error)) from error
+
+    return MeasurementSpec(
+        measurement_id,
+        label,
+        "output",
+        "float",
+        of_file=of_file,
+        settings={"metrics": image_measures.METRICS_VERSION},
+    )
+
+
+CATALOG = CATALOG + (
+    _image_measure(
+        "sharpness", "Variance of the 4-neighbour Laplacian of luminance", image_measures.sharpness
+    ),
+    _image_measure(
+        "luminance_mean", "Mean luminance in [0, 1]", image_measures.luminance_mean
+    ),
+    _image_measure(
+        "luminance_spread",
+        "Standard deviation of luminance in [0, 1]",
+        image_measures.luminance_spread,
+    ),
+    _image_measure(
+        "clipped_dark_fraction",
+        "Fraction of pixels with luminance exactly 0",
+        image_measures.clipped_dark_fraction,
+    ),
+    _image_measure(
+        "clipped_bright_fraction",
+        "Fraction of pixels with luminance exactly 255",
+        image_measures.clipped_bright_fraction,
     ),
 )
 

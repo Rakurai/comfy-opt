@@ -79,7 +79,7 @@ class _Run:
                 plugin=self.identity.plugin,
                 revision=self.identity.revision,
                 measurement=spec.measurement_id if spec else None,
-                settings=self._settings(subject),
+                settings={**(spec.settings if spec else {}), **self._settings(subject)},
             ),
         )
 
