@@ -1,3 +1,5 @@
+> Answered. This directive is no longer a source of requirements.
+
 # Draft directive for Optimus • Agent-driven domain work
 
 **Revised after Optimus and Trellis review.** This design requires amendments to Optimus R1, O4, P1 and the plugin and caller contracts. It also affects S4 reference execution and N2 usage reporting. The proposals below await engineer approval and evidence from a joint feasibility check. Keep affected integration work on hold.

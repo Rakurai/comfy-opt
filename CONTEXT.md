@@ -4,16 +4,16 @@ Domain vocabulary for the intended ComfyUI plugin. The running adapter still use
 
 ## Optimus terms
 
-Used as Optimus defines them, never redefined here: try, change, optimization, candidate, surface, rubric, question, observation, availability, summary, target condition, sample, output, attempt, Check, repair, abandon, halt, evidence reference, proposer, builder, evaluator, caller. Optimus's evaluator is a role. comfy-opt has none.
+Optimus defines branch, iteration, change, try, exploration, run, sample, output, rubric, question, observation, summary, condition, Check and repair. One iteration is one attempted change. A directed change and an exploration try each have a card. An iteration can have several runs.
 
 ## Language
 
 **Plugin**:
-The domain package that equips agents with ComfyUI skills, instructions and permitted MCP capabilities for work commissioned by Optimus.
+The domain package that equips agents with ComfyUI skills, instructions and configured MCP tools for work commissioned by Optimus.
 _Avoid_: adapter, platform adapter (the retired API).
 
 **Workflow**:
-`workflow.json` at the project root, in ComfyUI API format. The artifact under study and, by default, its only editable file.
+`workflow.json` at the project root, in ComfyUI API format. The artifact under study and, by default, the only file the builder edits.
 _Avoid_: template, graph (as a file name).
 
 **UI workflow**:
@@ -28,41 +28,37 @@ A workflow parameter that controls a source of randomness. Its value can come fr
 **Experiment control**:
 An instruction specifying what must remain fixed or may vary across samples of a candidate.
 
-**Verification status**:
-The extent to which independent evidence corroborates the submitted configuration, job and outputs. A completed job can have incomplete verification.
-
 **Locked parameter**:
 A setting held constant for a particular comparison. The experiment can lock an otherwise editable parameter.
 
 **Executor**:
-The independent agent that conducts authorized renders and gathers evidence for the assigned revision.
+The agent that runs the assigned workflow and reports how many of the requested samples it realized, their settings, files and failures. Its report is the run record.
 
 **Sample**:
 One render of a candidate under the assigned controls. A sample can yield several outputs and need not be an independent draw.
 _Avoid_: replica, batch, generation, individual.
 
 **Output**:
-One image saved by a `SaveImage` node in one sample, keyed by node id and output index.
+One image file produced by a sample, named relative to the run’s output directory.
 _Avoid_: image, when the identity matters.
 
 **Project image**:
 A file in the project, such as `input/photo.png`, that an image-loader node's `image` input names. The executor uploads it when the workflow runs.
 
-**Dedupe group**:
-Outputs of one execution with the same `sha256`. The observer analyzes a group once per question and each output keeps its own answer.
+**Answer source**:
+A `run` question asks for a measurement from the run report or its files. A `vlm` question asks for judgment about one output.
 
 **Measurement**:
-What answers a rubric question: a `run` source from verified execution facts, or a `vlm` source from the observer. The plugin takes no measurement the rubric did not ask for.
+A deterministic answer that the plugin’s `observe` hook produces for a requested subject in either execution mode.
 
 **Observer**:
-The model-backed image reader behind `vlm` questions. It sees one image and its questions and nothing else. Optimus runs it in isolation as a measurement instrument.
-_Avoid_: analyst, critic, judge.
+The agent that answers the judgment questions for one image.
 
 **Execution evidence**:
-What one execution leaves in the location Optimus assigned: a status record, observation records, ComfyUI logs and each output with its digest and dimensions.
+The run report and the files produced at the assigned output destination. A failed sample can have settings and an error with no files.
 
 **Failure fact**:
-What the plugin reports about a failed execution, classified as candidate or infrastructure. Optimus decides what to do about it.
+The cause of a candidate or infrastructure failure, with the affected sample or output when known. Optimus decides what to do next.
 
 **Live ComfyUI**:
 A running ComfyUI reachable over HTTP at `COMFYUI_URL`. The operator owns the process.
@@ -72,13 +68,6 @@ Artokun's `comfyui-mcp` server, through which agents perform all live ComfyUI op
 
 ## Relationships
 
-- An execution concerns one revision of a **Workflow**. Each **Sample** can have zero or more **Outputs**.
-- The **Observer** answers `vlm` questions for one **Output** at a time. The plugin answers `run` questions from facts it already holds.
-- The rubric, its summaries and the target conditions live in the project and in Optimus, not in comfy-opt.
-
-## Disambiguation rules
-
-- "candidate" is Optimus's term for a proposed revision. A sample is never a candidate.
-- "evaluator" is Optimus's role. The model that reads images is the **Observer**.
-- Bare "validate" is banned unless qualified: Optimus's Check or a schema parse (`model_validate` at load).
-- Goal, goal axis, output check, results manifest, seed replica, batch, comparable output, analyst skipped, evaluator identity, feedback and plugin evaluator belong to the retired design and are not used.
+- An iteration’s **Workflow** stays the same across additional runs. Each run has its own **Samples** and **Outputs**.
+- The **Executor** reports settings and files even when no questions were asked.
+- The **Observer** judges an image. The evaluator interprets the intervention and its results. Optimus owns summaries and goal assessment.

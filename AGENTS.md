@@ -1,16 +1,14 @@
 # Project guidance
 
-comfy-opt is the Optimus domain plugin for ComfyUI image workflows: a project holds one `workflow.json`, and comfy-opt supplies the ComfyUI expertise for the loop Optimus governs. Read `docs/PRD.md` for the intended product and `CONTEXT.md` for the vocabulary before editing docs or code. The adapter and standalone conversion CLI describe the current implementation. For the intended first change from a UI export, follow V1 in the PRD.
+comfy-opt is the Optimus domain plugin for ComfyUI image workflows: each iteration that produces a workflow has one editable `workflow.json`, and comfy-opt supplies the ComfyUI expertise for the loop Optimus governs. Read `docs/PRD.md` for the intended product and `CONTEXT.md` for the vocabulary before editing docs or code. The adapter and standalone conversion CLI describe the current implementation. For the intended first change from a UI export, follow V1 in the PRD.
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
-At assignment start, apply published and local-only entries in `docs/agents/overrides/accepted/` for the role, skills and standards in use. Supervisors consult `docs/agents/overrides/proposed/` for their role before dispatch.
-
 ## Document owners
 
-- `docs/PRD.md` owns the intended product: purpose, users, requirements, contracts with Optimus. It is a target-state document, outranked by Optimus's own product requirements and plugin contract.
-- `docs/architecture.md` owns the engineering structure of the code as built. It is rewritten at the cutover.
-- `docs/model.md` owns the computational semantics of the code as built (seeds, run evidence, scoring). It is rewritten at the cutover.
+- `docs/PRD.md` owns the intended product: purpose, users, requirements, contracts with Optimus. It is a target-state document, outranked by Optimus's product requirements, caller contract and plugin contract.
+- `docs/architecture.md` owns the engineering structure of the code as built. Update it when the adapter is replaced.
+- `docs/model.md` owns the computational semantics of the code as built (seeds, run evidence, scoring). Update it when the adapter is replaced.
 - `docs/primer-comfyui-mcp.md` owns upstream facts about the `comfyui-mcp` server: the tool surface, the facade's tool mapping and verified behavior. It records no comfy-opt decisions.
 - `CONTEXT.md` owns the glossary of terms. Use its canonical terms.
 - `docs/operator-proof.md` owns the operator walkthrough from an empty directory to a second change.
