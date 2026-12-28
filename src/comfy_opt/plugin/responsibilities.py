@@ -8,10 +8,13 @@ runtime, Optimus or the upstream tools leave undone.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from typing import Literal, get_args
 
 from clo.models.plugin import Equipment, Role, ToolConnection
 from pydantic import BaseModel, ConfigDict, field_validator
+
+from comfy_opt.core.policy import FreezeEntry
 
 Kind = Literal["skill", "connection", "guidance"]
 Provider = Literal["optimus", "agent_runtime", "upstream_tools"]
@@ -126,6 +129,119 @@ RESPONSIBILITIES: tuple[Responsibility, ...] = (
 )
 
 
+def _section(role: Role, subject: str, provider: Provider, gap: str, text: str) -> Responsibility:
+    return Responsibility(
+        role=role, kind="guidance", subject=subject, provider=provider, gap=gap, text=text
+    )
+
+
+_FROZEN_GAP = (
+    "Which inputs are frozen is this project's configuration; neither Optimus's role prompts nor "
+    "the upstream skills know it."
+)
+_FROZEN_TEXT = "Never change an input listed as frozen below; leave its value as it is."
+
+GUIDANCE: tuple[Responsibility, ...] = (
+    _section(
+        "builder",
+        "ui-export-conversion",
+        "upstream_tools",
+        "The upstream skills describe the UI and API formats but not this project's rule that a "
+        "supplied UI export is converted inline, nor what to report from the conversion.",
+        "When the project holds a UI export, convert it inline with `get_workflow` action "
+        "`strip`. Report the conversion diagnostic by node and input.",
+    ),
+    _section(
+        "builder",
+        "edit-and-validate",
+        "upstream_tools",
+        "The tool descriptions list the actions but not the order this loop needs: inspect node "
+        "definitions, edit the API graph, then validate before handing it back.",
+        "Edit the API graph with `create_workflow`: read node definitions with `node_info`, "
+        "change the graph with `modify`, and confirm it with `validate` before you finish. Check "
+        "that each model you name is installed with `list_local_models`.",
+    ),
+    _section(
+        "builder",
+        "image-upload",
+        "upstream_tools",
+        "`upload_image` places a file on the server, but nothing tells the agent to upload once, "
+        "to avoid name clashes across projects, or to wire the returned name into every loader.",
+        "Upload each supplied image once with `upload_image`, under a name that includes the "
+        "source filename and is distinct across projects. Write the name the server returns in "
+        "every loader that uses the image.",
+    ),
+    _section("builder", "frozen-inputs", "optimus", _FROZEN_GAP, _FROZEN_TEXT),
+    _section(
+        "executor",
+        "run-samples",
+        "upstream_tools",
+        "The tools enqueue one graph at a time; the sample count, one graph per sample and the "
+        "report of what ran are this project's rules.",
+        "Run one graph per sample with `enqueue_workflow`. Report the requested and realized "
+        "samples, each sample's settings and output files, and every failure with its cause.",
+    ),
+    _section(
+        "executor",
+        "restore-lost-image",
+        "upstream_tools",
+        "ComfyUI can lose an uploaded image; the tools do not know where this project recorded "
+        "the source.",
+        "If ComfyUI no longer has a supplied image, upload it again under the same name from its "
+        "recorded path. If the source is missing too, fail with the file and the path.",
+    ),
+    _section(
+        "executor",
+        "vary-randomness",
+        "upstream_tools",
+        "Which randomness a sample may vary, and what to do with a locked source shared by two "
+        "inputs, are this project's controls and not in the tool descriptions.",
+        "Vary only the randomness the controls allow. If a locked source feeds two randomness "
+        "inputs, trace it, leave it fixed and report why.",
+    ),
+    _section(
+        "executor",
+        "stop-a-job",
+        "upstream_tools",
+        "The pinned server's `queue` action `cancel` interrupts whatever is running unless it is "
+        "given a job.",
+        "When you stop a job, name it with its `prompt_id`; without one, cancel interrupts "
+        "whatever is running.",
+    ),
+    _section("executor", "frozen-inputs", "optimus", _FROZEN_GAP, _FROZEN_TEXT),
+    _section(
+        "proposer",
+        "comfyui-context",
+        "optimus",
+        "Optimus's proposer prompt is domain-neutral; it does not say where a ComfyUI result "
+        "varies or what a change depends on.",
+        "A result varies with the seed and sampler settings, prompts, model and LoRA choice, and "
+        "resolution. Say which of these a change targets, and name any model the change needs "
+        "installed.",
+    ),
+    _section(
+        "evaluator",
+        "comfyui-context",
+        "optimus",
+        "Optimus's evaluator prompt is domain-neutral; it does not say how to relate an edit to "
+        "the prescription or how samples differ.",
+        "Compare the edit actually made with the change prescribed. Allow for variation between "
+        "samples of the same workflow, and say so when an answer is missing instead of guessing.",
+    ),
+    _section(
+        "observer",
+        "rating-anchors",
+        "optimus",
+        "Optimus does not define what a rating between 0.00 and 1.00 means for how strongly an "
+        "image shows a described feature.",
+        "Rate presence on a 0.00 to 1.00 ratio: 0.00 absent, 0.25 weak, 0.50 partial, 0.75 "
+        "strong, 1.00 full.",
+    ),
+)
+
+RESPONSIBILITIES = RESPONSIBILITIES + GUIDANCE
+
+
 def responsibilities_for(role: Role) -> tuple[Responsibility, ...]:
     return tuple(record for record in RESPONSIBILITIES if record.role == role)
 
@@ -159,3 +275,12 @@ def equipment() -> dict[Role, Equipment]:
         )
         for role in get_args(Role)
     }
+
+
+def guidance_text(role: Role, frozen: Sequence[FreezeEntry]) -> str:
+    """The role's recorded sections, with the configured frozen inputs listed after theirs."""
+    sections = [r.text for r in responsibilities_for(role) if r.kind == "guidance"]
+    if frozen and role in ("builder", "executor"):
+        listed = "\n".join(f"- node {entry.node_id}, input {entry.key}" for entry in frozen)
+        sections.append(f"Frozen inputs:\n{listed}")
+    return "\n\n".join(sections)
