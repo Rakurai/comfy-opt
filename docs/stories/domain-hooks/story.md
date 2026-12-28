@@ -2,30 +2,22 @@
 
 ## Outcome
 
-The deterministic part of the comfy-opt plugin works on its own. Given a ComfyUI project and Optimus's plugin interface types, comfy-opt describes its domain and settings, reports every local objection to a candidate in one round, and answers a rubric's `run` questions from the evidence an execution left behind. Nothing in this feature renders, calls ComfyUI or the MCP server, or reads an image with a model. Execution is the executor agent's work and belongs to a later feature.
+The first slice completes this feature. Optimus can use comfy-opt’s domain description and settings to describe a ComfyUI project, and the builder can correct a candidate from a single round of local Check objections.
 
 ## Behavior
 
-- The description publishes the artifact, editable surface, supplied inputs, required environment, typed domain settings with bounds and defaults, and the supported `run` measurements (H1, W3, B3). A caller can render a form from it alone. An unknown settings key is refused by name.
-- Check compares frozen inputs with the parent tree, requires referenced project images under `input/` to be files and rejects unreadable workflows and UI exports in place of `workflow.json`. It reports all objections together, names the file, node, input and correction, and makes no live query (K1, W1).
-- `run` questions are answered once per subject of the question's scope with availability, provenance and zero as a value. An empty rubric yields one record per output with its identity, digest, dimensions and decode status and no computed answer (B1, B2, B3, B6).
-- Evidence references resolve against the evidence layout, and a failed reference reports exactly one of missing, unreadable, unsupported or mismatched (X6).
-- No credential from a configured model or endpoint appears in any record the plugin writes (F4).
+The description identifies the API workflow and editable surface, optional supplied images and UI export, environment, sampling capabilities, settings, controls and available questions. The declarations follow the [Optimus plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) for agent execution. The settings schema supplies types, defaults and bounds and identifies invalid fields.
+
+Check compares frozen inputs with the basis of the change, including a starting API workflow when present. It identifies unreadable workflows and UI exports in place of `workflow.json`. It reports all local objections together with useful values and corrections.
 
 ## Acceptance criteria
 
-1. The PRD's acceptance statements for H1, W1, W3, K1, B1 to B3, B6 and F4 hold, tested offline against fixtures with no network.
-2. Optimus's published fixtures for these hooks pass against the plugin's responses.
-3. Verification is standalone: the hooks are exercised directly against Optimus's interface types and fixtures. Loading into `clo` and integration are not claimed and wait for the agreed agent-execution contract. No placeholder `execute`, compatibility shim or temporary execution mechanism exists to satisfy the interface.
-4. Each retained responsibility names the capability of Optimus, the agent runtime or upstream tools that does not already provide it. Anything those supply is not reimplemented.
-5. The code from the retired `plugin-cutover` feature that implements these behaviors is ported only where it meets the PRD. Nothing that drives ComfyUI is ported.
+1. The description exposes the API workflow surface, environment and form declarations through Optimus’s current types. Both inputs are optional. `images` accepts multiple files as an ordered list without a destination. `ui_export` accepts one JSON file with a destination naming the file itself, such as `ui-export/workflow.json`.
+2. The settings schema describes frozen inputs and supported bounds. An invalid value or unknown key yields a correction naming the field.
+3. A change to two frozen inputs in a starting workflow produces both objections in one round. Each names the file, node, input, value and correction where applicable.
+4. An unreadable workflow gives its cause. A UI export in the artifact position prompts the operator to supply it as an input to the first change. A valid first workflow needs no parent workflow.
+5. The description and Check work offline using Optimus’s published types. A loader can name an image in ComfyUI without a local copy. ComfyUI reports missing images at submission.
 
 ## Scope boundaries
 
-- Execution, skills and permission declarations for agents, the verification check and the observer are outside this feature.
-- Loading into `clo` waits for Optimus's agent-execution contract.
-- Role guidance content waits for Optimus's first comparison (E1).
-
-## Open questions
-
-None that block the first slice. The PRD's agreements with Optimus still needed do not change these behaviors.
+This feature covers description, settings and local Check. Agent equipment, rendering, integration with the running CLI and observation are separate work. Later measurement work uses the executor’s report and the output files it names.
