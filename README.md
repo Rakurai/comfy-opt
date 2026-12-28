@@ -1,5 +1,7 @@
 # comfy-opt
 
+> This document describes retired code: the baseline adapter was removed from the repository, and a later documents feature rewrites it.
+
 comfy-opt gives [Optimus](https://github.com/Rakurai/optimus) (`clo`) the ComfyUI knowledge to create, change and measure image workflows. You describe a change in words. A builder edits one `workflow.json`, ComfyUI renders it, and a visual analyst can score the images against your goal. Each try is a Git commit that holds the edit and its evidence.
 
 ## Requirements

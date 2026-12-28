@@ -1,5 +1,7 @@
 # Architecture
 
+> This document describes retired code: the baseline adapter was removed from the repository, and a later documents feature rewrites it.
+
 This describes the adapter as built. The product requirements describe the intended agent-driven replacement.
 
 ## Relationship to optimus
