@@ -52,8 +52,8 @@ _GUIDANCE: dict[Role, tuple[str, ...]] = {
         "definition of each node with `create_workflow` action `node_info` before you use it, "
         "choose models from `list_local_models`, and use `create_workflow` actions `modify` "
         "and `validate` to edit and validate the graph.",
-        "Convert a UI export inline with `get_workflow` action `strip` and report any "
-        "conversion warning by node and input.",
+        "For a supplied `ui_export`, pass its graph inline to `get_workflow` with action "
+        "`strip` and format `api`. Report conversion warnings by node and input.",
         "Upload each supplied image the workflow needs once with `upload_image`, under a name "
         "that includes the source filename and is distinct across projects. Write the name the "
         "server returns in every loader that uses the image.",
@@ -62,8 +62,8 @@ _GUIDANCE: dict[Role, tuple[str, ...]] = {
         _FROZEN,
     ),
     "executor": (
-        "Submit one graph per sample with `enqueue_workflow`, which uses seeds exactly as "
-        "supplied. For each later sample, including additional runs, vary unfrozen seeds and "
+        "Run `count` samples starting at `first_sample_index`. Submit one graph per sample "
+        "with `enqueue_workflow`. For each index above 1, vary unfrozen seeds and "
         "keep other inputs fixed. When you stop a job, pass its `prompt_id`, or cancel "
         "interrupts whatever is running.",
         "Retrieve each sample's output files with `get_image` into the output directory you were "
