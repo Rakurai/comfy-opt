@@ -250,18 +250,26 @@ def responsibilities_for(role: Role) -> tuple[Responsibility, ...]:
 
 
 def _comfyui_url() -> str:
-    """Return the configured ComfyUI URL, refusing one that carries credentials.
+    """Return the configured ComfyUI URL, refusing one that carries credentials or cannot be parsed.
 
     Optimus records connection settings, so userinfo in the URL would be recorded in the clear.
     The error names the variable only and is built outside any ``except`` block, so neither
     the URL nor a parse error is chained into it.
     """
     url = os.environ.get(COMFYUI_URL, DEFAULT_COMFYUI_URL)
+    unparseable = False
+    has_credentials = False
     try:
         parts = urlsplit(url)
         has_credentials = parts.username is not None or parts.password is not None
     except ValueError:
-        has_credentials = False
+        unparseable = True
+    if unparseable:
+        raise ComfyOptError(
+            code="comfyui_url_unparseable",
+            message=f"{COMFYUI_URL} is not a valid URL; correct it.",
+            details={"variable": COMFYUI_URL},
+        )
     if has_credentials:
         raise ComfyOptError(
             code="comfyui_url_has_credentials",

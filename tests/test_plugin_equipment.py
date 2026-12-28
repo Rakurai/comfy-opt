@@ -271,3 +271,47 @@ def test_guidance_builds_no_connection_so_a_credential_url_does_not_refuse_it(
     context = GuidanceContext(project_dir=tmp_path, settings={}, operation="change")
 
     assert make_plugin().guidance("builder", context).strip()
+
+
+UNPARSEABLE_URLS = [
+    "http://u:p@[::1/x",
+    "http://u:p@[host",
+    "http://[::1/x",
+    "http://[host",
+]
+UNPARSEABLE_SECRET_PARTS = ["u:p", "::1", "host", "[", "p@"]
+
+
+@pytest.mark.parametrize("url", UNPARSEABLE_URLS)
+def test_describe_refuses_a_comfyui_url_that_cannot_be_parsed(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = _refusal(url, monkeypatch)
+
+    assert error.code == "comfyui_url_unparseable"
+    assert "COMFYUI_URL" in error.message
+    assert error.details == {"variable": "COMFYUI_URL"}
+    assert error.__cause__ is None
+    assert error.__context__ is None
+
+
+@pytest.mark.parametrize("url", UNPARSEABLE_URLS)
+def test_the_unparseable_refusal_repeats_nothing_of_the_value_anywhere(
+    url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        error = _refusal(url, monkeypatch)
+
+    surfaces = [str(error), repr(error), error.message, str(error.to_wire()), caplog.text]
+    for surface in surfaces:
+        for part in [url, *UNPARSEABLE_SECRET_PARTS]:
+            assert part not in surface, (part, surface)
+
+
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_a_bracketed_ipv6_comfyui_url_is_still_passed_through(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COMFYUI_URL", "http://[::1]:8188")
+
+    assert _env(role)["COMFYUI_URL"] == "http://[::1]:8188"
