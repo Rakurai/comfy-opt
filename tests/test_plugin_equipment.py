@@ -8,10 +8,12 @@ server honours it.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
 
+from comfy_opt.core.errors import ComfyOptError
 from tests.support.plugin import SURFACE, make_plugin
 
 ROLES = ["proposer", "builder", "evaluator", "executor", "observer"]
@@ -204,3 +206,68 @@ def test_every_tool_with_actions_is_bounded_by_an_action_rule(role: str) -> None
 def test_no_role_is_equipped_with_a_skill_directory(role: str) -> None:
     """Skills are read through the server, so they always match the pinned release."""
     assert make_plugin().describe().equipment[role].skills == []
+
+
+CREDENTIAL_URLS = [
+    "http://operator:hunter2-secret@render-box:9000",
+    "http://operator@render-box:9000",
+    "http://:hunter2-secret@render-box:9000",
+    "https://operator:hunter2-secret@render-box:9000/api?x=1",
+]
+SECRET_PARTS = ["hunter2-secret", "operator", "render-box"]
+
+
+def _refusal(url: str, monkeypatch: pytest.MonkeyPatch) -> ComfyOptError:
+    monkeypatch.setenv("COMFYUI_URL", url)
+    with pytest.raises(ComfyOptError) as refused:
+        make_plugin().describe()
+    return refused.value
+
+
+@pytest.mark.parametrize("url", CREDENTIAL_URLS)
+def test_describe_refuses_a_comfyui_url_that_carries_credentials(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Optimus records connection settings, so a credential in the URL would be recorded in the
+    clear. The plugin refuses; it does not strip, which would send requests the operator did not
+    intend to be unauthenticated. The refusal is a `ComfyOptError`, as for other failures the
+    plugin reports with a code, and it reaches the caller of `describe` by being raised."""
+    error = _refusal(url, monkeypatch)
+
+    assert error.code == "comfyui_url_has_credentials"
+    assert "COMFYUI_URL" in error.message
+    assert "remove" in error.message.lower()
+    assert "credential" in error.message.lower()
+
+
+@pytest.mark.parametrize("url", CREDENTIAL_URLS)
+def test_the_refusal_repeats_neither_the_url_nor_its_parts_anywhere(
+    url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG):
+        error = _refusal(url, monkeypatch)
+
+    surfaces = [str(error), repr(error), error.message, str(error.to_wire()), caplog.text]
+    for surface in surfaces:
+        for part in [url, *SECRET_PARTS]:
+            assert part not in surface, (part, surface)
+
+
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_a_comfyui_url_without_userinfo_is_still_passed_through(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COMFYUI_URL", "https://render-box.example:9000/base?x=a@b")
+
+    assert _env(role)["COMFYUI_URL"] == "https://render-box.example:9000/base?x=a@b"
+
+
+def test_guidance_builds_no_connection_so_a_credential_url_does_not_refuse_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    from clo.models.plugin import GuidanceContext
+
+    monkeypatch.setenv("COMFYUI_URL", CREDENTIAL_URLS[0])
+    context = GuidanceContext(project_dir=tmp_path, settings={}, operation="change")
+
+    assert make_plugin().guidance("builder", context).strip()

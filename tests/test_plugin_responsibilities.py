@@ -1,6 +1,6 @@
 """Equip-agents slice 2, R4 and R7: each retained responsibility records the gap it fills.
 
-A responsibility is one skill, one connection or one guidance section a role receives. The
+A responsibility is one connection or one guidance section a role receives. The
 records are the single source `describe` and `guidance` derive from, so an entry with no
 recorded gap cannot be declared.
 """
@@ -32,7 +32,7 @@ def test_every_responsibility_names_a_provider_and_the_gap_it_leaves() -> None:
     assert _records()
     for record in _records():
         assert record.role in ROLES
-        assert record.kind in {"skill", "connection", "guidance"}
+        assert record.kind in {"connection", "guidance"}
         assert record.provider in PROVIDERS, record
         assert record.gap.strip(), record
         assert record.subject.strip(), record
@@ -45,25 +45,23 @@ def test_each_record_is_one_distinct_responsibility() -> None:
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_every_skill_and_connection_a_role_is_equipped_with_has_a_record(role: str) -> None:
+def test_every_connection_a_role_is_equipped_with_has_a_record(role: str) -> None:
     equipment = make_plugin().describe().equipment[role]
     recorded = {
         (record.kind, record.subject) for record in _records() if record.role == role
     }
 
-    assert {("skill", skill) for skill in equipment.skills} <= recorded
+    assert equipment.skills == []
     assert {("connection", item.server) for item in equipment.connections} <= recorded
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_every_recorded_skill_and_connection_is_equipped(role: str) -> None:
+def test_every_recorded_connection_is_equipped(role: str) -> None:
     equipment = make_plugin().describe().equipment[role]
-    equipped = {("skill", skill) for skill in equipment.skills} | {
-        ("connection", item.server) for item in equipment.connections
-    }
+    equipped = {("connection", item.server) for item in equipment.connections}
 
     for record in _records():
-        if record.role == role and record.kind in {"skill", "connection"}:
+        if record.role == role and record.kind == "connection":
             assert (record.kind, record.subject) in equipped, record
 
 
