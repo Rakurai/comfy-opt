@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>comfy-opt · Project roadmap</title>
+<link rel="stylesheet" href="roadmap-assets/roadmap.css">
+<script src="roadmap-assets/roadmap.js" defer></script>
+</head>
+<body>
+<main class="roadmap" data-scale="project">
+
+<header class="snapshot">
+  <p class="project">Project roadmap</p>
+  <h1>comfy-opt</h1>
+  <dl>
+    <div><dt>Reconciled</dt><dd><time datetime="2026-12-28">28 Dec 2026</time></dd></div>
+  </dl>
+</header>
+
+<section class="outcome" id="outcome">
+  <h2>Project outcome</h2>
+  <p class="goal">An operator directs changes to a ComfyUI image workflow, or delegates a sequence of experiments, and Optimus's agents build, check, render and judge each one. comfy-opt equips those agents with ComfyUI skills, instructions and configured MCP tools. Agents operate ComfyUI only through Artokun's MCP server. The <a href="../docs/PRD.md">product requirements</a> describe the target state.</p>
+  <p>The change is a replacement with no dual support. The earlier adapter, which drove ComfyUI through a Python facade, is gone, and no earlier record, layout or adapter format is read afterward. Nothing uses comfy-opt yet, so <code>main</code> has no loadable plugin until feature 2 registers it.</p>
+</section>
+
+<section class="route" id="route">
+  <h2>Route toward the outcome</h2>
+  <ol>
+
+    <li class="slice" id="s-equip-agents" data-state="active">
+      <h3>Equip the agents</h3>
+      <p>Optimus loads the plugin in agent execution. The builder, executor, proposer, evaluator and observer have the skills, instructions and MCP connections for their assignments, and <code>observe</code> answers <code>run</code> questions from the executor's report. The plugin registers on the entry point.</p>
+      <p class="why">Slice 1, observing the run, has merged (#253, PR #258). Slice 2 declares agent execution and the per-role equipment, and registers the plugin (#259). Slice 3, the live proof against ComfyUI, waits for Optimus's agent runtime.</p>
+      <aside>
+        <p class="requires"><a href="#s-domain-hooks">Domain hooks</a> — builds on the plugin package it added.</p>
+        <p class="awaits"><a href="#d-runtime">Whether Optimus's runtime runs agent execution</a></p>
+        <p class="awaits"><a href="#d-comfyui-url">Where the <code>COMFYUI_URL</code> default lives</a></p>
+        <p class="links"><a href="../docs/stories/equip-agents/story.md">Story</a> · <a href="https://github.com/Rakurai/comfy-opt/issues/259">Slice issue #259</a></p>
+      </aside>
+      <details>
+        <summary>Carried in from domain hooks and the retired plugin-cutover feature</summary>
+        <p><strong>Settings.</strong> <code>PluginSettings.sample_count</code> goes unless a concrete consumer needs it, because Optimus owns the sample count.</p>
+        <p><strong>Sampling.</strong> <code>single_realization</code> is reconsidered when agent sampling is implemented. The executor's discretion over randomness does not imply that only one realization is possible.</p>
+        <p><strong>Questions.</strong> An empty <code>row_kinds</code> is acceptable until measurements and question templates are introduced.</p>
+        <p><strong>Maintenance.</strong> Unused error serialization (<code>ComfyOptError.to_wire</code> and <code>details</code>) and the duplicate UI-format wording are retired during related changes.</p>
+        <p><strong>From <code>feature/plugin-cutover/main</code> (never merged), still a source to port from.</strong> The <code>run</code> measurement declarations and <code>observe</code> answers are narrowed to what the executor's report and the output files support. Dropped: the plugin's render loop, derived seeds, failure classification from its own runs, plugin-side cancel and serialized submission, and the observer client. The executor renders, Optimus sets limits and runs the observer, and the host stops work. For the executor's instructions: the pinned server's <code>queue</code> tool, with no job named, <code>cancel</code> interrupts whatever runs, so an instruction to stop a job names the job. The <a href="../docs/primer-comfyui-mcp.md">primer</a> records it.</p>
+        <p><strong>Guidance content.</strong> Optimus sets product limits (X7). Feature 2 ships the guidance each role needs (D2 to D6) and the observer's anchors (B4). The draft at <code>52f04ce:docs/agent-design.md</code> is input: only content that advises survives.</p>
+      </details>
+    </li>
+
+    <li class="decision" id="d-runtime">
+      <h3>Does Optimus's <code>main</code> already run agent execution?</h3>
+      <p>Optimus's plugin contract covers agent execution. The roadmap has not confirmed that its runtime runs it.</p>
+      <ul class="options">
+        <li data-recommended><strong>Confirm against Optimus's <code>main</code> at slice 3 intake</strong> Slices 1 and 2 are independent of the runtime. <span class="then">Slice 3 and the feature PR start when it runs.</span></li>
+        <li><strong>Treat it as unavailable</strong> <span class="then">Slice 3 stays blocked, and a gap is recorded for the project planner to file against Optimus. There is no stand-in runtime.</span></li>
+      </ul>
+      <aside>
+        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — slice 3 and the feature PR.</p>
+      </aside>
+    </li>
+
+    <li class="decision" id="d-comfyui-url">
+      <h3>Where does the <code>COMFYUI_URL</code> default live?</h3>
+      <p>Optimus's description declares required environment names only, so the default <code>http://localhost:8188</code> belongs to the code that reads the variable.</p>
+      <ul class="options">
+        <li data-recommended><strong>Decide in slice 2 with the MCP configuration</strong> The slice configures the connection and so touches the variable. <span class="then">The default is carried to the reading code and the attribution is settled with the equipment.</span></li>
+        <li><strong>Defer</strong> <span class="then">The default is undocumented until the connection is configured.</span></li>
+      </ul>
+      <aside>
+        <p class="affects"><a href="#s-equip-agents">Equip the agents</a> — the equipment declaration.</p>
+      </aside>
+    </li>
+
+    <li class="slice" id="s-rewrite-documents" data-state="proposed" data-tentative>
+      <h3>Rewrite the documents</h3>
+      <p>Architecture, model, operator proof, README, standards and skills guidance describe the new code. Until then the documents that describe the retired adapter say so.</p>
+      <p class="why">Its scope depends on what feature 2 leaves in place, so it stays unlinked to a story until feature 2 completes.</p>
+      <aside>
+        <p class="requires"><a href="#s-equip-agents">Equip the agents</a></p>
+      </aside>
+    </li>
+
+  </ol>
+<details class="landed"><summary>Completed work</summary><ol>
+    <li class="slice" id="s-domain-hooks" data-state="delivered">
+      <h3>Domain hooks</h3>
+      <p class="enables">The description, settings schema and local Check work against Optimus's interface types. The baseline adapter, its import CLI, conversion code, scaffold probe, their tests and the <code>clo.platforms</code> entry point are removed. The Optimus pin moved to its project-storage contract (<code>e21d2a2</code>).</p>
+      <aside>
+        <p class="links"><a href="../docs/stories/domain-hooks/story.md">Story</a> · <a href="../docs/stories/domain-hooks/plan.md">Plan</a> · <a href="https://github.com/Rakurai/comfy-opt/pull/254">Merged PR #254</a></p>
+      </aside>
+    </li>
+</ol></details>
+</section>
+
+<section id="settled">
+  <h2>Settled direction</h2>
+  <ul>
+    <li><strong>The importer is retired</strong> with the adapter. The builder converts UI exports through MCP in the first change, with no replacement command or setup hook.</li>
+    <li><strong>No plugin-side concurrency, cancellation or progress.</strong> Optimus's Stop, deadlines and phase reporting cover them. The optional <code>cancel</code> and <code>execute_incrementally</code> hooks belong to hook execution, which comfy-opt does not declare.</li>
+    <li><strong>No source spike or feasibility check gates feature 2.</strong> Feature 2 checks the facts the equipment depends on, such as which actions the pinned server withholds under its restriction environment, against its own configuration. The primer marks them unverified until then.</li>
+    <li><strong>The Optimus pin moves</strong> only when a merged feature needs a change on Optimus's <code>main</code>.</li>
+    <li><strong>Upstream gaps</strong> in Artokun's server are recorded in the primer. Nothing is filed upstream without a new decision.</li>
+  </ul>
+</section>
+
+<section id="later">
+  <h2>Later work and work not planned</h2>
+  <ul>
+    <li><strong>Layout pass (later).</strong> A separate step that arranges the UI copy of a workflow, possibly using an earlier UI graph as a placement reference. It changes placement only. ComfyUI gives an opened workflow a fresh layout, so this is low priority and starts when an operator's need names it.</li>
+    <li><strong>Not planned: further graph checks.</strong> Unsupported graph constructs on a real import, video when a suitable workflow exists, and more checks as failures warrant. Reopen when an operator's failure or need names it.</li>
+    <li><strong>Not planned: tuning observer answers.</strong> Performance work beyond the anchors, after use shows what the observer's answers are worth.</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>

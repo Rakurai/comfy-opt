@@ -4,6 +4,8 @@ comfy-opt is the Optimus domain plugin for ComfyUI image workflows: each iterati
 
 Read `docs/agents/workflow.md` for repository choices and validation sources. Read `docs/CODE_STANDARDS.md` and `docs/TEST_STANDARDS.md` for design, implementation, and review; read `docs/DOC_STANDARDS.md` before prose edits. Use these committed documents as the project's operative standards.
 
+At assignment start, apply published and local-only entries in `docs/agents/overrides/accepted/` for the role, skills and standards in use. Supervisors consult `docs/agents/overrides/proposed/` for their role before dispatch.
+
 ## Document owners
 
 - `docs/PRD.md` owns the intended product: purpose, users, requirements, contracts with Optimus. It is a target-state document, outranked by Optimus's product requirements, caller contract and plugin contract.
@@ -13,7 +15,7 @@ Read `docs/agents/workflow.md` for repository choices and validation sources. Re
 - `CONTEXT.md` owns the glossary of terms. Use its canonical terms.
 - `docs/operator-proof.md` owns the operator walkthrough from an empty directory to a second change.
 - `docs/adr/` records consequential decisions and rationale. Operative rules live in their owning documents; superseded decisions are history.
-- `docs/roadmap.md` owns the project roadmap: candidate and active features, and open items that span features.
+- `plans/roadmap.html` owns the project roadmap: candidate and active features, and open decisions that span features. Its presentation assets live in `plans/roadmap-assets/` and are not rewritten for routine planning changes.
 - `docs/stories/<slug>/story.md` owns the feature's outcome, behavior and acceptance criteria. It outlives the feature unless the PRD supersedes it, in which case it is retired with its plan.
 - `plans/<feature>/spec.md` owns the feature's approved implementation requirements and changes to established behavior.
 - `plans/<feature>/plan.md` owns the feature's route through slices and spikes. Tentative later work is planning context.
@@ -33,7 +35,7 @@ Outcomes and tests provide evidence, not authority to redefine requirements. The
 
 ## Planning surfaces and authorization
 
-This project does not use Jira, Confluence or Groundwork. The roadmap, feature stories and feature plans are local Markdown files; slices and issues live on GitHub. Sprint planning and review skills need Jira and Confluence and do not apply. Where a poc skill names Jira, Confluence, HTML plans or Groundwork, follow the choices in `docs/agents/workflow.md` instead.
+This project does not use Jira, Confluence or Groundwork. The roadmap is repository HTML; feature stories and feature plans are local Markdown files; slices and issues live on GitHub. Sprint planning and review skills need Jira and Confluence and do not apply. Where a poc skill names Jira, Confluence or Groundwork, follow the choices in `docs/agents/workflow.md` instead.
 
 When a capability change alters which coding or testing conventions apply, use `poc:standards-compilation` to reassess the affected guidance. If the skill is unavailable, return the evidence and affected standards to the engineer. Editing the standards requires engineer authorization for that correction.
 
