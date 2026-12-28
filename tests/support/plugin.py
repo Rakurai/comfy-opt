@@ -1,8 +1,4 @@
-"""Helpers for tests that call the domain plugin's hooks directly.
-
-The design baseline imports modules that do not exist yet, so each such import carries a scoped
-`import-not-found` ignore. The task that creates the module removes its ignore.
-"""
+"""Helpers for tests that call the domain plugin's hooks directly."""
 
 from __future__ import annotations
 
@@ -13,7 +9,7 @@ from typing import Any
 
 from clo.models.plugin import CheckContext
 
-from tests.support.ui import FIXTURES
+FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 
 def make_plugin() -> Any:

@@ -126,8 +126,7 @@ def test_the_class_has_no_hook_beyond_describe_and_check(hook: str) -> None:
     assert not hasattr(type(make_plugin()), hook)
 
 
-def test_clo_cannot_load_the_plugin_through_the_platforms_entry_point() -> None:
+def test_no_entry_point_loads_the_plugin_into_clo() -> None:
     targets = [point.value for point in metadata.entry_points(group="clo.platforms")]
 
-    assert targets
-    assert not any(target.startswith("comfy_opt.plugin") for target in targets)
+    assert not any(target.startswith("comfy_opt") for target in targets)

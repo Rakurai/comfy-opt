@@ -9,7 +9,6 @@ from importlib import metadata
 from clo.models.plugin import (
     CheckContext,
     DomainDescription,
-    EnvironmentDeclaration,
     Identity,
     InputDeclaration,
     Objection,
@@ -40,33 +39,31 @@ class ComfyOptPlugin:
     def describe(self) -> DomainDescription:
         return DomainDescription(
             identity=Identity(plugin=PACKAGE, revision=_revision()),
+            artifact="workflow.json",
             surface=["workflow.json"],
             inputs=[
                 InputDeclaration(
                     name="images",
-                    kind="directory",
-                    destination="input",
+                    kind="file",
+                    multiple=True,
                     media_types=IMAGE_MEDIA_TYPES,
                     required=False,
                 ),
                 InputDeclaration(
                     name="ui_export",
                     kind="file",
-                    destination="ui-export",
+                    destination="ui-export/workflow.json",
                     media_types=["application/json"],
                     required=False,
                 ),
             ],
-            environment=[
-                EnvironmentDeclaration(
-                    name=COMFYUI_URL, required=False, hooks=["execute"], secret=False
-                )
-            ],
-            configuration=[PluginSettings.model_json_schema()],
+            environment=[COMFYUI_URL],
+            configuration=PluginSettings.model_json_schema(),
             row_kinds=[],
             measurements=[],
-            execution_controls=[],
+            execution_controls={},
             sampling="single_realization",
+            execution="agent",
         )
 
     def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:

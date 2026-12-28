@@ -11,8 +11,13 @@ from typing import Any
 
 import pytest
 
-from tests.support.plugin import check_context, edit_workflow, make_plugin, workflow_project
-from tests.support.ui import FIXTURES
+from tests.support.plugin import (
+    FIXTURES,
+    check_context,
+    edit_workflow,
+    make_plugin,
+    workflow_project,
+)
 
 FROZEN_SEED: dict[str, Any] = {"frozen": [{"node_id": "3", "key": "seed"}]}
 SEED = "156680208700286"
@@ -109,15 +114,19 @@ def test_invalid_settings_are_an_objection_naming_the_key(tmp_path: Path) -> Non
     assert "frozenn" in found.message
 
 
-def test_every_objection_arrives_in_one_round(tmp_path: Path) -> None:
+def test_two_changed_frozen_inputs_arrive_in_one_round(tmp_path: Path) -> None:
     candidate, parent = trees(tmp_path)
-    edit_workflow(candidate, lambda w: w["3"]["inputs"].update(seed=7))
+    edit_workflow(candidate, lambda w: w["3"]["inputs"].update(seed=7, steps=1))
 
-    found = objections(candidate, parent, frozen=[{"node_id": "3", "key": "seed"}], extra=1)
+    found = objections(
+        candidate,
+        parent,
+        frozen=[{"node_id": "3", "key": "seed"}, {"node_id": "3", "key": "steps"}],
+    )
 
     assert len(found) == 2
     assert any("seed" in objection.message for objection in found)
-    assert any("extra" in objection.message for objection in found)
+    assert any("steps" in objection.message for objection in found)
 
 
 def test_invalid_settings_and_an_unreadable_workflow_arrive_together(tmp_path: Path) -> None:
