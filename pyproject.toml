@@ -5,33 +5,21 @@ build-backend = "hatchling.build"
 [project]
 name = "comfy-opt"
 version = "0.1.0"
-description = "Optimus platform adapter and workflow-shape CLI for ComfyUI workflows"
+description = "Optimus domain plugin for ComfyUI image workflows"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "clo",
-    "typer>=0.16",
     "pydantic>=2.7",
-    "mcp>=1.24,<2",
-    "pyyaml>=6",
-    "pillow>=10.3",
-    "httpx>=0.27",
 ]
 
-[project.scripts]
-comfy-opt = "comfy_opt.cli:app"
-
-[project.entry-points."clo.platforms"]
-comfy-opt = "comfy_opt.adapter:ComfyOptPlatformAdapter"
-
 [tool.uv.sources]
-clo = { git = "https://github.com/Rakurai/optimus.git", rev = "666e3740e7837db736f581357873a98c4ecc7fde" }
+clo = { git = "https://github.com/Rakurai/optimus.git", rev = "e21d2a28b52185e791a65cbde4c060b4a8bfb729" }
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "ruff>=0.4",
     "mypy>=1.10",
-    "types-pyyaml",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -39,10 +27,7 @@ packages = ["src/comfy_opt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers -m 'not smoke'"
-markers = [
-    "smoke: needs a live ComfyUI or real models; run only on the engineer's authorization",
-]
+addopts = "--strict-markers"
 
 [tool.ruff]
 target-version = "py312"
