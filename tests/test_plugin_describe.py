@@ -1,4 +1,5 @@
-"""S2-R2, S2-R5: the plugin describes the domain well enough to render a request form."""
+"""Equip-agents slice 3, R4 and R8 (with slice 2, R2 and R5): the plugin describes the domain
+well enough to render a request form."""
 
 from __future__ import annotations
 
@@ -58,8 +59,8 @@ def test_the_workflow_is_the_artifact_and_the_plugin_declares_agent_execution() 
     assert description.execution == "agent"
 
 
-def test_comfyui_url_is_a_declared_environment_name() -> None:
-    assert make_plugin().describe().environment == ["COMFYUI_URL"]
+def test_no_environment_variable_is_declared_because_comfyui_url_has_a_default() -> None:
+    assert make_plugin().describe().environment == []
 
 
 def test_sampling_is_seeded_because_the_executor_can_draw_more_samples() -> None:
@@ -73,20 +74,11 @@ def test_configuration_publishes_one_schema_a_form_can_render() -> None:
     schema = make_plugin().describe().configuration
 
     assert schema["additionalProperties"] is False
-    assert set(schema["properties"]) == {"frozen", "sample_count"}
-    count = schema["properties"]["sample_count"]
-    assert count["type"] == "integer"
-    assert count["minimum"] >= 1
-    assert count["minimum"] <= count["default"] <= count["maximum"]
+    assert set(schema["properties"]) == {"frozen"}
 
 
-def test_settings_default_to_no_frozen_inputs_and_the_published_sample_count() -> None:
-    schema = make_plugin().describe().configuration
-
-    settings = PluginSettings()
-
-    assert settings.frozen == ()
-    assert settings.sample_count == schema["properties"]["sample_count"]["default"]
+def test_settings_default_to_no_frozen_inputs() -> None:
+    assert PluginSettings().frozen == ()
 
 
 def test_frozen_inputs_are_node_and_key_pairs() -> None:
@@ -103,14 +95,14 @@ def test_an_unknown_key_is_refused_by_name(key: str) -> None:
     assert [error["loc"] for error in refused.value.errors()] == [(key,)]
 
 
-def test_a_sample_count_outside_the_published_bounds_is_refused_by_name() -> None:
-    schema = make_plugin().describe().configuration
-    above = schema["properties"]["sample_count"]["maximum"] + 1
+def test_sample_count_is_no_longer_a_setting_because_optimus_owns_it() -> None:
+    """A value the removed field would have accepted is refused as an unknown key."""
+    with pytest.raises(ValidationError) as refused:
+        PluginSettings.model_validate({"sample_count": 2})
 
-    for value in (0, above):
-        with pytest.raises(ValidationError) as refused:
-            PluginSettings.model_validate({"sample_count": value})
-        assert [error["loc"] for error in refused.value.errors()] == [("sample_count",)]
+    assert [(error["type"], error["loc"]) for error in refused.value.errors()] == [
+        ("extra_forbidden", ("sample_count",))
+    ]
 
 
 @pytest.mark.parametrize("hook", ABSENT_HOOKS)

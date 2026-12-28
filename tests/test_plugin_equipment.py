@@ -1,39 +1,38 @@
-"""Equip-agents slice 2, R1 to R3 and R7: the equipment `describe` declares for each role.
+"""Equip-agents slice 3, R3, R5 and R6: the equipment `describe` declares for each role.
 
-The pinned server's tool surface comes from `fixtures/comfyui_mcp/surface-1.3.0.json`, read from the
-published package's source, not from the plugin's own constants.
+The pinned server's tool surface (`SURFACE`) comes from `fixtures/comfyui_mcp/surface-1.3.0.json`,
+read from the published package's source, not from the plugin's own constants. Each role's allow
+list is written out here as the assignment needs it; `test_plugin_server_smoke.py` checks the
+server honours it.
 """
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.support.plugin import make_plugin
+from tests.support.plugin import SURFACE, make_plugin
 
-SURFACE: dict[str, Any] = json.loads(
-    (Path(__file__).parent / "fixtures/comfyui_mcp/surface-1.3.0.json").read_text()
-)
 ROLES = ["proposer", "builder", "evaluator", "executor", "observer"]
-ALLOWED_PAIRS = {
+SERVER_ROLES = ["builder", "executor"]
+SKILL_PAIRS = {"list_packs:skill_list", "list_packs:skill_read"}
+SHARED_PAIRS = {
     "create_workflow:node_info",
-    "create_workflow:modify",
     "create_workflow:validate",
     "get_workflow:strip",
     "list_local_models:list",
     "upload_image:image",
-    "enqueue_workflow:enqueue",
     "queue:status",
     "queue:list",
-    "queue:cancel",
     "get_history:list",
     "get_image:get",
     "get_system_stats:stats",
+} | SKILL_PAIRS
+ALLOWED_PAIRS = {
+    "builder": SHARED_PAIRS | {"create_workflow:modify"},
+    "executor": SHARED_PAIRS | {"enqueue_workflow:enqueue", "queue:cancel"},
 }
-ALLOWED_TOOLS = {pair.split(":")[0] for pair in ALLOWED_PAIRS}
 
 
 def _connection(role: str) -> Any:
@@ -42,7 +41,7 @@ def _connection(role: str) -> Any:
     return connections[0]
 
 
-def _env(role: str = "executor") -> dict[str, str]:
+def _env(role: str) -> dict[str, str]:
     env = _connection(role).settings["env"]
     assert isinstance(env, dict)
     return env
@@ -52,11 +51,19 @@ def _names(value: str) -> list[str]:
     return [item.strip() for item in value.split(",")]
 
 
+def _pairs(role: str) -> set[str]:
+    return set(_names(_env(role)["COMFYUI_MCP_TOOL_ACTION_ALLOW"]))
+
+
+def _tools(role: str) -> set[str]:
+    return set(_names(_env(role)["COMFYUI_MCP_TOOL_ALLOW"]))
+
+
 def test_every_role_has_equipment() -> None:
     assert set(make_plugin().describe().equipment) == set(ROLES)
 
 
-@pytest.mark.parametrize("role", ["builder", "executor"])
+@pytest.mark.parametrize("role", SERVER_ROLES)
 def test_the_builder_and_executor_connect_to_the_comfyui_server_pinned_to_a_release(
     role: str,
 ) -> None:
@@ -71,26 +78,60 @@ def test_the_other_roles_have_no_server_connection(role: str) -> None:
     assert make_plugin().describe().equipment[role].connections == []
 
 
-def test_both_connections_carry_the_same_environment() -> None:
-    assert _connection("builder").settings == _connection("executor").settings
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_the_settings_are_a_complete_mcp_server_configuration_for_the_pinned_release(
+    role: str,
+) -> None:
+    """Optimus passes `settings` through unchanged, so it must start the server by itself."""
+    settings = _connection(role).settings
+
+    assert set(settings) == {"command", "args", "env"}
+    assert settings["command"] == "npx"
+    assert settings["args"] == ["-y", _connection(role).reference]
 
 
-def test_comfyui_url_defaults_to_the_local_instance(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_the_server_cannot_install_its_panel_or_update_itself(role: str) -> None:
+    """Either would replace the pinned release or change the ComfyUI install."""
+    env = _env(role)
+
+    assert env["COMFYUI_MCP_PANEL_AUTOINSTALL"] == "0"
+    assert env["COMFYUI_MCP_AUTOUPDATE"] == "0"
+
+
+def test_the_two_connections_differ_only_in_what_each_role_may_do() -> None:
+    allow = {"COMFYUI_MCP_TOOL_ALLOW", "COMFYUI_MCP_TOOL_ACTION_ALLOW"}
+    builder, executor = _connection("builder").settings, _connection("executor").settings
+
+    assert {k: v for k, v in _env("builder").items() if k not in allow} == {
+        k: v for k, v in _env("executor").items() if k not in allow
+    }
+    assert builder["command"] == executor["command"]
+    assert builder["args"] == executor["args"]
+    assert _pairs("builder") != _pairs("executor")
+
+
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_comfyui_url_defaults_to_the_local_instance(
+    role: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("COMFYUI_URL", raising=False)
 
-    assert _env()["COMFYUI_URL"] == "http://localhost:8188"
+    assert _env(role)["COMFYUI_URL"] == "http://localhost:8188"
 
 
+@pytest.mark.parametrize("role", SERVER_ROLES)
 def test_comfyui_url_is_read_from_the_process_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    role: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMFYUI_URL", "http://render-box:9000")
 
-    assert _env()["COMFYUI_URL"] == "http://render-box:9000"
+    assert _env(role)["COMFYUI_URL"] == "http://render-box:9000"
 
 
+@pytest.mark.parametrize("role", SERVER_ROLES)
 def test_the_connection_forwards_no_credential_from_the_process_environment(
-    monkeypatch: pytest.MonkeyPatch,
+    role: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMFYUI_API_KEY", "key-should-not-travel")
     monkeypatch.setenv("CIVITAI_API_TOKEN", "token-should-not-travel")
@@ -98,30 +139,47 @@ def test_the_connection_forwards_no_credential_from_the_process_environment(
     description = make_plugin().describe().model_dump_json()
 
     assert "should-not-travel" not in description
-    assert "COMFYUI_API_KEY" not in _env()
+    assert "COMFYUI_API_KEY" not in _env(role)
 
 
-def test_the_server_bounds_its_tools_to_the_allowed_ones() -> None:
-    assert set(_names(_env()["COMFYUI_MCP_TOOL_ALLOW"])) == ALLOWED_TOOLS
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_each_role_is_bounded_to_the_actions_its_assignment_needs(role: str) -> None:
+    assert _pairs(role) == ALLOWED_PAIRS[role]
+    assert _tools(role) == {pair.split(":")[0] for pair in ALLOWED_PAIRS[role]}
 
 
-def test_the_server_bounds_its_actions_to_the_allowed_pairs() -> None:
-    assert set(_names(_env()["COMFYUI_MCP_TOOL_ACTION_ALLOW"])) == ALLOWED_PAIRS
+def test_the_builder_can_not_enqueue_or_cancel() -> None:
+    assert "enqueue_workflow" not in _tools("builder")
+    assert "enqueue_workflow:enqueue" not in _pairs("builder")
+    assert "queue:cancel" not in _pairs("builder")
 
 
-def test_every_allowed_tool_and_action_exists_in_the_pinned_server() -> None:
+def test_the_executor_can_not_modify_a_workflow() -> None:
+    assert "create_workflow:modify" not in _pairs("executor")
+
+
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_both_roles_may_list_and_read_the_servers_skills_and_nothing_else_of_list_packs(
+    role: str,
+) -> None:
+    assert {p for p in _pairs(role) if p.startswith("list_packs:")} == SKILL_PAIRS
+
+
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_every_allowed_tool_and_action_exists_in_the_pinned_server(role: str) -> None:
     """A misspelled pair is a server that refuses to start or a capability silently withheld."""
-    for pair in _names(_env()["COMFYUI_MCP_TOOL_ACTION_ALLOW"]):
+    for pair in _pairs(role):
         tool, action = pair.split(":")
         assert action in SURFACE["actions"][tool], pair
-    for tool in _names(_env()["COMFYUI_MCP_TOOL_ALLOW"]):
+    for tool in _tools(role):
         assert tool in SURFACE["actions"], tool
 
 
-def test_the_restriction_names_exact_values_the_server_accepts() -> None:
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_the_restriction_names_exact_values_the_server_accepts(role: str) -> None:
     """The pinned server refuses to start on a wildcard, an empty value or an unknown preset;
     a preset would also withhold the tools the roles need."""
-    env = _env()
+    env = _env(role)
 
     assert "COMFYUI_MCP_TOOL_PRESET" not in env
     for name in ("COMFYUI_MCP_TOOL_ALLOW", "COMFYUI_MCP_TOOL_ACTION_ALLOW"):
@@ -129,37 +187,20 @@ def test_the_restriction_names_exact_values_the_server_accepts() -> None:
         assert all(items) and not any("*" in item for item in items)
 
 
-def test_the_unequipped_operations_stay_withheld() -> None:
-    env = _env()
-    tools = set(_names(env["COMFYUI_MCP_TOOL_ALLOW"]))
-    pairs = set(_names(env["COMFYUI_MCP_TOOL_ACTION_ALLOW"]))
-
-    assert tools.isdisjoint(SURFACE["never_equipped_tools"])
-    assert pairs.isdisjoint(SURFACE["never_equipped_actions"])
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_the_unequipped_operations_stay_withheld(role: str) -> None:
+    assert _tools(role).isdisjoint(SURFACE["never_equipped_tools"])
+    assert _pairs(role).isdisjoint(SURFACE["never_equipped_actions"])
 
 
-def test_every_tool_with_actions_is_bounded_by_an_action_rule() -> None:
+@pytest.mark.parametrize("role", SERVER_ROLES)
+def test_every_tool_with_actions_is_bounded_by_an_action_rule(role: str) -> None:
     """The action rule governs only calls that carry an action, so each allowed tool must list
     at least one pair; a tool left out of the action list is unusable, not unrestricted."""
-    pairs = {pair.split(":")[0] for pair in _names(_env()["COMFYUI_MCP_TOOL_ACTION_ALLOW"])}
-
-    assert pairs == set(_names(_env()["COMFYUI_MCP_TOOL_ALLOW"]))
+    assert {pair.split(":")[0] for pair in _pairs(role)} == _tools(role)
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_equipped_skills_are_upstream_skills_that_serve_the_equipped_operations(
-    role: str,
-) -> None:
-    skills = make_plugin().describe().equipment[role].skills
-
-    assert len(skills) == len(set(skills))
-    for skill in skills:
-        plugin, _, name = skill.partition(":")
-        assert plugin == "comfy", skill
-        assert name in SURFACE["published_skills"], skill
-        assert name not in SURFACE["skills_directing_unequipped_work"], skill
-
-
-@pytest.mark.parametrize("role", ["builder", "executor"])
-def test_the_roles_that_use_the_server_get_its_core_skill(role: str) -> None:
-    assert "comfy:comfyui-core" in make_plugin().describe().equipment[role].skills
+def test_no_role_is_equipped_with_a_skill_directory(role: str) -> None:
+    """Skills are read through the server, so they always match the pinned release."""
+    assert make_plugin().describe().equipment[role].skills == []

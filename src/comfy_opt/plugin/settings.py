@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from comfy_opt.core.policy import FreezeEntry
-
-MIN_SAMPLE_COUNT = 1
-MAX_SAMPLE_COUNT = 8
 
 
 class PluginSettings(BaseModel):
@@ -16,4 +13,3 @@ class PluginSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     frozen: tuple[FreezeEntry, ...] = ()
-    sample_count: int = Field(default=1, ge=MIN_SAMPLE_COUNT, le=MAX_SAMPLE_COUNT)
