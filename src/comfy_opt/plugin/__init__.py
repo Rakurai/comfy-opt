@@ -12,9 +12,13 @@ from clo.models.plugin import (
     Identity,
     InputDeclaration,
     Objection,
+    Observation,
+    ObservationRequest,
 )
 
+from comfy_opt.plugin.catalog import describe_measurements
 from comfy_opt.plugin.check import check_candidate
+from comfy_opt.plugin.observe import observe_run
 from comfy_opt.plugin.settings import PluginSettings
 
 PACKAGE = "comfy-opt"
@@ -60,11 +64,14 @@ class ComfyOptPlugin:
             environment=[COMFYUI_URL],
             configuration=PluginSettings.model_json_schema(),
             row_kinds=[],
-            measurements=[],
+            measurements=describe_measurements(),
             execution_controls={},
             sampling="single_realization",
             execution="agent",
         )
+
+    def observe(self, request: ObservationRequest) -> Sequence[Observation]:
+        return observe_run(request, self.describe().identity)
 
     def check(self, diff: str, context: CheckContext) -> Sequence[Objection]:
         return check_candidate(context)
