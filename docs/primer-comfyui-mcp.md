@@ -1,26 +1,21 @@
-# Primer: the `comfyui-mcp` server
+# Artokun’s comfyui-mcp server
 
-This is a reference for the upstream server the facade drives, covering the adapter's tools and capabilities relevant to direct agent use. It records upstream facts, not comfy-opt decisions. The facts hold for the release the facade pins. Anything marked **unverified** was read from the server's source and has not been exercised against a live run.
+The plugin configures comfyui-mcp@1.3.0. This reference describes the upstream server. Each role has a subset of its tools. Unverified items come from reading upstream source.
 
-The server's tool surface changed incompatibly between releases: tools were folded into action-parameterized ones, and a retired name returns an error naming its replacement, so a stale facade fails loudly. A facade change, not a constant change, moves the facade across such a change. The `comfy` Claude Code plugin ignores any pin and runs the latest server, so a plugin session is not evidence of what the pinned release does.
+## Tool mapping
 
-## Tool mapping for the facade
+| Need | Current |
+| --- | --- |
+| Submit an API workflow | `enqueue_workflow` with `action:"enqueue"` |
+| Node catalog entry | `create_workflow` with `action:"node_info"` |
+| One job's state | `queue` with `action:"status"` |
+| Run history and outputs | `get_history` with `action:"list"` |
+| Reachability | `get_system_stats` with `action:"stats"` |
+| Installed models | `list_local_models` with `action:"list"` |
+| Upload a reference image | `upload_image` with `action:"image"` |
+| Fetch an output file | `get_image` with `action:"get"` and a `save_dir` |
 
-The facade is the only code that names these. The middle column is the retired name; the right column is the pinned surface.
-
-| Need | Retired name | Current |
-| --- | --- | --- |
-| Submit an API workflow | `enqueue_workflow` | `enqueue_workflow` with `action:"enqueue"` |
-| Node catalog entry | `get_node_info` | `create_workflow` with `action:"node_info"` |
-| One job's state | `get_job_status` | `queue` with `action:"status"` |
-| Run history and outputs | `get_history` | `get_history` with `action:"list"` |
-| Runtime logs | `get_logs` | `get_system_stats` with `action:"logs"` |
-| Reachability | `get_system_stats` | `get_system_stats` with `action:"stats"` |
-| Installed models | `list_local_models` | `list_local_models` with `action:"list"` |
-| Upload a reference image | `upload_image` | `upload_image` with `action:"image"` |
-| Fetch an output file | `get_image` | `get_image` with `action:"get"` and a `save_dir` |
-
-## Capabilities outside the adapter allowlist
+## Additional capabilities
 
 **UI conversion.** `get_workflow` with `action:"strip"`, an inline `graph` and `format:"api"` converts a UI export without a library write or render. For UI input the first text block summarizes the conversion and reports warnings. The second contains the API graph as JSON. A successful call can still report a lost connection or a substituted value. The same action accepts `graph`, `path` or `filename`. In the pinned source, `toolActionAllowed` matches only the tool name and action. The action allowlist cannot require inline data or restrict path prefixes. An inline example does not establish filesystem isolation.
 
@@ -69,5 +64,3 @@ The consolidated tools mix read and write actions under one name, so a client-si
 The two allow lists act on different calls. `COMFYUI_MCP_TOOL_ACTION_ALLOW` is checked only for a call whose arguments carry an `action`; once it is set, such a call to any tool must match a listed pair exactly, and a refusal is a tool error whose text is `Action "<tool>:<action>" is withheld by COMFYUI_MCP_TOOL_ACTION_ALLOW.`. A call with no `action` is governed by the tool-level variables alone, so `restart_comfyui`, `install_custom_node` and the other action-free tools stay reachable unless `COMFYUI_MCP_TOOL_ALLOW` bounds the surface; when it is set, a tool not named is never registered. A variable that is set but empty, a malformed pair or an unknown preset makes the server refuse to start. Compact mode's `call_tool` is a second path to every tool. These tools change the machine or leave it and must never be exposed to agents: `restart_comfyui`, `install_custom_node`, `install_comfyui`, `node_pack`, `download_model`, `workspace`, `runpod`, `train_*`, `apply_manifest`, `comfy_cli`, `upload_image` with `action:"output"` (sends bytes off the machine), and `list_local_models` with `action:"remove"`.
 
 Source check of release 1.3.0 (npm package, `dist/tools/tool-surface-filter.js` and each tool's `action` enumeration): `COMFYUI_MCP_TOOL_ALLOW` bounds the registered tools to the exact names given, and a call carrying an `action` must then match a `COMFYUI_MCP_TOOL_ACTION_ALLOW` pair, so a tool or action not listed is unreachable. The filter wraps the registrar the compact `call_tool` catalog is built from, so that path is bounded by the same policy. The action enumerations include destructive members (`queue` `clear`, `list_local_models` `remove`, `upload_image` `output`) that the pairs omit.
-
-Verified against release 1.3.0 with no ComfyUI (28 December 2026): started with each role's allow lists from the plugin's connection settings, the server offered exactly that role's tools plus `list_tools`, `describe_tool` and `call_tool`, refused every omitted real action with `Action "<tool>:<action>" is withheld by COMFYUI_MCP_TOOL_ACTION_ALLOW.`, and returned an error, not a result, for the omitted operation tried through `call_tool` (the check asserts only the error, so it does not show the allow-list refusal as the cause). `list_packs` with `skill_list` and `skill_read` served `comfyui-core`, `troubleshooting` and `model-compatibility`. comfy-opt pins 1.3.0 although 1.3.1 was the latest release on 27 December 2026; the source check above was made on 1.3.0. The check ran `tests/test_plugin_server_smoke.py` under the `smoke` marker. It fetches the package over the network, which the smoke boundary in the workflow primer does not name. Allowed operations against a live ComfyUI remain unexercised here.

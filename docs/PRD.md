@@ -1,8 +1,8 @@
 # comfy-opt product requirements
 
-This document describes the intended product. [Architecture](architecture.md) and [model](model.md) describe the running adapter. **Essential** requirements protect what the operator can accomplish. **Contract** requirements describe behavior that Optimus and callers rely on.
+This document describes the intended product. [Architecture](architecture.md) describes the plugin. **Essential** requirements protect what the operator can accomplish. **Contract** requirements describe behavior that Optimus and callers rely on.
 
-The [Optimus PRD](https://github.com/Rakurai/optimus/blob/main/docs/PRD.md) governs the process. Its [plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) and [caller contract](https://github.com/Rakurai/optimus/blob/main/docs/caller-contract.md) own the exchanges and their exact names and shapes. The [observation request](https://github.com/Rakurai/optimus/blob/main/docs/fixtures/plugin/observation-request.json) and [iteration with an additional run](https://github.com/Rakurai/optimus/blob/main/docs/fixtures/caller/iteration-more.json) illustrate both sides of one run.
+The [Optimus PRD](../../optimus/docs/PRD.md) governs the process. Its [plugin contract](../../optimus/docs/plugin-contract.md) and [caller contract](../../optimus/docs/caller-contract.md) own the exchanges and their exact names and shapes. The [observation request](../../optimus/docs/fixtures/plugin/observation-request.json) and [iteration with an additional run](../../optimus/docs/fixtures/caller/iteration-more.json) illustrate both sides of one run.
 
 ## Purpose
 
@@ -74,7 +74,7 @@ Follow linked inputs to their sources and account for shared controls. When a re
 
 **X5 · Essential · Run an earlier iteration.** The operator can generate more images for a recorded iteration while another workflow is current. The executor renders that iteration without a new edit or repair. Even a failed or stopped additional run leaves the iteration’s original outcome, assessment and branch selection intact.
 
-**X6 · Contract · Run report.** The executor’s report is the record of what ran. The request supplies the requested count. The executor reports the realized count, each sample’s settings and files, and any failures with their cause and affected sample or output. The files produced at the assigned destination are the outputs. Name them relative to that directory. Optimus makes the local directory and editable workflow available to callers directly. Each execution attempt has its own output destination.
+**X6 · Contract · Run report.** The executor’s report is the record of what ran. The request supplies the requested count. The executor reports each sample once as it completes, including settings, files and any failure with its cause. Optimus derives the realized count from these reports. The executor can report an overall sampling limitation. There is no second report. The files produced at the assigned destination are the outputs. Name them relative to that directory. Optimus makes the local directory and editable workflow available to callers directly. Each execution attempt has its own output destination.
 
 **X7 · Essential · Bounded work.** Optimus sets model-turn and time limits, including retries, execution and observation. Report the limit reached. When the operator stops work, Optimus stops commissioning work and retains the phase and available results.
 

@@ -17,14 +17,13 @@ dependencies = [
 comfy-opt = "comfy_opt.plugin:ComfyOptPlugin"
 
 [tool.uv.sources]
-clo = { git = "https://github.com/Rakurai/optimus.git", rev = "b89afe8f7405dd0c1fde7a7790b46cb599a5a764" }
+clo = { path = "../optimus", editable = true }
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "ruff>=0.4",
     "mypy>=1.10",
-    "mcp>=2",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -32,10 +31,7 @@ packages = ["src/comfy_opt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers -m 'not smoke'"
-markers = [
-    "smoke: needs the network or a live service (the pinned MCP server, ComfyUI); run once per merge and logged on the PR",
-]
+addopts = "--strict-markers"
 
 [tool.ruff]
 target-version = "py312"
