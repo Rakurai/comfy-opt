@@ -11,8 +11,11 @@ from pathlib import Path
 from clo.models.plugin import (
     AnswerType,
     AnswerValue,
+    Bounds,
     ExecutionResult,
     Measurement,
+    Parameter,
+    RowKind,
     Settings,
     SubjectScope,
 )
@@ -91,6 +94,17 @@ class MeasurementSpec:
 
     def description(self) -> Measurement:
         return Measurement(measurement_id=self.measurement_id, label=self.label)
+
+    def row_kind(self) -> RowKind:
+        """The `run` question template that asks for this measurement."""
+        return RowKind(
+            kind_id=f"measure_{self.measurement_id}",
+            label=self.label,
+            answer_type=self.answer_type,
+            source="run",
+            subject_scope=self.scope,
+            measurement=self.measurement_id,
+        )
 
 
 def _sha256(file: OutputFile) -> str:
@@ -183,3 +197,34 @@ BY_ID = {spec.measurement_id: spec for spec in CATALOG}
 
 def describe_measurements() -> list[Measurement]:
     return [spec.description() for spec in CATALOG]
+
+
+def _judgment(
+    kind_id: str, label: str, answer_type: AnswerType, bounds: Bounds | None = None
+) -> RowKind:
+    return RowKind(
+        kind_id=kind_id,
+        label=label,
+        answer_type=answer_type,
+        source="vlm",
+        subject_scope="output",
+        parameters=[Parameter(name="text", type="text")],
+        bounds=bounds,
+    )
+
+
+JUDGMENT_KINDS: tuple[RowKind, ...] = (
+    _judgment("judge_yes_no", "Yes or no judgment of one output", "boolean"),
+    _judgment(
+        "judge_rating",
+        "Rating of one output from 0.0 to 1.0",
+        "float",
+        Bounds(min=0.0, max=1.0),
+    ),
+    _judgment("judge_text", "Free-text judgment of one output", "text"),
+)
+
+
+def describe_row_kinds() -> list[RowKind]:
+    """One `run` template per catalog entry, then the judgment templates."""
+    return [spec.row_kind() for spec in CATALOG] + list(JUDGMENT_KINDS)

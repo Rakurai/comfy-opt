@@ -18,7 +18,7 @@ from clo.models.plugin import (
     Role,
 )
 
-from comfy_opt.plugin.catalog import describe_measurements
+from comfy_opt.plugin.catalog import describe_measurements, describe_row_kinds
 from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.observe import observe_run
 from comfy_opt.plugin.responsibilities import equipment, guidance_text
@@ -65,7 +65,7 @@ class ComfyOptPlugin:
             ],
             environment=[],
             configuration=PluginSettings.model_json_schema(),
-            row_kinds=[],
+            row_kinds=describe_row_kinds(),
             measurements=describe_measurements(),
             execution_controls={},
             sampling="seeded",
