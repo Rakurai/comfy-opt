@@ -13,21 +13,13 @@
 - Builds on the `plugin/` package and the Optimus pin that [domain hooks](../../docs/stories/domain-hooks/story.md) leaves on `main`. Domain hooks merged to `main` (#254, `a5c806d`); the hold is lifted, and slices branch from the feature branch, which carries that merge (merged forward 28 December 2026).
 - This feature edits neither `docs/PRD.md` nor the primer. A needed change goes to the project planner in a `For the project planner:` comment.
 
-## Optimus runtime status (confirmed at intake)
+## Optimus runtime (revised 28 December 2026)
 
-Optimus `main` (`fdd970f`, 28 December 2026) does **not** run agent execution. `execution` and `equipment` exist only as types in `src/clo/models/plugin.py`, and no runtime code reads either. Optimus's architecture document says role equipment and the common execution report "are defined in the contract types only", and its roadmap schedules the builder, executor and observer in a later milestone.
-
-Consequence for this feature:
-
-- The plugin side (description, equipment, observation) is built and tested offline against Optimus's types and fixtures. Optimus's pin moves to its current `main` when slice 2 needs the execution and equipment types.
-- Acceptance criteria 3 to 7 run against a live ComfyUI and need Optimus's agent runtime. They cannot pass until it lands, so slice 3 stays marked blocked and no stand-in substitutes for it. Optimus is not held. The project planner (28 December 2026) keeps the dependency on the first slice issue and the lead is told of the block.
+The feature no longer waits for Optimus's runtime. It is finished against Optimus's plugin contract at `b89afe8` (`docs/plugin-contract.md`), which defines plugin discovery on the `clo.plugins` entry-point group, the MCP server configuration in `ToolConnection.settings`, what `environment` lists, and `Equipment.skills` as absolute skill-directory paths. Authority: the engineer's instruction and the review at `trellis-program/reviews/2026-12-28-unblock-equip-agents/unblock-equip-agents.md`, whose comfy-opt changes the engineer approved. The story's criteria 3 to 6 move to the later feature First change in ComfyUI; criterion 7 is checked against the pinned MCP server alone, with no ComfyUI and no Optimus runtime. The earlier live-proof slice is withdrawn, and no stand-in replaces it.
 
 ## Scope
 
-Everything in the story, split by whether Optimus's runtime is needed:
-
-- **Offline, buildable now:** `observe` and the `run` measurement declarations (criterion 2), the description's agent execution and per-role equipment (criteria 1, 7 and 8), the MCP connection configuration, the role instructions and the `COMFYUI_URL` re-attribution, and registering the plugin on the `clo.platforms` entry point (roadmap, feature 2).
-- **Live, waits for Optimus's runtime:** criteria 3 to 6, and the live check of criterion 7 against the pinned server.
+Everything in the story, offline, plus criterion 7's check against the pinned MCP server and criterion 9 (a question template for every declared measurement). Slices 1 and 2 are merged; slice 3 finishes the feature.
 
 ## Settled decisions
 
@@ -55,18 +47,32 @@ Everything in the story, split by whether Optimus's runtime is needed:
 - An empty `row_kinds` is acceptable until question templates are introduced.
 - Unused error serialization (`ComfyOptError.to_wire`, `details`) and duplicate UI-format wording are retired during related changes.
 
-## Deferred
+## Deferred (superseded)
 
 - **`COMFYUI_URL` attribution and default.** Domain hooks attributes it to `execute`. Under agent execution it reaches the MCP server's environment. The re-attribution and the carrying of `http://localhost:8188` to the code that reads it happen in the equipment slice, which is the first to need it. It does not block the observation slice. Recorded in [`notes.md`](notes.md).
 
+## Slice 3 decisions (finish against the contract, engineer 28 December 2026)
+
+1. **Pin.** The Optimus pin moves to `b89afe8`. Its types differ from `e21d2a2` only by docstrings; Optimus's source at that commit has no `clo.plugins` loader, so registration is tested through the installed entry-point metadata, not an Optimus loader.
+2. **Registration.** The plugin registers on `clo.plugins`, named by its plugin ID, replacing `clo.platforms`.
+3. **Connection settings.** Each connection's `settings` is the complete MCP server configuration: `command` `npx`, `args` `["-y", "comfyui-mcp@1.3.0"]` and `env`. The env also sets `COMFYUI_MCP_PANEL_AUTOINSTALL=0` and `COMFYUI_MCP_AUTOUPDATE=0`, which otherwise let the server install its panel and update itself, defeating the pin. `reference` stays `comfyui-mcp@1.3.0`.
+4. **`environment`.** The description stops declaring `COMFYUI_URL` (it has a default); the connection code reads it and supplies `http://localhost:8188`.
+5. **Skills through the server.** `Equipment.skills` is empty. Each connection's allow list adds `list_packs` with `skill_list` and `skill_read`. Guidance tells the builder and executor which of Artokun's skills to read through the server (from the set the server serves: `comfyui-core`, `troubleshooting`, `model-compatibility`, as the review verified, chosen per role). The executor's guidance keeps the primer's fact that `enqueue_workflow` uses seeds as supplied, because the bundled skill says it randomizes them.
+6. **Per-role allow lists.** The builder's list leaves out `enqueue_workflow` and `queue` `cancel`; the executor's leaves out `create_workflow` `modify`. Each role keeps what its assignment needs; no role gains an operation outside the story's scope.
+7. **Question templates.** `row_kinds` holds one template per declared measurement, plus yes or no, bounded rating and free-text judgment templates (B1, B4). The shape follows Optimus's `RowKind` type.
+8. **Settings.** `sample_count` is removed from `PluginSettings`; Optimus owns it.
+9. **Criterion 7 check.** Each role's allow list is checked by starting `comfyui-mcp@1.3.0` with that role's configuration, with no ComfyUI: the offered tools and the refusals match the list. It needs the network to fetch the package, so it carries the `smoke` marker (the primer's smoke policy) and is run once and logged on the PR.
+
+Gaps the contract does not answer are reported on the slice issue with a `For the project planner:` marker, and work continues.
+
 ## Constraints
 
-- Validation follows the primer: `make check-fast` and only the tests an assignment names. Offline tests use no network, ComfyUI or MCP. Live criteria carry the `smoke` marker and the primer's smoke policy.
+- Validation follows the primer: `make check-fast` and only the tests an assignment names. Offline tests use no network, ComfyUI or MCP. The criterion 7 server check carries the `smoke` marker and the primer's smoke policy.
 - Reuse what Optimus supplies: its interface types and fixtures. Declare nothing in a shape of our own.
 - Documents that describe the retired code (`architecture.md`, `model.md`) carry a note to that effect until feature 3 rewrites them. This feature adds no prose to them.
-- Registering the plugin on `clo.platforms` belongs to this feature (roadmap, feature 2), in slice 2.
+- Registering the plugin on `clo.plugins` belongs to this feature (slice 3).
 - Credentials never enter a record the plugin writes (F4).
 
 ## Acceptance criteria
 
-The story's eight criteria, with this ordering note: 1, 2 and 8 and the offline part of 7 are provable without Optimus's runtime. 3 to 6 and the live part of 7 are not.
+The story's criteria 1, 2, 7, 8 and 9 (as now numbered in the story). Criteria 3 to 6 belong to First change in ComfyUI.
