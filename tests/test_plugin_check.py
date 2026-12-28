@@ -5,6 +5,8 @@ The parent and candidate trees are plain directories, as Optimus supplies them.
 
 from __future__ import annotations
 
+import errno
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -95,6 +97,17 @@ def test_a_ui_export_at_workflow_json_points_to_the_builder_not_an_import_comman
     assert "first change" in found.message
     assert "clo change" in found.message
     assert "comfy-opt import" not in found.message
+
+
+def test_missing_workflow_reports_the_read_error(tmp_path: Path) -> None:
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    parent = workflow_project(tmp_path, "parent")
+
+    [found] = objections(candidate, parent)
+
+    assert found.path == "workflow.json"
+    assert os.strerror(errno.ENOENT) in found.message
 
 
 def test_an_unreadable_workflow_is_one_objection(tmp_path: Path) -> None:

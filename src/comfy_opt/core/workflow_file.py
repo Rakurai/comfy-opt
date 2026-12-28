@@ -28,8 +28,8 @@ def parse_workflow(content: bytes) -> ApiWorkflow:
         raise invalid_workflow(
             f"is not valid json: {error.msg} at line {error.lineno} column {error.colno}"
         ) from None
-    except ValueError:
-        raise invalid_workflow("is not valid json") from None
+    except ValueError as error:
+        raise invalid_workflow(f"is not valid json: {error}") from error
     if not isinstance(document, dict):
         raise invalid_workflow("must be a json object")
     if "nodes" in document and "links" in document:
@@ -45,6 +45,6 @@ def read_workflow(project: Path) -> ApiWorkflow:
     """The graph in `project/workflow.json`."""
     try:
         content = (project / WORKFLOW_FILE).read_bytes()
-    except OSError:
-        raise invalid_workflow("cannot be read") from None
+    except OSError as error:
+        raise invalid_workflow(error.strerror or str(error)) from error
     return parse_workflow(content)

@@ -112,4 +112,3 @@ def _canonical(value: Any) -> str:
 
 def _shown(value: Any) -> str:
     return "nothing" if value is _UNSET else _canonical(value)
-
