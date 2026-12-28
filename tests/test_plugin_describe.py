@@ -16,7 +16,6 @@ from tests.support.plugin import make_plugin
 ABSENT_HOOKS = [
     "execute",
     "guidance",
-    "observe",
     "discover",
     "analyze",
     "cancel",
@@ -122,7 +121,7 @@ def test_a_sample_count_outside_the_published_bounds_is_refused_by_name() -> Non
 
 
 @pytest.mark.parametrize("hook", ABSENT_HOOKS)
-def test_the_class_has_no_hook_beyond_describe_and_check(hook: str) -> None:
+def test_the_class_lacks_the_hooks_no_feature_has_added_yet(hook: str) -> None:
     assert not hasattr(type(make_plugin()), hook)
 
 
