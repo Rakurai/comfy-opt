@@ -11,3 +11,10 @@
 
 - `plugin/measurements.py` and `plugin/observe.py` on `feature/plugin-cutover/main` are the starting point. Their image measures reused `comfy_opt.core.objective_metrics`, which domain hooks removes; slice 1 reimplements them on Pillow or an existing dependency and justifies it under A2.
 - `sample_seed` in the cutover catalog depended on derived seeds and does not survive; the executor reports each sample's settings, and `observe` reads them from the report.
+
+## Carried to slice 3 and completion (from slice 2 review)
+
+- The installed `comfy:comfyui-core` skill (plugin 0.1.0) names tools the pinned `comfyui-mcp@1.3.0` renames or withholds (`get_node_info`, `cancel_job`, `clear_queue`, `restart_comfyui`, `get_job_status`) and says `enqueue_workflow` randomizes seeds by default. Reconcile with the executor's `vary-randomness` and `stop-a-job` guidance in the live proof.
+- Optimus's pinned loader (`clo.adapters.registry.load_adapter`) reads `platform_config_schema` and `platform_policy_schema`, which a `DomainPlugin` lacks. Optimus must load a `DomainPlugin` before slice 3 can run.
+- No test asserts which capability each responsibility record names (`provider`); adding one needs a designer.
+- Stale lines for feature completion: `docs/roadmap.md` lines 35 and 41, `docs/stories/domain-hooks/plan.md` line 10, and the story scope line about the entry point (needs the lead's approval).
