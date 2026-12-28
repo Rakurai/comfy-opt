@@ -43,7 +43,11 @@ ALLOWED_TOOLS: tuple[str, ...] = tuple(dict.fromkeys(tool for tool, _ in ALLOWED
 
 
 class Responsibility(BaseModel):
-    """One skill, connection or guidance section a role receives, with the gap it fills."""
+    """One skill, connection or guidance section a role receives, with the gap it fills.
+
+    `provider` names the capability that lacks the item: the agent runtime, Optimus or the
+    upstream tools. The item is equipped or written because that capability leaves `gap` undone.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -70,12 +74,15 @@ _CORE = (
     "in general and would guess input names and wiring."
 )
 
-RESPONSIBILITIES: tuple[Responsibility, ...] = (
+# The proposer, evaluator and observer have no skill: no upstream skill serves them. Their
+# only gap is guidance on what a ComfyUI result varies with and how to rate it. The
+# `comfy:color-correction` skill needs `analyze_color`, which no role is equipped with.
+_EQUIPPED: tuple[Responsibility, ...] = (
     Responsibility(
         role="builder",
         kind="connection",
         subject=SERVER,
-        provider="upstream_tools",
+        provider="agent_runtime",
         gap=(
             "Edits need the live node definitions, installed models and workflow validation; the "
             "agent runtime has no view of the ComfyUI instance."
@@ -85,14 +92,14 @@ RESPONSIBILITIES: tuple[Responsibility, ...] = (
         role="builder",
         kind="skill",
         subject="comfy:comfyui-core",
-        provider="upstream_tools",
+        provider="agent_runtime",
         gap=_CORE,
     ),
     Responsibility(
         role="builder",
         kind="skill",
         subject="comfy:model-compatibility",
-        provider="upstream_tools",
+        provider="agent_runtime",
         gap=(
             "Which loaders, samplers, resolutions and LoRAs suit each model family; the live "
             "tools list installed models but not what combines with what."
@@ -102,7 +109,7 @@ RESPONSIBILITIES: tuple[Responsibility, ...] = (
         role="executor",
         kind="connection",
         subject=SERVER,
-        provider="upstream_tools",
+        provider="optimus",
         gap=(
             "Running a workflow means enqueueing it, following the queue and fetching outputs; "
             "Optimus does not execute workflows for an agent."
@@ -112,14 +119,14 @@ RESPONSIBILITIES: tuple[Responsibility, ...] = (
         role="executor",
         kind="skill",
         subject="comfy:comfyui-core",
-        provider="upstream_tools",
+        provider="agent_runtime",
         gap=_CORE,
     ),
     Responsibility(
         role="executor",
         kind="skill",
         subject="comfy:troubleshooting",
-        provider="upstream_tools",
+        provider="agent_runtime",
         gap=(
             "Reading a failed run's error (out of memory, missing nodes, dtype mismatches, black "
             "images) takes ComfyUI knowledge the runtime lacks; the tools report the error "
@@ -155,11 +162,10 @@ GUIDANCE: tuple[Responsibility, ...] = (
         "builder",
         "edit-and-validate",
         "upstream_tools",
-        "The tool descriptions list the actions but not the order this loop needs: inspect node "
-        "definitions, edit the API graph, then validate before handing it back.",
-        "Edit the API graph with `create_workflow`: read node definitions with `node_info`, "
-        "change the graph with `modify`, and confirm it with `validate` before you finish. Check "
-        "that each model you name is installed with `list_local_models`.",
+        "The server's own instructions describe the tools, not this project's rule that node "
+        "definitions are read before an edit and the graph is validated before it is handed back.",
+        "Before you modify the graph with `create_workflow`, read the node definitions with "
+        "`node_info`. Validate the graph before you hand it back.",
     ),
     _section(
         "builder",
@@ -239,7 +245,7 @@ GUIDANCE: tuple[Responsibility, ...] = (
     ),
 )
 
-RESPONSIBILITIES = RESPONSIBILITIES + GUIDANCE
+RESPONSIBILITIES: tuple[Responsibility, ...] = _EQUIPPED + GUIDANCE
 
 
 def responsibilities_for(role: Role) -> tuple[Responsibility, ...]:
