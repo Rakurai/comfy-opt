@@ -179,6 +179,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "ruff", specifier = ">=0.4" },
+    { name = "types-jsonschema", specifier = ">=4.26.0.20261224" },
 ]
 
 [[package]]
