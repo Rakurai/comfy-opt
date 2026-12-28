@@ -15,10 +15,11 @@
 
 ## Scope
 
-Everything in the story: `describe` and `check`. The retired `plugin-cutover` branch (`feature/plugin-cutover/main`) is a source to port from, never a base.
+Everything in the story: `describe` and `check`, and the retirement of the baseline adapter. The retired `plugin-cutover` branch (`feature/plugin-cutover/main`) is a source to port from, never a base.
 
 - **Hooks.** `describe` and `check`. No `execute`, `guidance`, `observe`, `discover`, `analyze` or `cancel`, and no placeholder for any of them.
-- **Shape.** One class, `comfy_opt.plugin.ComfyOptPlugin`, in a new `src/comfy_opt/plugin/` package beside the unchanged baseline adapter. The plugin deliberately lacks `guidance` and `observe`, so it does not yet satisfy Optimus's `DomainPlugin` Protocol, and it is not registered on the `clo.platforms` entry point, so `clo` cannot load it. Tests call the hooks directly. Feature equip-agents adds the missing hooks and the registration decision.
+- **Shape.** One class, `comfy_opt.plugin.ComfyOptPlugin`, in a new `src/comfy_opt/plugin/` package where the baseline adapter used to be. The plugin deliberately lacks `guidance` and `observe`, so it does not yet satisfy Optimus's `DomainPlugin` Protocol, and it is not registered on the `clo.platforms` entry point, so `clo` cannot load it. Tests call the hooks directly. Feature equip-agents adds the missing hooks and the registration decision.
+- **Retirement.** The new pin breaks the baseline adapter, so the adapter, its dedicated import CLI, Python conversion code, scaffold probe and their tests are removed with the `clo.platforms` entry point that loaded it (story criterion 6). What the plugin and its tests need stays: `core/errors`, `core/policy` (`FreezeEntry`), `core/workflow_file` and `core/workflow_format` (`ApiWorkflow`). `architecture.md`, `model.md`, `operator-proof.md` and the README carry a note that they describe retired code until a later documents feature rewrites them.
 - **Port, don't carry.** From the cutover branch's `plugin/` package: Check (minus its catalog queries and image check) and `settings`. Nothing that drives ComfyUI.
 
 ## Settled decisions
@@ -50,13 +51,14 @@ Everything in the story: `describe` and `check`. The retired `plugin-cutover` br
 - Validation follows the primer: `make check-fast` and only the tests an assignment names. Tests run offline, with no network and no ComfyUI or MCP.
 - Optimus's published plugin fixtures (`docs/fixtures/plugin/*.json` at `e21d2a2`) are vendored under `tests/fixtures/optimus/` with their source commit recorded. Sibling checkouts are not read from tests and not edited.
 - Reuse what Optimus supplies: its interface types and fixtures. Declare nothing in a shape of our own.
-- Documents that describe the code as built (`architecture.md`, `model.md`) keep describing the baseline until the replacement merges. This feature adds no prose to them.
+- Documents that describe the retired adapter keep their text and gain one note line. This feature rewrites no prose in them.
 - Credentials never enter a record the plugin writes (F4). This feature writes no record outside tests.
 
 ## Acceptance criteria
 
 The story's five criteria, plus:
 
-6. The Optimus pin is `e21d2a2` and the vendored fixtures name that commit. The pin move is the only dependency change from `main`.
+6. The Optimus pin is `e21d2a2` and the vendored fixtures name that commit. The pin move and the dependencies the retirement frees (`typer`, `mcp`, `pyyaml`, `pillow`, `httpx`) are the only dependency changes from `main`.
 7. Each hook is exercised with no `execute`, `guidance` or `observe` method present on the class, and the class is not importable through the `clo.platforms` entry point.
-8. Code, tests and documents this feature touches say "supplied image", not "project image".
+8. The baseline adapter, import CLI, conversion code, scaffold probe, their tests and the adapter entry point are removed. The package type-checks and the named tests run at the pin.
+9. Code, tests and documents this feature touches say "supplied image", not "project image".

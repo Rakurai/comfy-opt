@@ -17,7 +17,6 @@ from clo.models.plugin import CheckContext, Objection
 from pydantic import ValidationError
 
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.project_images import missing_project_images
 from comfy_opt.core.workflow_file import WORKFLOW_FILE, read_workflow
 from comfy_opt.core.workflow_format import ApiWorkflow
 from comfy_opt.plugin.settings import PluginSettings
@@ -27,7 +26,7 @@ _LOG = logging.getLogger(__name__)
 _UNSET = object()
 _UI_FORMAT = (
     f"{WORKFLOW_FILE} is a UI-format export, not an API-format graph. Replace it with an "
-    "API-format graph, or supply the export to the builder through `clo change`."
+    "API-format graph, or supply the export to the first change through `clo change`."
 )
 
 def check_candidate(context: CheckContext) -> list[Objection]:
@@ -47,17 +46,6 @@ def check_candidate(context: CheckContext) -> list[Objection]:
     parent = _parent_graph(context.parent_dir)
     if parent is not None:
         found.extend(_frozen_objections(parent, graph, frozen))
-    for node_id in missing_project_images(context.project_dir, graph):
-        found.append(
-            Objection(
-                message=(
-                    f"Input image of node {node_id} names {graph[node_id]['inputs']['image']}, "
-                    "which is no file under input/ in this project; name a file that exists "
-                    "there."
-                ),
-                path=WORKFLOW_FILE,
-            )
-        )
     return found
 
 

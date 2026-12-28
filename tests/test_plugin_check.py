@@ -1,4 +1,4 @@
-"""S1-R5 to S1-R7: Check returns every local objection in one round and queries nothing live.
+"""S2-R3, S2-R4: Check returns every local objection in one round and queries nothing live.
 
 The parent and candidate trees are plain directories, as Optimus supplies them.
 """
@@ -11,22 +11,25 @@ from typing import Any
 
 import pytest
 
-from tests.support.plugin import check_context, edit_workflow, make_plugin, workflow_project
-from tests.support.ui import FIXTURES
+from tests.support.plugin import (
+    FIXTURES,
+    check_context,
+    edit_workflow,
+    make_plugin,
+    workflow_project,
+)
 
 FROZEN_SEED: dict[str, Any] = {"frozen": [{"node_id": "3", "key": "seed"}]}
 SEED = "156680208700286"
-LOADER = {"class_type": "LoadImage", "inputs": {"image": "input/no.png"}}
+LOADER = {"class_type": "LoadImage", "inputs": {"image": "no.png"}}
 
 
 def trees(tmp_path: Path) -> tuple[Path, Path]:
     return workflow_project(tmp_path, "candidate"), workflow_project(tmp_path, "parent")
 
 
-def objections(
-    candidate: Path, parent: Path, *, environment: dict[str, str] | None = None, **settings: Any
-) -> list[Any]:
-    context = check_context(candidate, parent, environment=environment, **settings)
+def objections(candidate: Path, parent: Path, **settings: Any) -> list[Any]:
+    context = check_context(candidate, parent, **settings)
     return list(make_plugin().check("", context))
 
 
@@ -63,24 +66,21 @@ def test_a_parent_without_a_readable_workflow_has_nothing_to_compare(tmp_path: P
     assert objections(candidate, broken, **FROZEN_SEED) == []
 
 
-def test_a_project_image_that_is_no_file_under_input_is_an_objection(tmp_path: Path) -> None:
+def test_a_loader_naming_a_supplied_image_draws_no_objection(tmp_path: Path) -> None:
     candidate, parent = trees(tmp_path)
-    edit_workflow(candidate, lambda w: w.update({"10": LOADER}))
-
-    [found] = objections(candidate, parent)
-
-    assert found.path == "workflow.json"
-    assert "10" in found.message
-    assert "input/no.png" in found.message
-
-
-def test_a_project_image_that_is_a_file_under_input_passes(tmp_path: Path) -> None:
-    candidate, parent = trees(tmp_path)
-    (candidate / "input").mkdir()
-    (candidate / "input" / "no.png").write_bytes(b"png")
     edit_workflow(candidate, lambda w: w.update({"10": LOADER}))
 
     assert objections(candidate, parent) == []
+
+
+def test_a_starting_workflow_is_the_basis_for_frozen_inputs(tmp_path: Path) -> None:
+    candidate, starting = trees(tmp_path)
+    edit_workflow(starting, lambda w: w["3"]["inputs"].update(seed=11))
+
+    [found] = objections(candidate, starting, **FROZEN_SEED)
+
+    assert "11" in found.message
+    assert SEED in found.message
 
 
 def test_a_ui_export_at_workflow_json_points_to_the_builder_not_an_import_command(
@@ -92,6 +92,7 @@ def test_a_ui_export_at_workflow_json_points_to_the_builder_not_an_import_comman
     [found] = objections(candidate, parent)
 
     assert found.path == "workflow.json"
+    assert "first change" in found.message
     assert "clo change" in found.message
     assert "comfy-opt import" not in found.message
 
@@ -105,6 +106,18 @@ def test_an_unreadable_workflow_is_one_objection(tmp_path: Path) -> None:
     assert found.path == "workflow.json"
 
 
+@pytest.mark.parametrize("content", ["[]", '{"3": {"class_type": "KSampler"}}'])
+def test_a_workflow_that_is_no_graph_of_nodes_with_inputs_is_one_objection(
+    tmp_path: Path, content: str
+) -> None:
+    candidate, parent = trees(tmp_path)
+    (candidate / "workflow.json").write_text(content)
+
+    [found] = objections(candidate, parent)
+
+    assert found.path == "workflow.json"
+
+
 def test_invalid_settings_are_an_objection_naming_the_key(tmp_path: Path) -> None:
     candidate, parent = trees(tmp_path)
 
@@ -113,15 +126,19 @@ def test_invalid_settings_are_an_objection_naming_the_key(tmp_path: Path) -> Non
     assert "frozenn" in found.message
 
 
-def test_every_objection_arrives_in_one_round(tmp_path: Path) -> None:
+def test_two_changed_frozen_inputs_arrive_in_one_round(tmp_path: Path) -> None:
     candidate, parent = trees(tmp_path)
-    edit_workflow(candidate, lambda w: (w["3"]["inputs"].update(seed=7), w.update({"10": LOADER})))
+    edit_workflow(candidate, lambda w: w["3"]["inputs"].update(seed=7, steps=1))
 
-    found = objections(candidate, parent, **FROZEN_SEED)
+    found = objections(
+        candidate,
+        parent,
+        frozen=[{"node_id": "3", "key": "seed"}, {"node_id": "3", "key": "steps"}],
+    )
 
     assert len(found) == 2
     assert any("seed" in objection.message for objection in found)
-    assert any("input/no.png" in objection.message for objection in found)
+    assert any("steps" in objection.message for objection in found)
 
 
 def test_invalid_settings_and_an_unreadable_workflow_arrive_together(tmp_path: Path) -> None:
@@ -144,14 +161,9 @@ def test_with_every_live_service_unreachable_the_local_objections_still_arrive(
     candidate, parent = trees(tmp_path)
     edit_workflow(candidate, lambda w: (w["3"]["inputs"].update(seed=7), w.update({"10": LOADER})))
 
-    found = objections(
-        candidate,
-        parent,
-        environment={"COMFYUI_URL": "http://unreachable.invalid:1"},
-        **FROZEN_SEED,
-    )
+    found = objections(candidate, parent, **FROZEN_SEED)
 
-    assert len(found) == 2
+    assert len(found) == 1
 
 
 def test_a_locally_valid_candidate_draws_no_objection_whatever_is_installed(
@@ -168,21 +180,10 @@ def test_a_locally_valid_candidate_draws_no_objection_whatever_is_installed(
     assert objections(candidate, parent, **FROZEN_SEED) == []
 
 
-def test_no_credential_from_settings_or_environment_appears_in_an_objection(
-    tmp_path: Path,
-) -> None:
+def test_no_credential_from_settings_appears_in_an_objection(tmp_path: Path) -> None:
     candidate, parent = trees(tmp_path)
-    edit_workflow(candidate, lambda w: w.update({"10": LOADER}))
 
-    found = objections(
-        candidate,
-        parent,
-        environment={"OPENAI_API_KEY": "sk-ENV-SECRET"},
-        api_key="sk-SETTINGS-SECRET",
-    )
+    [found] = objections(candidate, parent, api_key="sk-SETTINGS-SECRET")
 
-    text = " ".join(objection.message for objection in found)
-    assert len(found) == 2
-    assert "api_key" in text
-    assert "sk-SETTINGS-SECRET" not in text
-    assert "sk-ENV-SECRET" not in text
+    assert "api_key" in found.message
+    assert "sk-SETTINGS-SECRET" not in found.message
