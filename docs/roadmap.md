@@ -1,55 +1,64 @@
 # Roadmap
 
-As of 22 December 2026. The [product requirements](PRD.md) describe where comfy-opt is going: the Optimus domain plugin that equips agents to work in ComfyUI. The code on `main` still implements the earlier adapter, in which the plugin drove ComfyUI itself through a Python facade, and the documents that describe the code say so. The route below replaces the earlier plan for a plugin-driven port, which the agent-driven design supersedes.
+As of 28 December 2026. The [product requirements](PRD.md) describe where comfy-opt is going: the Optimus domain plugin that equips agents to work in ComfyUI. The code on `main` still implements the earlier adapter, in which the plugin drove ComfyUI itself through a Python facade, and the documents that describe the code say so.
 
 ## Route
 
-The direction is that Optimus commissions independent agents (builder, executor, observer) and comfy-opt equips them with ComfyUI skills, instructions, permitted MCP actions and deterministic checks. Agents operate ComfyUI only through Artokun's MCP server (A1). Optimus's amendments to its roles, plugin contract and caller contract land before comfy-opt is used, so they do not gate the planning below. They gate what can be tested end to end.
+Optimus commissions independent agents (proposer, builder, executor, observer, evaluator) and comfy-opt equips them with ComfyUI skills, instructions and configured MCP tools. Agents operate ComfyUI only through Artokun's MCP server (A1). Optimus's [plugin contract](https://github.com/Rakurai/optimus/blob/main/docs/plugin-contract.md) now covers this: a plugin implements `describe`, `guidance`, `check` and `observe` in both execution modes, adds `execute` only for hook execution, and declares per-role equipment. Whether Optimus's runtime already runs agent execution is for feature 2's intake to confirm against Optimus's `main`.
 
-The change is one coordinated replacement with no dual support. The current adapter stays on `main`, unchanged, as the baseline arm of Optimus's first live comparison of its independent roles (E1) until the replacement merges. No earlier record, layout or adapter format is read afterward.
+The change is one coordinated replacement with no dual support. The current adapter stays on `main` until the replacement merges, because the entry point moves to the new plugin and the old code goes in the same change. No earlier record, layout or adapter format is read afterward.
 
-Work divides into three features and one spike, with a joint feasibility check as an explicit dependency:
+Work divides into three features:
 
 | Order | Work | Outcome | Starts |
 |---|---|---|---|
-| 1 | Domain hooks (feature, [story](stories/domain-hooks/story.md)) | The deterministic parts of the plugin work against Optimus's interface types and fixtures: description and settings schema, Check, `run` measurements over retained evidence, and reading evidence references. | Now |
-| 1 | Source spike: what the pinned server proves | A read-only reading of the pinned MCP server and its restriction environment answers whether a submission can be proved from tool arguments and responses, and whether per-action grants can be expressed. | Now, alongside the feature |
-| 2 | Equip the agents (feature, tentative) | Skills, permission declarations and instructions for the executor, builder and proposer, plus the local check that reads the host's captured calls and reports `verified`, `incomplete` or `contradicted`. | When Optimus agrees the agent-execution contract, the source spike returns and the joint feasibility check reports |
-| 3 | Replace the adapter (feature, tentative) | The facade, runner, evaluator, goal and output-check modules, derived seeds, dedicated import CLI, Python conversion code and scaffold probe are removed (the builder converts exports through MCP in the first change, with no replacement command or setup hook); architecture, model, operator proof, README, standards and skills guidance describe the new code. | After 2 |
+| 1 | Domain hooks (feature, [story](stories/domain-hooks/story.md)) | The description, settings schema and local Check work against Optimus's interface types and fixtures. Slice 1 is merged to the feature branch and completes the feature once the branch carries the project-storage changes below. | Correct the feature branch, then review and merge its PR |
+| 2 | Equip the agents (feature, [story](stories/equip-agents/story.md)) | Optimus loads the plugin in agent execution. The builder, executor, proposer, evaluator and observer have the skills, instructions and MCP connections to do their assignments, and `observe` answers `run` questions from the executor's report. | After feature 1 merges |
+| 3 | Replace the adapter (feature, tentative) | The facade, runner, evaluator, goal and output-check modules, derived seeds, dedicated import CLI, Python conversion code and scaffold probe are removed, and the entry point names the new plugin. Architecture, model, operator proof, README, standards and skills guidance describe the new code. | After 2 |
 
-Domain hooks and the spike are independent and start together. Domain hooks first because it is useful under every outcome of the spike: Check, `run` measurements and evidence reading do not depend on how the executor is equipped. The source spike goes alongside because its answer shapes feature 2 and the verification check, which is the part of the design with the least evidence behind it. The source spike establishes only what Artokun's server exposes. It cannot show how the agent runtime handles permissions, concurrent submissions, execution evidence or tool-call failures, so it does not replace the joint feasibility check.
+Feature 2 builds on the plugin package feature 1 adds, so it starts from `main` once that merges. Feature 3 stays tentative: it is the cutover, and its scope depends on what feature 2 leaves in place.
 
-The Optimus pin on `main` moves only when a merged feature needs a change on Optimus's `main`. Each feature's branch moves it to the commit it needs. The existing `plugin-cutover` feature is retired (below); its pin move goes with it.
+The Optimus pin on `main` moves only when a merged feature needs a change on Optimus's `main`. Feature 1 moves it to Optimus's merged project-storage contract (`e21d2a2` on 28 December 2026), which also carries `execution` and `equipment`. Feature 2 moves it again only if it needs a later change.
+
+### What the feature branch must change before it merges
+
+Optimus's project-storage contract changed what an input declaration means, and the PRD followed (H1, W3, K1). The domain-hooks branch predates both:
+
+- `images` is an optional input that accepts several files as an ordered list and declares no destination.
+- `ui_export` is one optional JSON file whose destination is the path of the copy, such as `ui-export/workflow.json`. The branch declares a directory.
+- Check no longer requires referenced images to exist under `input/`, and the supplied-image wording replaces project image. ComfyUI reports a missing image at submission. Frozen inputs compare with the workflow the change builds on, including a starting workflow.
+- The pin moves to the merged contract.
+
+The feature planner owns the correction: the spec, notes and plan lose the evidence reader, the held slice 2, the `ui-export` directory reasoning and the image check.
 
 ### What the retired `plugin-cutover` feature leaves
 
-The earlier feature planned a plugin that rendered through the facade. Three slices merged to its feature branch (never to `main`) and a fourth had only a design and red tests. The branch remains as a source to port from; nothing on it is merged.
+The earlier feature planned a plugin that rendered through the facade. Three slices merged to its feature branch (never to `main`) and a fourth had only a design and red tests. The branch remains as a source to port from until feature 2 has taken what it needs; nothing on it is merged.
 
-- **Carried into domain hooks:** the plugin's Check, the `run`-source measurement answers with availability and provenance, the evidence layout and reference reading, and the settings schema.
-- **Dropped:** the plugin's render loop, derived seeds and sampling, failure classification from the plugin's own runs, plugin-side cancel and serialized submission, and the observer client. The design makes the executor agent responsible for rendering, Optimus for limits and the observer, and the host for cancellation after a deadline.
-- **Kept as input to feature 2:** slice 4's reading of the pinned server's `queue` tool. It offers `cancel` and `cancel_queued`, and `cancel` interrupts whatever runs when no job is named, so the executor's grant must require a job identity. The primer records it.
-
-## Waiting on a finding
-
-- **Role guidance content.** What the proposer, builder and evaluator are told beyond the minimum (D2 to D4), and which of the role-guidance draft at `52f04ce:docs/agent-design.md` survives, wait for E1. The draft is input: only content that advises survives, and vocabularies Optimus's independent roles now own do not. Feature 2 ships the guidance the executor and builder need to work at all.
-- **Product limits.** Optimus sets try, repair, model-turn and render limits from E1's measured cost and latency. comfy-opt declares only its own execution controls.
-- **Whether the runtime can enforce the design.** Action-level denial, parallel budget enforcement and proof from the host's call record are Optimus's and the joint feasibility check's to demonstrate (see [the directive](optimus-directive.md)). If enforcement fails, the design refuses the operations that need it. Feature 2 depends on that check and does not start without its report; reopen its scope when the check reports.
+- **Carried into domain hooks, merged:** the plugin's Check and the settings schema.
+- **Carried into feature 2:** the `run` measurement declarations and `observe` answers, narrowed to what the executor's report and the output files support. The evidence reader is not carried: Optimus's `ObservationRequest` supplies the report, and `observe` reads the files the report names.
+- **Dropped:** the plugin's render loop, derived seeds and sampling, failure classification from the plugin's own runs, plugin-side cancel and serialized submission, and the observer client. The executor agent renders, Optimus sets limits and runs the observer, and the host stops work.
+- **Input to feature 2's executor instructions:** slice 4's reading of the pinned server's `queue` tool. `cancel` interrupts whatever runs when no job is named, so an instruction to stop a job should name the job. The primer records it.
 
 ## Open decisions
 
-- **Loading.** Optimus's interface today requires `execute`. Domain hooks adds no placeholder `execute`, compatibility shim or temporary execution mechanism to satisfy it. Plugin loading and integration wait for the agreed agent-execution contract.
-- **Upstream gaps.** Gaps in Artokun's server that the spike finds are recorded here and in the primer. Nothing is filed upstream without a new decision.
-- The PRD's table of agreements still needed with Optimus stays open until a feature planner needs one.
+- **Environment attribution.** `COMFYUI_URL` is attributed to `execute`, the only hook name that fit when feature 1 was written. Under agent execution the variable reaches the MCP server's environment. Feature 2 re-attributes it and carries the default `http://localhost:8188` to the code that reads it.
+- **Upstream gaps.** Gaps in Artokun's server are recorded in the primer. Nothing is filed upstream without a new decision.
 
 ## Settled
 
-- **The importer is retired** as part of replacing the adapter. It, its conversion code and the scaffold probe stay in the baseline until then.
-- **No plugin-side concurrency or cancellation standards.** Those concerns moved to Optimus's runtime. The domain requirement stays: cancellation targets an identified job and never interrupts unrelated work.
+- **The importer is retired** as part of replacing the adapter. It, its conversion code and the scaffold probe stay in the baseline until then. The builder converts UI exports through MCP in the first change, with no replacement command or setup hook.
+- **No plugin-side concurrency, cancellation or progress.** Optimus's Stop, deadlines and phase reporting cover them. The optional `cancel` and `execute_incrementally` hooks belong to hook execution, which comfy-opt does not declare.
+- **No source spike or joint feasibility check.** The design no longer relies on action-level denial, host-recorded proof of submissions or a verification status, so no investigation gates feature 2. The facts the equipment configuration depends on, such as which actions the pinned server withholds under its restriction environment, are checked by feature 2 against its own configuration. They are marked unverified in the primer until then.
+- **Product limits, guidance content and observer anchors do not wait for a comparison.** Optimus sets limits (X7). Feature 2 ships the guidance each role needs (D2 to D6) and the observer's anchors (B4). The role-guidance draft at `52f04ce:docs/agent-design.md` is input: only content that advises survives, and vocabularies Optimus's roles now own do not.
+
+## Later work
+
+- **Layout pass.** A separate step that arranges the UI copy of a workflow, possibly using an earlier UI graph as a placement reference. It changes placement only and leaves the recorded workflow, its diff and its execution unchanged. ComfyUI gives an opened workflow a fresh layout, so this is low priority and starts when an operator's need names it.
 
 ## Not planned
 
 Reopen one when an operator's failure or need names it.
 
 - **Further graph checks.** Unsupported graph constructs on a real import, video when a suitable workflow exists, and more checks as failures warrant.
-- **Calibration of observer answers.** Score anchors and performance tuning, after E1 shows what the observer's answers are worth.
-- **Incremental progress events.** H12 waits until the agent interface shows what the executor can report as it works.
+- **Tuning observer answers.** Performance work beyond the anchors, after use shows what the observer's answers are worth.
