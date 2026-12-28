@@ -9,6 +9,7 @@ description = "Optimus domain plugin for ComfyUI image workflows"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "clo",
+    "pillow>=10",
     "pydantic>=2.7",
 ]
 
