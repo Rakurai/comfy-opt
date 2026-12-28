@@ -13,7 +13,7 @@ The domain package that equips agents with ComfyUI skills, instructions and conf
 _Avoid_: adapter, platform adapter (the retired API).
 
 **Workflow**:
-`workflow.json` at the project root, in ComfyUI API format. The artifact under study and, by default, the only file the builder edits.
+The API-format `workflow.json` in the working directory. The artifact under study and, by default, the only file the builder edits.
 _Avoid_: template, graph (as a file name).
 
 **UI workflow**:
@@ -42,8 +42,8 @@ _Avoid_: replica, batch, generation, individual.
 One image file produced by a sample, named relative to the run’s output directory.
 _Avoid_: image, when the identity matters.
 
-**Project image**:
-A file in the project, such as `input/photo.png`, that an image-loader node's `image` input names. The executor uploads it when the workflow runs.
+**Supplied image**:
+An image the operator supplies by local path. Optimus records the reference. The builder uploads the image when used and records ComfyUI’s returned name in the workflow. The executor can restore a missing upload from that path under the same name.
 
 **Answer source**:
 A `run` question asks for a measurement from the run report or its files. A `vlm` question asks for judgment about one output.
