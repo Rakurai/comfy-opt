@@ -2,7 +2,7 @@
 
 ## Open
 
-- **`COMFYUI_URL` attribution and default.** Deferred from intake (engineer, 28 December 2026). Affects only slice 2. Revisit when slice 2 is designed. Domain hooks attributed it to `execute`, which agent execution does not use.
+- **`COMFYUI_URL` attribution and default.** Deferred from intake (engineer, 28 December 2026). Affects only slice 2. Settled in the spec for slice 2 ("Slice 2 decisions"). Domain hooks attributed it to `execute`, which agent execution does not use.
 - **Optimus agent runtime.** Not on Optimus `main` at `fdd970f`. Blocks slice 3 and the feature PR. Revisit when Optimus's builder, executor and observer milestone lands; a `For the project planner:` comment on the slice 1 issue asks the cross-repository coordinator to file the Optimus issue.
 
 - **Story scope line.** `docs/stories/equip-agents/story.md` still says moving the entry point belongs to the replacement feature; the roadmap gives registration to this feature. Needs the lead's approval to edit the story.
