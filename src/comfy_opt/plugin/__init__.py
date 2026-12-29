@@ -22,7 +22,7 @@ from comfy_opt.plugin.catalog import describe_measurements, describe_row_kinds
 from comfy_opt.plugin.check import check_candidate
 from comfy_opt.plugin.observe import observe_run
 from comfy_opt.plugin.responsibilities import equipment, guidance_text
-from comfy_opt.plugin.settings import PluginSettings
+from comfy_opt.plugin.settings import Configuration, ExecutionControls, PluginSettings
 
 PACKAGE = "comfy-opt"
 IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
@@ -64,10 +64,10 @@ class ComfyOptPlugin:
                 ),
             ],
             environment=[],
-            configuration=PluginSettings.model_json_schema(),
+            configuration=Configuration.model_json_schema(),
             row_kinds=describe_row_kinds(),
             measurements=describe_measurements(),
-            execution_controls={},
+            execution_controls=ExecutionControls.model_json_schema(),
             sampling="seeded",
             execution="agent",
             equipment=equipment(),
@@ -75,7 +75,7 @@ class ComfyOptPlugin:
 
     def guidance(self, role: Role, context: GuidanceContext) -> str:
         settings = PluginSettings.model_validate(context.settings)
-        return guidance_text(role, settings.frozen)
+        return guidance_text(role, settings, context.inputs.get("images"))
 
     def observe(self, request: ObservationRequest) -> Sequence[Observation]:
         return observe_run(request, self.describe().identity)

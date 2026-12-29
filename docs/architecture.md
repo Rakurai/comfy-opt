@@ -13,3 +13,18 @@ Optimus discovers `comfy_opt.plugin:ComfyOptPlugin` through the `clo.plugins` en
 ## Ownership
 
 `core/` holds workflow reading, format and frozen input definitions. `plugin/` contains the public hooks, role equipment, settings and measurement catalog. The MCP server runs via npx with role-specific tool and action lists. Model choice and credentials belong to Optimus. See the [MCP primer](primer-comfyui-mcp.md) for upstream behavior.
+
+## Sampling and source images
+
+Each control names a workflow input by `node_id` and `key`. For example, to vary the seed at node 3 while keeping the restoration seed at node 7 unchanged, send these controls.
+
+```json
+{
+  "fixed": [{"node_id": "7", "key": "seed"}],
+  "vary": [{"node_id": "3", "key": "seed"}]
+}
+```
+
+`frozen` persists across edits and takes priority. `fixed` holds values across draws. An empty `vary` permits variation in randomness alone. Otherwise only the listed inputs may vary. The executor follows links to their sources and keeps shared sources fixed if a locked input depends on them.
+
+For each supplied image the plugin prefixes its filename with a digest of the absolute source path. Both builder and executor receive the same mapping, even for files with identical names in different folders. The builder uploads each needed image once and uses the returned name in the workflow. If ComfyUI loses an upload, the executor uses the prefix to recover its source and restores the exact loader name through MCP. Source files must remain at their recorded paths.

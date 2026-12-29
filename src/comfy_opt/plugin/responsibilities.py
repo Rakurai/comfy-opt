@@ -6,15 +6,17 @@ actions each needs. Every role may also receive short ComfyUI guidance.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
-from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, get_args
 from urllib.parse import urlsplit
 
 from clo.models.plugin import Equipment, Role, ToolConnection
 
 from comfy_opt.core.errors import ComfyOptError
-from comfy_opt.core.policy import FreezeEntry
+from comfy_opt.plugin.settings import PluginSettings
 
 SERVER = "comfyui"
 SERVER_REFERENCE = "comfyui-mcp@1.3.0"
@@ -54,23 +56,24 @@ _GUIDANCE: dict[Role, tuple[str, ...]] = {
         "and `validate` to edit and validate the graph.",
         "For a supplied `ui_export`, pass its graph inline to `get_workflow` with action "
         "`strip` and format `api`. Report conversion warnings by node and input.",
-        "Upload each supplied image the workflow needs once with `upload_image`, under a name "
-        "that includes the source filename and is distinct across projects. Write the name the "
-        "server returns in every loader that uses the image.",
         "Before you edit, read the server's skills `comfyui-core` and `model-compatibility` with "
         "`list_packs` actions `skill_list` and `skill_read`.",
         _FROZEN,
     ),
     "executor": (
         "Run `count` samples starting at `first_sample_index`. Submit one graph per sample "
-        "with `enqueue_workflow`. For each index above 1, vary unfrozen seeds and "
-        "keep other inputs fixed. When you stop a job, pass its `prompt_id`, or cancel "
-        "interrupts whatever is running.",
+        "with `enqueue_workflow`. When you stop a job, pass its `prompt_id`.",
+        "For draws after index 1, vary only inputs in vary, or randomness alone if vary is "
+        "empty. Use node_info and follow links to identify randomness, including custom nodes. "
+        "Keep frozen and fixed inputs unchanged. If a shared source would affect one, leave "
+        "it fixed and explain the conflict in settings. Record varied node IDs, input names, "
+        "values and any uncontrolled randomness in each sample's settings.",
         "Retrieve each sample's output files with `get_image` into the output directory you were "
         "assigned via `save_dir`.",
         "Report each sample with `mcp__optimus__report_sample` as soon as it finishes. Send "
         "`index` (the assigned 1-based index), `files` (paths relative to the output directory), "
-        "`settings` (an object that includes the actual seeds) and, on failure, `error`. Set "
+        "`settings` (including actual seeds) and, on failure, the real message in `error` "
+        "with node details and any partial files in `files`. Set "
         "`responsibility` to `candidate` or `infrastructure` for a failure. Set `limitation` to "
         "`single_realization` when the workflow can produce only one realization; it can be "
         "sent alone. Report each sample once. Send no final report.",
@@ -82,15 +85,16 @@ _GUIDANCE: dict[Role, tuple[str, ...]] = {
     "proposer": (
         "A result varies with the seed and sampler settings, prompts, model and LoRA choice, and "
         "resolution. Say which of these a change targets, and name any model the change needs "
-        "installed.",
+        "installed. Within the operator's scope choose fixed and vary lists of {node_id, key} "
+        "for repeated draws. Preserve frozen inputs and any operator restrictions.",
     ),
     "evaluator": (
         "Compare the edit actually made with the change prescribed. Allow for variation between "
         "samples of the same workflow, and say so when an answer is missing instead of guessing.",
     ),
     "observer": (
-        "Rate presence on a 0.00 to 1.00 ratio: 0.00 absent, 0.25 weak, 0.50 partial, 0.75 "
-        "strong, 1.00 full.",
+        "Only for float ratings explicitly bounded from 0.00 to 1.00, use 0.00 absent, "
+        "0.25 weak, 0.50 partial, 0.75 strong and 1.00 full.",
     ),
 }
 
@@ -166,10 +170,38 @@ def equipment() -> dict[Role, Equipment]:
     }
 
 
-def guidance_text(role: Role, frozen: Sequence[FreezeEntry]) -> str:
-    """The role's guidance, with the configured frozen inputs listed after it."""
+def _image_transfers(role: Role, paths: list[Path]) -> str:
+    """The same source path identifies the upload across working copies and later runs."""
+    names = {}
+    for source in paths:
+        path = str(source.absolute())
+        prefix = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+        names[path] = f"{prefix}-{source.name}"
+    if role == "builder":
+        instruction = (
+            "Upload each needed source once via upload_image using its assigned filename. "
+            "Use the returned name in all its loaders. Keep existing ComfyUI images unchanged."
+        )
+    else:
+        instruction = (
+            "If a supplied image is missing in ComfyUI, match the loader by its filename "
+            "prefix, restore it with upload_image under the exact loader name and retry. "
+            "Leave the workflow unchanged. Report a missing source by path."
+        )
+    return f"{instruction} Source paths and filenames: {json.dumps(names, ensure_ascii=False)}"
+
+
+def guidance_text(role: Role, settings: PluginSettings, images: Path | list[Path] | None) -> str:
     sections = list(_GUIDANCE.get(role, ()))
-    if frozen and role in _SERVER_ROLES:
-        listed = "\n".join(f"- node {entry.node_id}, input {entry.key}" for entry in frozen)
-        sections.append(f"Frozen inputs:\n{listed}")
+    if role in (*_SERVER_ROLES, "proposer"):
+        if settings.frozen:
+            listed = "\n".join(
+                f"- node {item.node_id}, input {item.key}" for item in settings.frozen
+            )
+            sections.append(f"Frozen inputs:\n{listed}")
+        if role in ("executor", "proposer"):
+            controls = settings.model_dump_json(include={"fixed", "vary"})
+            sections.append(f"Sampling controls: {controls}")
+    if role in _SERVER_ROLES and images:
+        sections.append(_image_transfers(role, images if isinstance(images, list) else [images]))
     return "\n\n".join(sections)
