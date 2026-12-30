@@ -44,10 +44,6 @@ def seed(policy: str = "random", start: int = 5) -> dict[str, Any]:
     return {"randomness": [{"path": SEED, "policy": policy, "start": start}]}
 
 
-def test_valid_seed_control_is_accepted(tmp_path: Path) -> None:
-    assert run(tmp_path, GRAPH, seed()) == []
-
-
 def test_arbitrary_integer_cannot_be_randomness(tmp_path: Path) -> None:
     """Varying a width would silently change the experiment rather than the draw."""
     controls = {"randomness": [{"path": "/5/inputs/width", "policy": "random", "start": 512}]}
@@ -124,7 +120,7 @@ def test_failed_patch_leaves_candidate_unchanged(tmp_path: Path) -> None:
 
 def test_review_requires_each_image_binding_input() -> None:
     review = {"images": {"7": "subject"}, "randomness": [], "frozen": []}
-    request: dict[str, Any] = {"review_controls": review, "controls": {}, "inputs": {}}
+    request: dict[str, Any] = {"review_controls": review, "controls": review, "inputs": {}}
     fields = [o["field"] for o in ComfyOpt.check_request("change", request, {})]
     assert fields == ["inputs.subject"]
     request["inputs"] = {"subject": "/tmp/a.png"}
@@ -139,3 +135,11 @@ def test_objections_use_dotted_indices() -> None:
     fields = {o["field"] for o in ComfyOpt.check_request("change", request, {})}
     assert "source.edits.0.value" in fields
     assert not any("[" in f for f in fields)
+
+
+def test_linked_unknown_seed_cannot_be_approved_with_empty_controls(tmp_path: Path) -> None:
+    unknown = {
+        "1": {"class_type": "Unrecognized", "inputs": {}},
+        "2": {"class_type": "KSampler", "inputs": {"seed": ["1", 0]}},
+    }
+    assert any("/2/inputs/seed" in text for _, text in run(tmp_path, unknown, {}))

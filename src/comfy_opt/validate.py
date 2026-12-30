@@ -26,11 +26,11 @@ OBJECT_INFO_TIMEOUT = 20.0
 # ---------------------------------------------------------------- helpers
 
 
-def validate_diag(category: str, message: str, **details: Any) -> Diagnostic:
+def _diag(category: str, message: str, **details: Any) -> Diagnostic:
     return Diagnostic(category=category, message=message, details=details)
 
 
-def validate_is_link(value: Any) -> bool:
+def _is_link(value: Any) -> bool:
     return (
         isinstance(value, list)
         and len(value) == 2
@@ -41,11 +41,11 @@ def validate_is_link(value: Any) -> bool:
     )
 
 
-def validate_is_int(value: Any) -> bool:
+def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def validate_pointer_ok(pointer: Any) -> bool:
+def _pointer_ok(pointer: Any) -> bool:
     if not isinstance(pointer, str):
         return False
     try:
@@ -55,14 +55,14 @@ def validate_pointer_ok(pointer: Any) -> bool:
     return True
 
 
-def validate_tokens(pointer: str) -> list[str]:
+def _tokens(pointer: str) -> list[str]:
     return list(JsonPointer(pointer).parts)
 
 
 _MISSING = object()
 
 
-def validate_resolve(doc: Any, pointer: str) -> Any:
+def _resolve(doc: Any, pointer: str) -> Any:
     try:
         value = JsonPointer(pointer).resolve(doc, default=_MISSING)
     except JsonPointerException:
@@ -70,15 +70,15 @@ def validate_resolve(doc: Any, pointer: str) -> Any:
     return _MISSING if isinstance(value, EndOfList) else value
 
 
-def validate_read_json(path: Path) -> Any:
+def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def validate_canonical(doc: Any) -> str:
+def _canonical(doc: Any) -> str:
     return json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Object]:
+def _controls_shape(controls: Any, prefix: str = "controls") -> list[Object]:
     """Structural problems in a control document, as {field, message}."""
     out: list[Object] = []
 
@@ -101,7 +101,7 @@ def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Obj
                 bad(at, "must be an object")
                 continue
             path = item.get("path")
-            if not validate_pointer_ok(path) or not path:
+            if not _pointer_ok(path) or not path:
                 bad(f"{at}.path", "must be a JSON pointer such as /3/inputs/seed")
             elif path in seen:
                 bad(f"{at}.path", f"duplicate randomness source {path}")
@@ -109,14 +109,14 @@ def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Obj
                 seen.add(path)
             if item.get("policy") not in POLICIES:
                 bad(f"{at}.policy", f"must be one of {', '.join(POLICIES)}")
-            if not validate_is_int(item.get("start")) or not 0 <= item["start"] < 2**64:
+            if not _is_int(item.get("start")) or not 0 <= item["start"] < 2**64:
                 bad(f"{at}.start", "must be an unsigned 64-bit integer")
     frozen = controls.get("frozen", [])
     if not isinstance(frozen, list):
         bad(".frozen", "must be a list")
     else:
         for i, ptr in enumerate(frozen):
-            if not validate_pointer_ok(ptr) or not ptr:
+            if not _pointer_ok(ptr) or not ptr:
                 bad(f".frozen.{i}", "must be a JSON pointer")
     images = controls.get("images", {})
     if not isinstance(images, dict):
@@ -128,7 +128,7 @@ def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Obj
     return out
 
 
-def validate_patch_shape(edits: Any, field: str) -> list[Object]:
+def _patch_shape(edits: Any, field: str) -> list[Object]:
     if not isinstance(edits, list) or not edits:
         return [{"field": field, "message": "must be a non-empty list of RFC 6902 operations"}]
     out: list[Object] = []
@@ -141,11 +141,11 @@ def validate_patch_shape(edits: Any, field: str) -> list[Object]:
         if op not in PATCH_OPS:
             out.append({"field": f"{at}.op", "message": f"must be one of {', '.join(PATCH_OPS)}"})
             continue
-        if not validate_pointer_ok(edit.get("path")):
+        if not _pointer_ok(edit.get("path")):
             out.append({"field": f"{at}.path", "message": "must be a JSON pointer"})
         if op in ("add", "replace", "test") and "value" not in edit:
             out.append({"field": f"{at}.value", "message": f"{op} requires a value"})
-        if op in ("move", "copy") and not validate_pointer_ok(edit.get("from")):
+        if op in ("move", "copy") and not _pointer_ok(edit.get("from")):
             out.append({"field": f"{at}.from", "message": f"{op} requires a from pointer"})
     return out
 
@@ -161,11 +161,11 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
         if not isinstance(source, dict):
             out.append({"field": "source", "message": "must be an object"})
         elif "edits" in source:
-            out += validate_patch_shape(source["edits"], "source.edits")
+            out += _patch_shape(source["edits"], "source.edits")
         elif source.get("kind") == "edits":
             out.append({"field": "source.edits", "message": "exact edits require source.edits"})
         if "controls" in request:
-            out += validate_controls_shape(request["controls"])
+            out += _controls_shape(request["controls"])
             if not out:
                 for idx, item in enumerate(request["controls"].get("randomness", [])):
                     if (
@@ -180,14 +180,14 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
                         )
         if not out and isinstance(request.get("review_controls"), dict):
             out += check_review(request["review_controls"], request)
-        out += validate_execution(request.get("execution"))
+        out += _execution(request.get("execution"))
     elif kind in ("create", "update"):
         values = request.get("settings", request)
-        out += validate_settings_shape(values if isinstance(values, dict) else {}, settings)
+        out += _settings_shape(values if isinstance(values, dict) else {}, settings)
         if not isinstance(values, dict):
             out.append({"field": "settings", "message": "must be an object"})
     elif kind == "execute":
-        out += validate_execution(request)
+        out += _execution(request)
     elif kind == "observe":
         questions = request.get("questions", request.get("rubric", {}).get("questions", []))
         if not isinstance(questions, list):
@@ -219,6 +219,10 @@ def check_review(review: Object, request: Object) -> list[Object]:
     supplied = request.get("inputs")
     supplied = supplied if isinstance(supplied, dict) else {}
     if isinstance(images, dict):
+        if current.get("images", {}) != images:
+            out.append(
+                {"field": "controls.images", "message": "Keep the reviewed image associations"}
+            )
         for binding in sorted({b for b in images.values() if isinstance(b, str)}):
             if binding not in supplied:
                 out.append(
@@ -230,14 +234,14 @@ def check_review(review: Object, request: Object) -> list[Object]:
     return out
 
 
-def validate_execution(spec: Any) -> list[Object]:
+def _execution(spec: Any) -> list[Object]:
     if spec is None:
         return []
     if not isinstance(spec, dict):
         return [{"field": "execution", "message": "must be an object"}]
     out: list[Object] = []
     count = spec.get("count", 1)
-    if not validate_is_int(count) or count < 1:
+    if not _is_int(count) or count < 1:
         out.append({"field": "execution.count", "message": "must be a positive integer"})
     inputs = spec.get("inputs", {})
     if not isinstance(inputs, dict):
@@ -245,7 +249,7 @@ def validate_execution(spec: Any) -> list[Object]:
     return out
 
 
-def validate_settings_shape(values: Object, existing: Object) -> list[Object]:
+def _settings_shape(values: Object, existing: Object) -> list[Object]:
     out: list[Object] = []
     url = values.get("comfyui_url", existing.get("comfyui_url", DEFAULT_URL))
     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
@@ -262,19 +266,19 @@ def validate_settings_shape(values: Object, existing: Object) -> list[Object]:
 async def apply_edits(ctx: Context, candidate: Path, edits: list[Object]) -> list[Diagnostic]:
     """Apply RFC 6902 operations in order. Writes only on full success."""
     try:
-        doc = validate_read_json(candidate)
+        doc = _read_json(candidate)
     except (OSError, ValueError) as exc:
-        return [validate_diag("candidate", f"Cannot read candidate: {exc}", path=str(candidate))]
-    problems = validate_patch_shape(edits, "edits")
+        return [_diag("candidate", f"Cannot read candidate: {exc}", path=str(candidate))]
+    problems = _patch_shape(edits, "edits")
     if problems:
         first = problems[0]
-        return [validate_diag("candidate", first["message"], field=first["field"])]
+        return [_diag("candidate", first["message"], field=first["field"])]
     for i, edit in enumerate(edits):
         try:
             doc = jsonpatch.apply_patch(doc, [edit], in_place=False)
         except (jsonpatch.JsonPatchException, JsonPointerException) as exc:
             return [
-                validate_diag(
+                _diag(
                     "candidate",
                     f"Edit {i} ({edit['op']} {edit.get('path')}) cannot be applied: {exc}",
                     edit=i,
@@ -282,26 +286,26 @@ async def apply_edits(ctx: Context, candidate: Path, edits: list[Object]) -> lis
                     path=edit.get("path"),
                 )
             ]
-    candidate.write_text(validate_canonical(doc), encoding="utf-8")
+    candidate.write_text(_canonical(doc), encoding="utf-8")
     return []
 
 
 # ---------------------------------------------------------------- validate
 
 
-def validate_load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnostic]]:
+def _load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnostic]]:
     try:
-        doc = validate_read_json(path)
+        doc = _read_json(path)
     except OSError as exc:
-        return None, [validate_diag("candidate", f"Cannot read candidate: {exc}")]
+        return None, [_diag("candidate", f"Cannot read candidate: {exc}")]
     except ValueError as exc:
-        return None, [validate_diag("candidate", f"Candidate is not valid JSON: {exc}")]
+        return None, [_diag("candidate", f"Candidate is not valid JSON: {exc}")]
     if isinstance(doc, dict) and "nodes" in doc and "links" in doc:
         return None, [
-            validate_diag("candidate", "Candidate is a UI save; API JSON is required (convert it)")
+            _diag("candidate", "Candidate is a UI save; API JSON is required (convert it)")
         ]
     if not isinstance(doc, dict) or not doc:
-        return None, [validate_diag("candidate", "API JSON must be an object of node IDs")]
+        return None, [_diag("candidate", "API JSON must be an object of node IDs")]
     out: list[Diagnostic] = []
     for nid, node in doc.items():
         if (
@@ -309,13 +313,11 @@ def validate_load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnos
             or not isinstance(node.get("class_type"), str)
             or not isinstance(node.get("inputs"), dict)
         ):
-            out.append(
-                validate_diag("candidate", f"Node {nid} needs class_type and inputs", node=nid)
-            )
+            out.append(_diag("candidate", f"Node {nid} needs class_type and inputs", node=nid))
     return (None, out) if out else (doc, [])
 
 
-def validate_links(
+def links(
     graph: dict[str, Any], info: dict[str, Any] | None
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Returns (link diagnostics, cycle diagnostics)."""
@@ -323,12 +325,12 @@ def validate_links(
     edges: dict[str, set[str]] = {n: set() for n in graph}
     for nid, node in graph.items():
         for name, value in node["inputs"].items():
-            if not validate_is_link(value):
+            if not _is_link(value):
                 continue
             src = str(value[0])
             if src not in graph:
                 diags.append(
-                    validate_diag(
+                    _diag(
                         "candidate",
                         f"Node {nid} input {name} links to missing node {src}",
                         node=nid,
@@ -341,7 +343,7 @@ def validate_links(
             if isinstance(outputs, list):
                 if value[1] < 0 or value[1] >= len(outputs):
                     diags.append(
-                        validate_diag(
+                        _diag(
                             "candidate",
                             f"Node {nid} input {name} uses output {value[1]} of node {src}, "
                             f"which has {len(outputs)}",
@@ -350,14 +352,14 @@ def validate_links(
                         )
                     )
                 else:
-                    diags += validate_link_type(graph, info or {}, nid, name, outputs[value[1]])
-    return diags, validate_cycles(edges)
+                    diags += _link_type(graph, info or {}, nid, name, outputs[value[1]])
+    return diags, _cycles(edges)
 
 
-def validate_link_type(
+def _link_type(
     graph: dict[str, Any], info: dict[str, Any], nid: str, name: str, out_type: Any
 ) -> list[Diagnostic]:
-    spec = validate_input_spec(info.get(graph[nid]["class_type"], {}), name)
+    spec = _input_spec(info.get(graph[nid]["class_type"], {}), name)
     if spec is None or not isinstance(out_type, str) or not isinstance(spec[0], str):
         return []
     wanted = {t.strip() for t in spec[0].split(",")}
@@ -365,7 +367,7 @@ def validate_link_type(
     if "*" in wanted or "*" in have or wanted & have:
         return []
     return [
-        validate_diag(
+        _diag(
             "candidate",
             f"Node {nid} input {name} expects {spec[0]} but is linked to {out_type}",
             node=nid,
@@ -374,7 +376,7 @@ def validate_link_type(
     ]
 
 
-def validate_cycles(edges: dict[str, set[str]]) -> list[Diagnostic]:
+def _cycles(edges: dict[str, set[str]]) -> list[Diagnostic]:
     state: dict[str, int] = {}
     found: list[str] = []
 
@@ -398,12 +400,12 @@ def validate_cycles(edges: dict[str, set[str]]) -> list[Diagnostic]:
         if n not in state:
             visit(n)
     return [
-        validate_diag("candidate", f"Graph has a cycle through node {n}", node=n)
+        _diag("candidate", f"Graph has a cycle through node {n}", node=n)
         for n in sorted(set(found))
     ]
 
 
-def validate_input_spec(node_info: dict[str, Any], name: str) -> list[Any] | None:
+def _input_spec(node_info: dict[str, Any], name: str) -> list[Any] | None:
     groups = node_info.get("input", {})
     for group in ("required", "optional"):
         spec = groups.get(group, {}).get(name)
@@ -412,7 +414,7 @@ def validate_input_spec(node_info: dict[str, Any], name: str) -> list[Any] | Non
     return None
 
 
-def validate_combo_options(spec: list[Any]) -> list[Any] | None:
+def _combo_options(spec: list[Any]) -> list[Any] | None:
     if isinstance(spec[0], list):
         return spec[0]
     if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict):
@@ -421,7 +423,7 @@ def validate_combo_options(spec: list[Any]) -> list[Any] | None:
     return None
 
 
-def validate_resources(
+def resources(
     ctx: Context,
     graph: dict[str, Any],
     info: dict[str, Any],
@@ -438,7 +440,7 @@ def validate_resources(
         inherited_cls = isinstance(base, dict) and base.get("class_type") == cls
         if cls not in info:
             out.append(
-                validate_diag(
+                _diag(
                     "candidate" if free and not inherited_cls else "dependency",
                     f"Node {nid} uses {cls}, which is not installed",
                     node=nid,
@@ -449,7 +451,7 @@ def validate_resources(
         for name in sorted(info[cls].get("input", {}).get("required", {})):
             if name not in node["inputs"]:
                 out.append(
-                    validate_diag(
+                    _diag(
                         "candidate",
                         f"Node {nid} ({cls}) lacks required input {name}",
                         node=nid,
@@ -457,16 +459,16 @@ def validate_resources(
                     )
                 )
         for name, value in sorted(node["inputs"].items()):
-            spec_ = validate_input_spec(info[cls], name)
-            if spec_ is None or validate_is_link(value):
+            spec_ = _input_spec(info[cls], name)
+            if spec_ is None or _is_link(value):
                 continue
-            options = validate_combo_options(spec_)
+            options = _combo_options(spec_)
             if options is not None:
                 if value in options or (nid in bound_loaders and name == "image"):
                     continue
                 inherited = isinstance(base, dict) and base.get("inputs", {}).get(name) == value
                 out.append(
-                    validate_diag(
+                    _diag(
                         "candidate" if free and not inherited else "dependency",
                         f"Node {nid} input {name}={value!r} is not among installed choices",
                         node=nid,
@@ -475,25 +477,25 @@ def validate_resources(
                     )
                 )
                 continue
-            out += validate_bounds(nid, name, value, spec_)
+            out += _bounds(nid, name, value, spec_)
     return out
 
 
-def validate_bounds(nid: str, name: str, value: Any, spec: list[Any]) -> list[Diagnostic]:
+def _bounds(nid: str, name: str, value: Any, spec: list[Any]) -> list[Diagnostic]:
     kind = spec[0]
     opts = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
     where = {"node": nid, "input": name}
     if kind in ("INT", "FLOAT"):
         ok = (
-            validate_is_int(value)
+            _is_int(value)
             if kind == "INT"
             else isinstance(value, (int, float)) and not isinstance(value, bool)
         )
         if not ok:
-            return [validate_diag("candidate", f"Node {nid} input {name} must be {kind}", **where)]
+            return [_diag("candidate", f"Node {nid} input {name} must be {kind}", **where)]
         if "min" in opts and value < opts["min"] or "max" in opts and value > opts["max"]:
             return [
-                validate_diag(
+                _diag(
                     "candidate",
                     f"Node {nid} input {name}={value} is outside "
                     f"[{opts.get('min')}, {opts.get('max')}]",
@@ -501,29 +503,29 @@ def validate_bounds(nid: str, name: str, value: Any, spec: list[Any]) -> list[Di
                 )
             ]
     elif kind == "BOOLEAN" and not isinstance(value, bool):
-        return [validate_diag("candidate", f"Node {nid} input {name} must be boolean", **where)]
+        return [_diag("candidate", f"Node {nid} input {name} must be boolean", **where)]
     elif kind == "STRING" and not isinstance(value, str):
-        return [validate_diag("candidate", f"Node {nid} input {name} must be a string", **where)]
+        return [_diag("candidate", f"Node {nid} input {name} must be a string", **where)]
     return []
 
 
-def validate_source_keys(graph: dict[str, Any], pointer: str) -> set[tuple[Any, ...]]:
+def _source_keys(graph: dict[str, Any], pointer: str) -> set[tuple[Any, ...]]:
     """Identities of the value source behind a pointer, for shared-source detection."""
-    value = validate_resolve(graph, pointer)
-    if validate_is_link(value):
+    value = _resolve(graph, pointer)
+    if _is_link(value):
         return {("out", str(value[0]), value[1])}
     keys: set[tuple[Any, ...]] = {("lit", pointer)}
-    tokens = validate_tokens(pointer)
+    tokens = _tokens(pointer)
     if tokens:
         nid = tokens[0]
         for node in graph.values():
             for v in node["inputs"].values():
-                if validate_is_link(v) and str(v[0]) == nid:
+                if _is_link(v) and str(v[0]) == nid:
                     keys.add(("out", nid, v[1]))
     return keys
 
 
-def validate_is_graph(doc: Any) -> bool:
+def _is_graph(doc: Any) -> bool:
     return (
         isinstance(doc, dict)
         and bool(doc)
@@ -536,11 +538,11 @@ def validate_is_graph(doc: Any) -> bool:
     )
 
 
-def validate_pointer_list(section: Any) -> list[str]:
+def _pointer_list(section: Any) -> list[str]:
     return [p for p in section if isinstance(p, str)] if isinstance(section, list) else []
 
 
-def validate_requested_choices(controls: Object, requested: Object) -> list[Diagnostic]:
+def _requested_choices(controls: Object, requested: Object) -> list[Diagnostic]:
     """Delegated work keeps every explicit randomness choice the operator requested."""
     final = {
         item["path"]: item
@@ -554,10 +556,10 @@ def validate_requested_choices(controls: Object, requested: Object) -> list[Diag
         ptr = want["path"]
         got = final.get(ptr)
         if got is None:
-            out.append(validate_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
+            out.append(_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
         elif any(got.get(k) != want[k] for k in ("policy", "start") if k in want):
             out.append(
-                validate_diag(
+                _diag(
                     "candidate",
                     f"Requested policy and start for {ptr} must be kept: "
                     f"{want.get('policy')} from {want.get('start')}",
@@ -567,7 +569,7 @@ def validate_requested_choices(controls: Object, requested: Object) -> list[Diag
     return out
 
 
-def validate_locks(
+def _locks(
     graph: dict[str, Any],
     basis_graph: dict[str, Any] | None,
     controls: Object,
@@ -575,33 +577,31 @@ def validate_locks(
     requested: Object,
 ) -> list[Diagnostic]:
     """Inherited and requested frozen values survive even when the final controls omit them."""
-    final = set(validate_pointer_list(controls.get("frozen")))
+    final = set(_pointer_list(controls.get("frozen")))
     starts = {
         item["path"]: item["start"]
         for item in requested.get("randomness", [])
         if isinstance(item, dict) and "path" in item and "start" in item
     }
     out: list[Diagnostic] = []
-    requested_frozen = validate_pointer_list(requested.get("frozen"))
+    requested_frozen = _pointer_list(requested.get("frozen"))
     origins = {p: "final" for p in final}
     origins |= {p: "requested" for p in requested_frozen}
-    origins |= {p: "inherited" for p in validate_pointer_list(basis_controls.get("frozen"))}
+    origins |= {p: "inherited" for p in _pointer_list(basis_controls.get("frozen"))}
     for ptr, origin in origins.items():
         if ptr not in final:
-            out.append(
-                validate_diag("candidate", f"Keep {origin} frozen input {ptr}", path=ptr)
-            )
-        value = validate_resolve(graph, ptr)
+            out.append(_diag("candidate", f"Keep {origin} frozen input {ptr}", path=ptr))
+        value = _resolve(graph, ptr)
         if value is _MISSING:
             if ptr not in final:
-                out.append(validate_diag("candidate", f"Frozen input {ptr} was removed", path=ptr))
+                out.append(_diag("candidate", f"Frozen input {ptr} was removed", path=ptr))
             continue
-        expected = starts.get(ptr, _MISSING) if ptr in requested_frozen else _MISSING
+        expected = starts.get(ptr, _MISSING) if origin == "requested" else _MISSING
         if expected is _MISSING and basis_graph is not None:
-            expected = validate_resolve(basis_graph, ptr)
+            expected = _resolve(basis_graph, ptr)
         if expected is not _MISSING and expected != value:
             out.append(
-                validate_diag(
+                _diag(
                     "candidate",
                     f"Frozen input {ptr} changed from {expected!r} to {value!r}",
                     path=ptr,
@@ -610,7 +610,7 @@ def validate_locks(
     return out
 
 
-def validate_missing_sources(
+def _missing_sources(
     graph: dict[str, Any], basis_graph: dict[str, Any] | None, controls: Object
 ) -> list[Diagnostic]:
     """Every eligible stochastic source needs a policy or a freeze in the final controls."""
@@ -618,7 +618,7 @@ def validate_missing_sources(
         item["path"]
         for item in controls.get("randomness", [])
         if isinstance(item, dict) and "path" in item
-    } | set(validate_pointer_list(controls.get("frozen")))
+    } | set(_pointer_list(controls.get("frozen")))
     inherited = eligible_sources(basis_graph) if basis_graph is not None else {}
     out: list[Diagnostic] = []
     for ptr in sorted(set(eligible_sources(graph)) - covered):
@@ -626,11 +626,11 @@ def validate_missing_sources(
             message = f"Source {ptr} was added by the edit. Update controls with its policy"
         else:
             message = f"Source {ptr} has no policy in controls"
-        out.append(validate_diag("candidate", message, path=ptr))
+        out.append(_diag("candidate", message, path=ptr))
     return out
 
 
-def validate_controls(
+def _controls(
     graph: dict[str, Any],
     basis_graph: dict[str, Any] | None,
     controls: Object,
@@ -640,58 +640,54 @@ def validate_controls(
     """Returns (diagnostics, checked, deferred) for the control document."""
     diags: list[Diagnostic] = []
     deferred: list[str] = []
-    shape = validate_controls_shape(controls)
+    shape = _controls_shape(controls)
     for problem in shape:
-        diags.append(validate_diag("candidate", f"{problem['field']}: {problem['message']}"))
+        diags.append(_diag("candidate", f"{problem['field']}: {problem['message']}"))
     if shape:
         return diags, ["controls"], deferred
     checked = ["controls", "frozen values", "shared sources"]
-    eligible = eligible_sources(graph)
+    blockers: list[str] = []
+    eligible = eligible_sources(graph, blockers)
+    diags.extend(_diag("candidate", problem) for problem in blockers)
     requested = ctx.requested_controls
-    diags += validate_locks(graph, basis_graph, controls, basis_controls or {}, requested)
-    diags += validate_missing_sources(graph, basis_graph, controls)
+    diags += _locks(graph, basis_graph, controls, basis_controls or {}, requested)
+    diags += _missing_sources(graph, basis_graph, controls)
     if ctx.source_kind == "instruction":
-        diags += validate_requested_choices(controls, requested)
+        diags += _requested_choices(controls, requested)
     members: list[tuple[str, str, str, int]] = []  # pointer, role, policy, start
     for item in controls.get("randomness", []):
         ptr = item["path"]
-        value = validate_resolve(graph, ptr)
+        value = _resolve(graph, ptr)
         if value is _MISSING:
-            diags.append(
-                validate_diag("candidate", f"Randomness source {ptr} does not exist", path=ptr)
-            )
+            diags.append(_diag("candidate", f"Randomness source {ptr} does not exist", path=ptr))
             continue
-        if validate_is_link(value):
+        if _is_link(value):
             if item["policy"] != "fixed":
-                diags.append(
-                    validate_diag("candidate", f"{ptr} is linked. Vary its source instead.")
-                )
+                diags.append(_diag("candidate", f"{ptr} is linked. Vary its source instead."))
         elif ptr not in eligible:
             diags.append(
-                validate_diag(
+                _diag(
                     "candidate",
                     f"{ptr} is not a seed input, so it cannot be a randomness source",
                     path=ptr,
                 )
             )
             continue
-        before = _MISSING if basis_graph is None else validate_resolve(basis_graph, ptr)
+        before = _MISSING if basis_graph is None else _resolve(basis_graph, ptr)
         if before is not _MISSING and before != value and item["start"] != value:
             diags.append(
-                validate_diag(
-                    "candidate", f"Edited seed {ptr} disagrees with the requested start value."
-                )
+                _diag("candidate", f"Edited seed {ptr} disagrees with the requested start value.")
             )
         if ptr in controls.get("frozen", []) and item["start"] != value:
-            diags.append(validate_diag("candidate", f"Frozen value at {ptr} must remain unchanged"))
+            diags.append(_diag("candidate", f"Frozen value at {ptr} must remain unchanged"))
         members.append((ptr, "randomness", item["policy"], item.get("start", 0)))
     for ptr in controls.get("frozen", []):
-        value = validate_resolve(graph, ptr)
+        value = _resolve(graph, ptr)
         if value is _MISSING:
-            diags.append(validate_diag("candidate", f"Frozen input {ptr} does not exist", path=ptr))
+            diags.append(_diag("candidate", f"Frozen input {ptr} does not exist", path=ptr))
             continue
         members.append((ptr, "frozen", "fixed", 0))
-    keyed = [(m, validate_source_keys(graph, m[0])) for m in members]
+    keyed = [(m, _source_keys(graph, m[0])) for m in members]
     reported: set[tuple[str, str]] = set()
     for i, (a, ka) in enumerate(keyed):
         for b, kb in keyed[i + 1 :]:
@@ -705,7 +701,7 @@ def validate_controls(
                     continue
                 reported.add(pair)
                 diags.append(
-                    validate_diag(
+                    _diag(
                         "candidate",
                         f"{a[0]} and {b[0]} share one source and cannot vary independently",
                         paths=[a[0], b[0]],
@@ -718,7 +714,7 @@ def validate_controls(
             node = graph.get(str(loader))
             if node is None or "image" not in node["inputs"]:
                 diags.append(
-                    validate_diag(
+                    _diag(
                         "candidate",
                         f"Image loader {loader} is not a node with an image input",
                         node=loader,
@@ -732,7 +728,7 @@ def validate_controls(
             for p in bound if isinstance(bound, list) else [bound]:
                 if not Path(p).is_file():
                     diags.append(
-                        validate_diag(
+                        _diag(
                             "dependency",
                             f"Input image for binding {binding} is missing: {p}",
                             node=loader,
@@ -742,7 +738,7 @@ def validate_controls(
     return diags, checked, deferred
 
 
-async def validate_object_info(url: str) -> tuple[dict[str, Any] | None, str]:
+async def object_info(url: str) -> tuple[dict[str, Any] | None, str]:
     try:
         async with httpx.AsyncClient(trust_env=False, timeout=OBJECT_INFO_TIMEOUT) as client:
             resp = await client.get(f"{url.rstrip('/')}/object_info")
@@ -755,7 +751,7 @@ async def validate_object_info(url: str) -> tuple[dict[str, Any] | None, str]:
     return data, ""
 
 
-def validate_unique(items: Iterable[str]) -> list[str]:
+def _unique(items: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
 
@@ -764,7 +760,7 @@ async def validate(
 ) -> Validation:
     """Run every available check; defer the ones needing a live resource."""
     result = Validation()
-    graph, diags = validate_load_graph(candidate)
+    graph, diags = _load_graph(candidate)
     result.checked.append("readable API JSON")
     result.diagnostics += diags
     if graph is None:
@@ -773,10 +769,10 @@ async def validate(
     basis_graph: dict[str, Any] | None = None
     if basis is not None:
         try:
-            loaded = validate_read_json(basis.artifact)
+            loaded = _read_json(basis.artifact)
         except (OSError, ValueError):
             loaded = None
-        if validate_is_graph(loaded):
+        if _is_graph(loaded):
             basis_graph = loaded
         else:
             result.deferred.append("inherited values: basis artifact unreadable")
@@ -786,20 +782,18 @@ async def validate(
     if ctx.stop.is_set():
         result.deferred.append("installed nodes and resources: stopped before contacting ComfyUI")
     else:
-        info, reason = await validate_object_info(url)
+        info, reason = await object_info(url)
         if info is None:
             result.deferred.append(f"installed nodes and resources: ComfyUI unreachable ({reason})")
             result.diagnostics.append(
-                validate_diag(
-                    "infrastructure", f"ComfyUI at {url} did not provide object_info: {reason}"
-                )
+                _diag("infrastructure", f"ComfyUI at {url} did not provide object_info: {reason}")
             )
 
-    link_diags, cycle_diags = validate_links(graph, info)
+    link_diags, cycle_diags = links(graph, info)
     result.checked += ["graph structure", "links", "cycles"]
     result.diagnostics += link_diags + cycle_diags
 
-    control_diags, checked, deferred = validate_controls(
+    control_diags, checked, deferred = _controls(
         graph, basis_graph, controls, ctx, basis.controls if basis else None
     )
     result.diagnostics += control_diags
@@ -813,7 +807,7 @@ async def validate(
             else set()
         )
         result.checked += ["installed nodes", "installed resources", "input bounds"]
-        result.diagnostics += validate_resources(ctx, graph, info, basis_graph, bound)
+        result.diagnostics += resources(ctx, graph, info, basis_graph, bound)
 
-    result.checked = validate_unique(result.checked)
+    result.checked = _unique(result.checked)
     return result

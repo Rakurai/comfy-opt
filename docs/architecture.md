@@ -10,3 +10,32 @@ The [Artokun primer](primer-comfyui-mcp.md) documents domain tools.
 Trellis owns editable workspace paths and previews. A real workspace file
 Trellis/ID.json uses the SaveImage prefix Trellis/ID/preview.
 Managed outputs are retrieved separately into Loam's assigned run directory.
+
+## Review and execution
+
+The adapter discovers stochastic inputs by node class and input role in
+`sources.py`. A shared integer constant can vary only when its consumers are
+seed inputs. An ambiguous link blocks preparation. Each LoadImage needs a
+stable input binding. Missing bindings can be supplied during review.
+Final validation compares the candidate with both the parent and the request
+so removing a freeze does not authorize a change. Explicit seed edits require
+a corresponding start value. Only the declared node classes support variation.
+
+Artokun 1.3.0 converts UI saves to API graphs. The adapter retains its local
+editable-copy writer and validation. In an offline comparison using synthetic
+node definitions, Artokun reproduced the ordinary seed and links, but JavaScript
+rounded 9007199254740993 to 9007199254740992 and its validator accepted strength
+3 against a maximum of 1. The save tool accepts library-relative destinations.
+Local writing preserves exact integers and targets the assigned workspace file.
+For large seeds use API JSON or PNG prompt metadata. External canvas software
+can lose precision, and the adapter cannot recover digits already lost.
+Validation also needs to work without a live target and distinguish missing
+resources from graph defects.
+
+Loam assigns each change an opaque output scope. SaveImage prefixes use that
+scope across runs. A new scope routes siblings independently and does not imply
+independent randomness. Cached branches supply no new files. A wholly cached
+draw retains submission evidence and a limitation without a completed sample.
+The submitted file names the exact graph under the run's `submitted/` directory.
+The record carries seed values and routing for display. Custom savers without
+a literal filename prefix may not support scoped routing.

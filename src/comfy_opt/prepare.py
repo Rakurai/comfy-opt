@@ -15,7 +15,7 @@ from mcp.types import TextContent
 from PIL import Image
 
 from comfy_opt.sources import eligible_sources
-from comfy_opt.validate import validate_links, validate_object_info, validate_resources
+from comfy_opt.validate import links, object_info, resources
 
 
 def write(path: Path, data: Object) -> None:
@@ -139,19 +139,15 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
         await asyncio.to_thread(
             discover, graph, parent, basis.controls if basis else {}, result, ctx.settings
         )
-        info, reason = await validate_object_info(
-            ctx.settings.get("comfyui_url", "http://127.0.0.1:8188")
-        )
-        links, cycles = validate_links(graph, info)
-        result.warnings.extend(d.message for d in links + cycles)
+        info, reason = await object_info(ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"))
+        bad_links, cycles = links(graph, info)
+        result.warnings.extend(d.message for d in bad_links + cycles)
         if info is None:
             result.warnings.append(f"Installed node checks deferred: {reason}")
         else:
             result.warnings.extend(
                 d.message
-                for d in validate_resources(
-                    ctx, graph, info, parent, set(result.controls["images"])
-                )
+                for d in resources(ctx, graph, info, parent, set(result.controls["images"]))
             )
         write(folder / "workflow.json", graph)
         result.artifact = folder / "workflow.json"
