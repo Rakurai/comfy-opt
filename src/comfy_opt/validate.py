@@ -12,8 +12,11 @@ from typing import Any
 
 import httpx
 import jsonpatch
+from jsonpointer import EndOfList, JsonPointer, JsonPointerException
 from loam.adapter import Basis, Context, Object, Validation
 from loam.models import Diagnostic
+
+from comfy_opt.sources import eligible_sources
 
 DEFAULT_URL = "http://127.0.0.1:8188"
 POLICIES = ("fixed", "increment", "random")
@@ -43,34 +46,28 @@ def validate_is_int(value: Any) -> bool:
 
 
 def validate_pointer_ok(pointer: Any) -> bool:
-    if not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
+    if not isinstance(pointer, str):
         return False
-    for part in pointer.split("/")[1:]:
-        i = part.find("~")
-        while i != -1:
-            if part[i + 1 : i + 2] not in ("0", "1"):
-                return False
-            i = part.find("~", i + 2)
+    try:
+        JsonPointer(pointer)
+    except JsonPointerException:
+        return False
     return True
 
 
 def validate_tokens(pointer: str) -> list[str]:
-    return [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
+    return list(JsonPointer(pointer).parts)
 
 
 _MISSING = object()
 
 
 def validate_resolve(doc: Any, pointer: str) -> Any:
-    cur = doc
-    for token in validate_tokens(pointer):
-        if isinstance(cur, dict) and token in cur:
-            cur = cur[token]
-        elif isinstance(cur, list) and token.isdigit() and int(token) < len(cur):
-            cur = cur[int(token)]
-        else:
-            return _MISSING
-    return cur
+    try:
+        value = JsonPointer(pointer).resolve(doc, default=_MISSING)
+    except JsonPointerException:
+        return _MISSING
+    return _MISSING if isinstance(value, EndOfList) else value
 
 
 def validate_read_json(path: Path) -> Any:
@@ -99,7 +96,7 @@ def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Obj
     else:
         seen: set[str] = set()
         for i, item in enumerate(rand):
-            at = f".randomness[{i}]"
+            at = f".randomness.{i}"
             if not isinstance(item, dict):
                 bad(at, "must be an object")
                 continue
@@ -120,7 +117,7 @@ def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Obj
     else:
         for i, ptr in enumerate(frozen):
             if not validate_pointer_ok(ptr) or not ptr:
-                bad(f".frozen[{i}]", "must be a JSON pointer")
+                bad(f".frozen.{i}", "must be a JSON pointer")
     images = controls.get("images", {})
     if not isinstance(images, dict):
         bad(".images", "must map loader node IDs to binding names")
@@ -136,7 +133,7 @@ def validate_patch_shape(edits: Any, field: str) -> list[Object]:
         return [{"field": field, "message": "must be a non-empty list of RFC 6902 operations"}]
     out: list[Object] = []
     for i, edit in enumerate(edits):
-        at = f"{field}[{i}]"
+        at = f"{field}.{i}"
         if not isinstance(edit, dict):
             out.append({"field": at, "message": "operation must be an object"})
             continue
@@ -177,25 +174,12 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
                     ):
                         out.append(
                             {
-                                "field": f"controls.randomness[{idx}].policy",
+                                "field": f"controls.randomness.{idx}.policy",
                                 "message": "Frozen sources must stay fixed",
                             }
                         )
-        if not out and request.get("review_controls") is not None:
-            review = request["review_controls"]
-            current = request.get("controls", {})
-            required = {row["path"] for row in review.get("randomness", [])}
-            actual = {row["path"] for row in current.get("randomness", [])}
-            if actual != required:
-                out.append(
-                    {
-                        "field": "controls.randomness",
-                        "message": "Confirm the policy for each reviewed source: "
-                        + ", ".join(sorted(required ^ actual)),
-                    }
-                )
-            if set(review.get("frozen", [])) - set(current.get("frozen", [])):
-                out.append({"field": "controls.frozen", "message": "Keep inherited frozen inputs"})
+        if not out and isinstance(request.get("review_controls"), dict):
+            out += check_review(request["review_controls"], request)
         out += validate_execution(request.get("execution"))
     elif kind in ("create", "update"):
         values = request.get("settings", request)
@@ -211,7 +195,38 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
         else:
             for i, q in enumerate(questions):
                 if not isinstance(q, dict) or not q.get("id"):
-                    out.append({"field": f"questions[{i}]", "message": "needs an id"})
+                    out.append({"field": f"questions.{i}", "message": "needs an id"})
+    return out
+
+
+def check_review(review: Object, request: Object) -> list[Object]:
+    """The final request must settle every source and image binding that was reviewed."""
+    out: list[Object] = []
+    current = request.get("controls") or {}
+    required = {row["path"] for row in review.get("randomness", []) if "path" in row}
+    actual = {row["path"] for row in current.get("randomness", [])}
+    if actual != required:
+        out.append(
+            {
+                "field": "controls.randomness",
+                "message": "Confirm the policy for each reviewed source: "
+                + ", ".join(sorted(required ^ actual)),
+            }
+        )
+    if set(review.get("frozen", [])) - set(current.get("frozen", [])):
+        out.append({"field": "controls.frozen", "message": "Keep inherited frozen inputs"})
+    images = review.get("images")
+    supplied = request.get("inputs")
+    supplied = supplied if isinstance(supplied, dict) else {}
+    if isinstance(images, dict):
+        for binding in sorted({b for b in images.values() if isinstance(b, str)}):
+            if binding not in supplied:
+                out.append(
+                    {
+                        "field": f"inputs.{binding}",
+                        "message": f"Supply the image for reviewed binding {binding}",
+                    }
+                )
     return out
 
 
@@ -257,7 +272,7 @@ async def apply_edits(ctx: Context, candidate: Path, edits: list[Object]) -> lis
     for i, edit in enumerate(edits):
         try:
             doc = jsonpatch.apply_patch(doc, [edit], in_place=False)
-        except Exception as exc:  # jsonpatch raises several unrelated types
+        except (jsonpatch.JsonPatchException, JsonPointerException) as exc:
             return [
                 validate_diag(
                     "candidate",
@@ -508,11 +523,119 @@ def validate_source_keys(graph: dict[str, Any], pointer: str) -> set[tuple[Any, 
     return keys
 
 
+def validate_is_graph(doc: Any) -> bool:
+    return (
+        isinstance(doc, dict)
+        and bool(doc)
+        and all(
+            isinstance(n, dict)
+            and isinstance(n.get("class_type"), str)
+            and isinstance(n.get("inputs"), dict)
+            for n in doc.values()
+        )
+    )
+
+
+def validate_pointer_list(section: Any) -> list[str]:
+    return [p for p in section if isinstance(p, str)] if isinstance(section, list) else []
+
+
+def validate_requested_choices(controls: Object, requested: Object) -> list[Diagnostic]:
+    """Delegated work keeps every explicit randomness choice the operator requested."""
+    final = {
+        item["path"]: item
+        for item in controls.get("randomness", [])
+        if isinstance(item, dict) and "path" in item
+    }
+    out: list[Diagnostic] = []
+    for want in requested.get("randomness", []) if isinstance(requested, dict) else []:
+        if not isinstance(want, dict) or not isinstance(want.get("path"), str):
+            continue
+        ptr = want["path"]
+        got = final.get(ptr)
+        if got is None:
+            out.append(validate_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
+        elif any(got.get(k) != want[k] for k in ("policy", "start") if k in want):
+            out.append(
+                validate_diag(
+                    "candidate",
+                    f"Requested policy and start for {ptr} must be kept: "
+                    f"{want.get('policy')} from {want.get('start')}",
+                    path=ptr,
+                )
+            )
+    return out
+
+
+def validate_locks(
+    graph: dict[str, Any],
+    basis_graph: dict[str, Any] | None,
+    controls: Object,
+    basis_controls: Object,
+    requested: Object,
+) -> list[Diagnostic]:
+    """Inherited and requested frozen values survive even when the final controls omit them."""
+    final = set(validate_pointer_list(controls.get("frozen")))
+    starts = {
+        item["path"]: item["start"]
+        for item in requested.get("randomness", [])
+        if isinstance(item, dict) and "path" in item and "start" in item
+    }
+    out: list[Diagnostic] = []
+    requested_frozen = validate_pointer_list(requested.get("frozen"))
+    origins = {p: "final" for p in final}
+    origins |= {p: "requested" for p in requested_frozen}
+    origins |= {p: "inherited" for p in validate_pointer_list(basis_controls.get("frozen"))}
+    for ptr, origin in origins.items():
+        if ptr not in final:
+            out.append(
+                validate_diag("candidate", f"Keep {origin} frozen input {ptr}", path=ptr)
+            )
+        value = validate_resolve(graph, ptr)
+        if value is _MISSING:
+            if ptr not in final:
+                out.append(validate_diag("candidate", f"Frozen input {ptr} was removed", path=ptr))
+            continue
+        expected = starts.get(ptr, _MISSING) if ptr in requested_frozen else _MISSING
+        if expected is _MISSING and basis_graph is not None:
+            expected = validate_resolve(basis_graph, ptr)
+        if expected is not _MISSING and expected != value:
+            out.append(
+                validate_diag(
+                    "candidate",
+                    f"Frozen input {ptr} changed from {expected!r} to {value!r}",
+                    path=ptr,
+                )
+            )
+    return out
+
+
+def validate_missing_sources(
+    graph: dict[str, Any], basis_graph: dict[str, Any] | None, controls: Object
+) -> list[Diagnostic]:
+    """Every eligible stochastic source needs a policy or a freeze in the final controls."""
+    covered = {
+        item["path"]
+        for item in controls.get("randomness", [])
+        if isinstance(item, dict) and "path" in item
+    } | set(validate_pointer_list(controls.get("frozen")))
+    inherited = eligible_sources(basis_graph) if basis_graph is not None else {}
+    out: list[Diagnostic] = []
+    for ptr in sorted(set(eligible_sources(graph)) - covered):
+        if basis_graph is not None and ptr not in inherited:
+            message = f"Source {ptr} was added by the edit. Update controls with its policy"
+        else:
+            message = f"Source {ptr} has no policy in controls"
+        out.append(validate_diag("candidate", message, path=ptr))
+    return out
+
+
 def validate_controls(
     graph: dict[str, Any],
     basis_graph: dict[str, Any] | None,
     controls: Object,
     ctx: Context,
+    basis_controls: Object | None = None,
 ) -> tuple[list[Diagnostic], list[str], list[str]]:
     """Returns (diagnostics, checked, deferred) for the control document."""
     diags: list[Diagnostic] = []
@@ -523,6 +646,12 @@ def validate_controls(
     if shape:
         return diags, ["controls"], deferred
     checked = ["controls", "frozen values", "shared sources"]
+    eligible = eligible_sources(graph)
+    requested = ctx.requested_controls
+    diags += validate_locks(graph, basis_graph, controls, basis_controls or {}, requested)
+    diags += validate_missing_sources(graph, basis_graph, controls)
+    if ctx.source_kind == "instruction":
+        diags += validate_requested_choices(controls, requested)
     members: list[tuple[str, str, str, int]] = []  # pointer, role, policy, start
     for item in controls.get("randomness", []):
         ptr = item["path"]
@@ -532,26 +661,27 @@ def validate_controls(
                 validate_diag("candidate", f"Randomness source {ptr} does not exist", path=ptr)
             )
             continue
-        if not validate_is_link(value) and not validate_is_int(value):
+        if validate_is_link(value):
+            if item["policy"] != "fixed":
+                diags.append(
+                    validate_diag("candidate", f"{ptr} is linked. Vary its source instead.")
+                )
+        elif ptr not in eligible:
             diags.append(
                 validate_diag(
-                    "candidate", f"Randomness source {ptr} is not an integer input", path=ptr
+                    "candidate",
+                    f"{ptr} is not a seed input, so it cannot be a randomness source",
+                    path=ptr,
                 )
             )
             continue
-        if (
-            ctx.source_kind == "edits"
-            and basis_graph
-            and validate_resolve(basis_graph, ptr) != value
-            and item["start"] != value
-        ):
+        before = _MISSING if basis_graph is None else validate_resolve(basis_graph, ptr)
+        if before is not _MISSING and before != value and item["start"] != value:
             diags.append(
                 validate_diag(
                     "candidate", f"Edited seed {ptr} disagrees with the requested start value."
                 )
             )
-        if item["policy"] != "fixed" and validate_is_link(value):
-            diags.append(validate_diag("candidate", f"{ptr} is linked. Vary its source instead."))
         if ptr in controls.get("frozen", []) and item["start"] != value:
             diags.append(validate_diag("candidate", f"Frozen value at {ptr} must remain unchanged"))
         members.append((ptr, "randomness", item["policy"], item.get("start", 0)))
@@ -560,16 +690,6 @@ def validate_controls(
         if value is _MISSING:
             diags.append(validate_diag("candidate", f"Frozen input {ptr} does not exist", path=ptr))
             continue
-        if basis_graph is not None:
-            before = validate_resolve(basis_graph, ptr)
-            if before is not _MISSING and before != value:
-                diags.append(
-                    validate_diag(
-                        "candidate",
-                        f"Frozen input {ptr} changed from {before!r} to {value!r}",
-                        path=ptr,
-                    )
-                )
         members.append((ptr, "frozen", "fixed", 0))
     keyed = [(m, validate_source_keys(graph, m[0])) for m in members]
     reported: set[tuple[str, str]] = set()
@@ -654,8 +774,11 @@ async def validate(
     if basis is not None:
         try:
             loaded = validate_read_json(basis.artifact)
-            basis_graph = loaded if isinstance(loaded, dict) else None
         except (OSError, ValueError):
+            loaded = None
+        if validate_is_graph(loaded):
+            basis_graph = loaded
+        else:
             result.deferred.append("inherited values: basis artifact unreadable")
 
     info: dict[str, Any] | None = None
@@ -676,7 +799,9 @@ async def validate(
     result.checked += ["graph structure", "links", "cycles"]
     result.diagnostics += link_diags + cycle_diags
 
-    control_diags, checked, deferred = validate_controls(graph, basis_graph, controls, ctx)
+    control_diags, checked, deferred = validate_controls(
+        graph, basis_graph, controls, ctx, basis.controls if basis else None
+    )
     result.diagnostics += control_diags
     result.checked += checked
     result.deferred += deferred
