@@ -1,6 +1,43 @@
 # comfy-opt
 
-Install alongside a local Loam checkout with `uv sync`. Loam discovers the adapter
-through its Python entry point. Run `make check-fast` for lint and type checks.
-Trellis runs a ComfyUI instance for each project. See the [requirements](docs/PRD.md) and
-[architecture](docs/architecture.md).
+The ComfyUI adapter for Loam. It prepares and validates workflows, renders them on a
+project's own ComfyUI instance and measures the resulting images. Read the
+[requirements](docs/PRD.md) for intended behavior and the
+[architecture](docs/architecture.md) for design and known limits.
+
+## Prerequisites
+
+- Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).
+- A checkout of Loam in the sibling directory `../loam`. `pyproject.toml` installs it from there.
+- For rendering, a local ComfyUI installation. Trellis starts a separate instance for each project.
+- For UI conversion and [agent lookups](docs/primer-comfyui-mcp.md), Node.js with
+  `comfyui-mcp@1.3.0` in the npm cache. The adapter uses offline npx.
+
+## Local development
+
+```sh
+uv sync
+```
+
+`make setup` runs the same sync and also points git hooks at `.githooks`.
+Loam discovers `comfy-opt` through the `loam.adapters` entry point in the
+environment running the service. A checkout-local sync only installs into
+this project's environment.
+
+## Check
+
+```sh
+make check-fast
+```
+
+This runs Ruff and mypy. Run it before merging locally. Check that the
+cached MCP executable resolves without starting a server.
+
+```sh
+npm exec --offline --yes --package=comfyui-mcp@1.3.0 -- sh -c 'command -v comfyui-mcp'
+```
+
+## Optional Optimus
+
+Loam runs ComfyUI workflows without Optimus. Install Optimus separately to use its
+experiment loop.

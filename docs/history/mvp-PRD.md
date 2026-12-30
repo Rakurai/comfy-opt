@@ -1,8 +1,7 @@
-# comfy-opt product requirements
+# Historical comfy-opt requirements
 
-This document describes the intended product. [Architecture](../architecture.md) describes the plugin. **Essential** requirements protect what the operator can accomplish. **Contract** requirements describe behavior that Optimus and callers rely on.
-
-Historical requirements at the pre-loam tag. See the [current PRD](../PRD.md) for current authority.
+These requirements describe the `pre-loam` baseline. Use the [current PRD](../PRD.md)
+for product decisions and the [architecture](../architecture.md) for current ownership.
 
 ## Purpose
 

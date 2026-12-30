@@ -3,12 +3,14 @@
 Loam supplies [project evidence](../../loam/docs/contracts/loam-project-and-inspection.md),
 [adapter interfaces](../../loam/docs/contracts/loam-adapter.md) and the
 [service](../../loam/docs/contracts/loam-service.md).
-The adapter prepares formatted API graphs, captures layout and preview companions,
+The adapter prepares API graphs, captures layout and preview companions,
 applies JSON Patch, validates candidates and renders fixed graphs via native ComfyUI.
-Each job has its own prompt ID. Rendering never needs an agent.
-The [Artokun primer](primer-comfyui-mcp.md) documents domain tools.
-Trellis owns editable workspace paths and previews. A real workspace file
-Trellis/ID.json uses the SaveImage prefix Trellis/ID/preview.
+Loam assigns work and records evidence. Trellis manages the per-project
+ComfyUI process. Optimus can request work through Loam but has no role in
+executing a draw.
+Trellis owns editable workspace paths and previews. The adapter derives the
+SaveImage prefix `Trellis/ID/preview` from the assigned filename `ID.json`.
+Inspection copies never supply a new change automatically.
 Managed outputs are retrieved separately into Loam's assigned run directory.
 
 ## Review and execution
@@ -27,7 +29,7 @@ Final validation compares the candidate with both the parent and the request
 so removing a freeze does not authorize a change. Explicit seed edits require
 a corresponding start value. Only the declared node classes support variation.
 
-Artokun 1.3.0 converts UI saves to API graphs. The adapter retains its local
+[Artokun](primer-comfyui-mcp.md) converts UI saves to API graphs. The adapter retains its local
 editable-copy writer and validation. In an offline comparison using synthetic
 node definitions, Artokun reproduced the ordinary seed and links, but JavaScript
 rounded 9007199254740993 to 9007199254740992 and its validator accepted strength
@@ -36,11 +38,14 @@ Local writing preserves exact integers and targets the assigned workspace file.
 For large seeds use API JSON or PNG prompt metadata. External canvas software
 can lose precision, and the adapter cannot recover digits already lost.
 Validation also needs to work without a live target and distinguish missing
-resources from graph defects.
+resources from graph defects. An unavailable target defers installed-resource
+checks. Invalid graph structure can still be reported offline.
+
 The editable copy stages each bound LoadImage file on ComfyUI before reading
 node definitions, using the node- and content-specific upload names of managed
-renders. A missing file, unusable binding or refused upload fails the copy
-without writing it. A preview of the copy finds the staged file through the
+renders. Loam supplies construction inputs overlaid with the initial execution
+overrides. Subsequent runs do not replace those defaults. A missing file, unusable
+binding or refused upload fails the copy without writing it. A preview of the copy finds the staged file through the
 configured `input_dir`. A frozen loader filename that differs from the upload
 produces a copy warning. Publication still enforces the frozen value.
 
@@ -72,6 +77,12 @@ the sample's effective input bindings separately. A lock returns new fixed
 controls, leaves the original change untouched and provides no guarantee of
 pixel-identical rendering.
 
+When every source is fixed, the adapter submits at most one draw. Increment
+uses the change's draw sequence across runs. Random draws can repeat a value.
+Cancel targets the assigned prompt. If cancellation cannot be confirmed, local
+collection stops and the external job may finish. Late files stay outside
+managed evidence.
+
 ## Live draw activity
 
 Each draw opens ComfyUI’s native `/ws` with the same client ID as the HTTP
@@ -95,23 +106,18 @@ failures only reduce available detail.
 
 ## Agent equipment
 
-Loam loads the bundled [builder guidance](../src/comfy_opt/builder.md), five
-skills and four starting graphs. New workflow guidance is supplied directly
-for new builds. The other four skills load on demand. The adapter applies delegated patches together
+Loam supplies [builder guidance](../src/comfy_opt/builder.md) and, for a new
+workflow, [starting instructions](../src/comfy_opt/comfy-opt-plugin/skills/new-workflow/SKILL.md).
+Additional skills load on demand. The adapter applies delegated patches together
 with changes to randomness, frozen paths and image bindings. Loam uses the
 adapter's schema for these changes. A seed row copied from the parent can
 change unless frozen. A new or different row in the request is binding.
 The builder sees the binding rows and all frozen paths under `Must keep`.
 New seeds default to fixed. Exact submissions retain their supplied controls.
 
-The read-only MCP server exposes only `node_info` and `list_local_models`.
-Each call invokes the corresponding Artokun action with a one-action allowlist.
-For an exact class match, `node_info` returns just that class, including its
-choices in verbose mode. Partial searches retain Artokun's suggestions.
-Install Node and cache comfyui-mcp@1.3.0 before offline use. The image judge
-receives labelled images without tools. A question's `parameters.reference`
-is a project or external file reference resolved by Loam. A missing reference
-only prevents that question from being answered.
+Studio and the Optimus proposer share read-only measurement guidance.
+The judge receives labelled images without tools. Loam resolves a question's
+`parameters.reference` separately from the output being judged.
 
 ## Rubric methods
 
@@ -122,11 +128,19 @@ one image per output, including masks. Dimensions use stored pixels without
 orientation correction. Aspect ratio is width divided by height. Luminance
 uses Pillow’s 8-bit L conversion scaled to 0–1, ignoring alpha. Standard
 deviation uses the population. [Sharpness](../src/comfy_opt/observe_measures.py)
-retains its original definition. Each subject is decoded once and measured off
-the event loop. Answers are reported in question order, and Stop is checked
-between subjects.
+is the population variance of the four-neighbour Laplacian over interior
+pixels, or zero if either dimension is under three pixels. Direct measurements
+share one decode per subject and run off the event loop. The adapter reports
+direct answers in question order and checks Stop between subjects.
 
-All four visual templates share a judge request per output. Only include
-questions with available references. A failed call can affect the whole
+The adapter groups eligible visual questions per output. A missing reference
+makes only its question unavailable. A failed call can affect the whole
 group. A missing or unusable answer affects only its own question. Retain
 grouping until a controlled same-protocol comparison is reviewed.
+
+## Historical decisions
+
+The [earlier product requirements](history/mvp-PRD.md) and
+[agent-operated rendering decision](adr/0019-agents-operate-comfyui-through-mcp.md)
+describe the superseded plugin design. The [current requirements](PRD.md)
+govern the adapter.
