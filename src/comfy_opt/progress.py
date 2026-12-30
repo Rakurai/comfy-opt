@@ -64,6 +64,10 @@ class DrawProgress:
         elif state == "running":
             self.started = True
             await self.send("executing")
+        elif self.last and self.last[0] == "queued":
+            # Queue accounting cleared the wait. A new pending result must
+            # restore it even if no socket detail arrived in the meantime.
+            self.last = None
 
     async def listen(self, base: httpx.URL) -> None:
         try:
