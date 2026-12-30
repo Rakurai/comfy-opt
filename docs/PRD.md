@@ -28,6 +28,8 @@ Changing the prompt, sampler, model, resolution, steps, CFG or variation policy 
 
 Return results as they become available. An image sample needs a usable assigned output. A successful submission alone does not establish a completed sample. Retain usable files and report rejected output branches or failed siblings. Distinguish a cached repeat with no new realization from a newly produced sample. Report requested and actual counts, errors, known substitutions and limitations. A scoring failure leaves the render outcome intact. Stop only the requested work. Allow a late file to remain visible without automatically counting or scoring it.
 
+Report available progress for each assigned draw, including submission, confirmed acceptance, queueing, execution, cache use, observed node starts, node-local progress and result retrieval. Keep unrelated prompts and manual renders out of this activity. Report actual observations only. A node’s progress describes that node. Preserve normal execution, result collection and stopping when detailed progress is unavailable.
+
 **C6 · Measure and judge.** Supply deterministic measurements for available facts such as image dimensions, decodability and sharpness. Distinguish file facts from execution facts such as realized sample count. Answer only the requested questions. An empty rubric requires no observer. For visual judgments give the observer the relevant image and applicable questions together, with explicit bounds, choices or rating anchors. Return typed answers or specific unavailability reasons with method and revision information. One unreadable image must not erase valid answers about another.
 
 The same capabilities apply to retained subjects selected later. The adapter neither chooses experimental objectives nor determines which change the operator should keep. Keep credentials out of records, reports and logs.
@@ -39,6 +41,7 @@ The same capabilities apply to retained subjects selected later. The adapter nei
 - Publish an earlier preview after another generation advanced the canvas seed. Retain the selected preview as a separate reference. Lock its seed for one candidate and choose varying draws for another.
 - Keep a restoration seed fixed while varying a composition seed. With a shared source that prevents this, identify the conflict and preserve the locked setting.
 - Run work for two configured projects. Each uses its own resources and output location. A rejected output in one project does not conceal another successful file.
+- Render a workflow with a loader and a sampler. When the target reports both, expose both starts and the sampler’s step count. Ignore an unrelated prompt. Losing node updates must not lose the assigned result or change its outcome.
 - Measure a readable image and a corrupt sibling. Preserve the first answer and explain the second. A failed visual judgment leaves both the image and the mechanical measurement available.
 
 ## Revision priorities
