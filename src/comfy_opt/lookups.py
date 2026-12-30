@@ -38,13 +38,23 @@ async def _lookup(tool: str, action: str, **options: str | bool) -> CallToolResu
 async def node_info(node_type: str, verbose: bool = False) -> CallToolResult:
     """Inspect a ComfyUI class name for inputs and output slots. Use verbose for choices."""
     reply = await _lookup("create_workflow", "node_info", node_type=node_type, verbose=verbose)
-    if reply.is_error or verbose or not reply.content:
+    if reply.is_error or not reply.content:
         return reply
     block = reply.content[0]
     if not isinstance(block, TextContent) or not block.text.startswith("{"):
         return reply
-    nodes = json.loads(block.text).get("nodes", [])
-    exact = next((n for n in nodes if n["name"].casefold() == node_type.casefold()), None)
+    catalog = json.loads(block.text)
+    if verbose:
+        # Verbose replies are keyed by class, unless Artokun returns a search hint.
+        if "hint" in catalog:
+            return reply
+        name = next((key for key in catalog if key.casefold() == node_type.casefold()), None)
+        exact = {name: catalog[name]} if name else None
+    else:
+        exact = next(
+            (n for n in catalog.get("nodes", []) if n["name"].casefold() == node_type.casefold()),
+            None,
+        )
     if not exact:
         return reply
     return CallToolResult(

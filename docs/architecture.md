@@ -74,6 +74,8 @@ New seeds default to fixed. Exact submissions retain their supplied controls.
 
 The read-only MCP server exposes only `node_info` and `list_local_models`.
 Each call invokes the corresponding Artokun action with a one-action allowlist.
+For an exact class match, `node_info` returns just that class, including its
+choices in verbose mode. Partial searches retain Artokun's suggestions.
 Install Node and cache comfyui-mcp@1.3.0 before offline use. The image judge
 receives labelled images without tools. A question's `parameters.reference`
 is a project or external file reference resolved by Loam. A missing reference

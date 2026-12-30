@@ -58,3 +58,17 @@ def test_exact_lookup_drops_partial_matches(monkeypatch: pytest.MonkeyPatch) -> 
     block = reply.content[0]
     assert isinstance(block, TextContent)
     assert json.loads(block.text) == {"name": "KSampler", "output_types": ["LATENT"]}
+
+
+def test_verbose_choices_and_partial_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    sampler = {"input": {"required": {"scheduler": [["normal", "karras"]]}}}
+    catalog = {"KSamplerAdvanced": {}, "KSampler": sampler}
+
+    async def lookup(tool: str, action: str, **options: object) -> CallToolResult:
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(catalog))])
+
+    monkeypatch.setattr(lookups, "_lookup", lookup)
+    for name, expected in (("ksampler", {"KSampler": sampler}), ("sampler", catalog)):
+        block = asyncio.run(lookups.node_info(name, verbose=True)).content[0]
+        assert isinstance(block, TextContent)
+        assert json.loads(block.text) == expected
