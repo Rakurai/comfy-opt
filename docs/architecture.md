@@ -13,6 +13,12 @@ Managed outputs are retrieved separately into Loam's assigned run directory.
 
 ## Review and execution
 
+Preview review copies the selected PNG once. Its stored prompt and layout
+come from that same reference file. Reopening a published capture uses the
+retained executable and controls, independent of later workspace edits.
+Review restores the parent’s SaveImage prefix in place of preview routing.
+A changed LoadImage filename can reflect staging. Check its bound material.
+
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
 seed inputs. An ambiguous link blocks preparation. Each LoadImage needs a

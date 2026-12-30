@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 from email.parser import BytesParser
 from pathlib import Path
 
@@ -14,7 +15,9 @@ from PIL.PngImagePlugin import PngInfo
 from comfy_opt.adapter import ComfyOpt
 
 
-def test_review_uses_prompt_and_keeps_original_policy(tmp_path: Path) -> None:
+def test_review_uses_the_retained_preview_and_keeps_original_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     graph = {"3": {"class_type": "KSampler", "inputs": {"seed": 22}}}
     parent = tmp_path / "workflow.json"
     parent.write_text(json.dumps(graph))
@@ -28,14 +31,29 @@ def test_review_uses_prompt_and_keeps_original_policy(tmp_path: Path) -> None:
     ctx = Context(
         {"comfyui_url": "http://127.0.0.1:1"}, [], [tmp_path / "capture"], {}, None, asyncio.Event()
     )
+    # A new preview replaces the live path as capture starts.
+    replacement = tmp_path / "later.png"
+    meta = PngInfo()
+    meta.add_text("prompt", json.dumps({"3": {"class_type": "KSampler", "inputs": {"seed": 24}}}))
+    Image.new("RGB", (1, 1), "blue").save(replacement, pnginfo=meta)
+    copy_file = shutil.copyfile
+
+    def replace_and_copy(src: Path, dst: Path) -> None:
+        replacement.replace(preview)
+        copy_file(src, dst)
+
+    monkeypatch.setattr(shutil, "copyfile", replace_and_copy)
     adapter = ComfyOpt()
     result = asyncio.run(adapter.prepare(ctx, preview, basis))
     preview.unlink()
     assert result.artifact
-    assert json.loads(result.artifact.read_text())["3"]["inputs"]["seed"] == 23
-    assert result.controls["randomness"] == [policy | {"start": 23}]
+    reference = next(c.path for c in result.companions if c.role == "reference_image")
+    with Image.open(reference) as image:
+        prompt = json.loads(image.info["prompt"])
+    assert prompt["3"]["inputs"]["seed"] in (23, 24)
+    assert json.loads(result.artifact.read_text()) == prompt
+    assert result.controls["randomness"] == [policy | {"start": prompt["3"]["inputs"]["seed"]}]
     assert not result.unresolved
-    assert any(c.role == "reference_image" and c.path.is_file() for c in result.companions)
     assert adapter.check_request("change", {"review_controls": result.controls, "controls": {}}, {})
     assert json.loads(parent.read_text()) == graph
 

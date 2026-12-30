@@ -84,6 +84,11 @@ def discover(
                             f"LoadImage node {node_id} conflicts with another loader using "
                             f"binding {binding!r}. Use one photo or separate bindings."
                         )
+                    if before.get("class_type") == kind and before["inputs"].get("image") != name:
+                        result.warnings.append(
+                            f"LoadImage node {node_id} has a different filename. "
+                            f"Uploads can rename the same photo. Check input {binding!r}."
+                        )
                     result.inputs[binding] = image
                     continue
             issue = f"LoadImage node {node_id} needs a stable file for {name!r}"
@@ -120,14 +125,14 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
         source = source / "workflow.json"
     try:
         if source.suffix.lower() == ".png":
-            with Image.open(source) as image:
+            image_path = folder / "reference.png"
+            await asyncio.to_thread(shutil.copyfile, source, image_path)
+            with Image.open(image_path) as image:
                 if not image.info.get("prompt"):
                     raise SourceProblem("Preview lacks the submitted prompt metadata")
                 graph = json.loads(image.info["prompt"])
                 if image.info.get("workflow"):
                     layout = json.loads(image.info["workflow"])
-            image_path = folder / "reference.png"
-            await asyncio.to_thread(shutil.copyfile, source, image_path)
             result.companions.append(Companion("reference_image", image_path))
         else:
             graph = json.loads(source.read_text())
