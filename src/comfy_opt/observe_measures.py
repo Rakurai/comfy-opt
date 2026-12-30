@@ -1,4 +1,4 @@
-"""The sharpness measure of one decoded image, computed with Pillow alone.
+"""Statistics of one decoded image, computed with Pillow alone.
 
 Pure: it reads no file and knows nothing of runs or ComfyUI. Luminance is Pillow's `L` scaled to
 [0, 1]. A change to any definition here is a new `METRICS_VERSION`.
@@ -9,7 +9,7 @@ from __future__ import annotations
 from array import array
 from math import fsum, isfinite
 
-from PIL import Image, ImageMath
+from PIL import Image, ImageMath, ImageStat
 
 METRICS_VERSION = "metrics-1"
 
@@ -26,6 +26,14 @@ def finite(name: str, value: float) -> float:
     if not isfinite(value):
         raise NotFinite(f"the measure {name!r} is not finite ({value})")
     return float(value)
+
+
+def mean_luminance(image: Image.Image) -> float:
+    return ImageStat.Stat(image.convert("L")).mean[0] / _LEVELS
+
+
+def luminance_stddev(image: Image.Image) -> float:
+    return ImageStat.Stat(image.convert("L")).stddev[0] / _LEVELS
 
 
 def sharpness(image: Image.Image) -> float:

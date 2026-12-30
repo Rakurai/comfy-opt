@@ -1,4 +1,4 @@
-"""The image judge sees labelled images and loses only questions whose reference is unusable."""
+"""Observe catalog outputs independently, even with a missing reference."""
 
 import asyncio
 from pathlib import Path
@@ -8,6 +8,7 @@ from loam.adapter import AgentAssignment, Context, Evidence
 from loam.models import Method, Question, Subject
 from PIL import Image
 
+from comfy_opt.adapter import ComfyOpt
 from comfy_opt.observe import observe
 
 
@@ -57,11 +58,26 @@ def test_reference_question_gets_labelled_images_and_missing_reference_only_lose
             id="pose",
             text="How closely does the pose match R1?",
             scope="output",
-            type="integer",
+            type="number",
             method="judge",
             min=1,
             max=5,
-            parameters={"reference": str(reference)},
+            parameters={"reference": str(reference), "anchors": "1 = absent or tiny, 5 = exact"},
+        ),
+        Question(
+            id="color",
+            text="Which color?",
+            scope="output",
+            type="text",
+            method="judge",
+            choices=["blue", "red"],
+        ),
+        Question(
+            id="words",
+            text="What words are visible?",
+            scope="output",
+            type="text",
+            method="judge",
         ),
         Question(
             id="gone",
@@ -72,7 +88,7 @@ def test_reference_question_gets_labelled_images_and_missing_reference_only_lose
             parameters={"reference": str(tmp_path / "missing.png")},
         ),
     ]
-    facility = FakeFacility({"q1": True, "q2": 4})
+    facility = FakeFacility({"q1": False, "q2": 1, "q3": "blue", "q4": ""})
     report = _judge(tmp_path, facility, questions)
 
     (assignment,) = facility.assignments
@@ -81,9 +97,12 @@ def test_reference_question_gets_labelled_images_and_missing_reference_only_lose
     assert assignment.tools == []
     assert assignment.files == []
     assert "Same style" not in assignment.instructions
-    assert set(assignment.result_schema["properties"]) == {"q1", "q2"}
-    assert report.results["red"] == {"value": True}
-    assert report.results["pose"] == {"value": 4}
+    assert "1 = absent or tiny" in assignment.instructions
+    assert assignment.result_schema["properties"]["q3"]["enum"] == ["blue", "red", None]
+    assert report.results["red"] == {"value": False}
+    assert report.results["pose"] == {"value": 1}
+    assert report.results["color"] == {"value": "blue"}
+    assert report.results["words"] == {"value": ""}
     assert "unavailable" in report.results["gone"]
 
 
@@ -99,3 +118,34 @@ def test_all_references_missing_asks_no_one(tmp_path: Path) -> None:
     report = _judge(tmp_path, facility, [question])
     assert not facility.assignments
     assert "unavailable" in report.results["gone"]
+
+
+def test_catalog_measurements_on_a_mask_and_its_run(tmp_path: Path) -> None:
+    mask = tmp_path / "mask.png"
+    image = Image.new("L", (2, 1))
+    image.putpixel((1, 0), 255)
+    image.save(mask)
+    adapter = ComfyOpt()
+    questions = [
+        Question.model_validate(output)
+        for method in adapter.describe()["methods"]
+        for output in method["outputs"]
+        if output["method"] == "measure"
+    ]
+    subjects = [
+        Evidence(Subject(kind="output", id="mask"), {}, [mask]),
+        Evidence(Subject(kind="run", id="run"), {"completed": 1}, []),
+    ]
+    report = Recorder()
+    ctx = Context({}, [], [], {}, None, asyncio.Event())
+    asyncio.run(adapter.observe(ctx, questions, subjects, report))
+    assert report.results == {
+        "decodable": {"value": True},
+        "width": {"value": 2},
+        "height": {"value": 1},
+        "aspect_ratio": {"value": 2},
+        "mean_luminance": {"value": 0.5},
+        "luminance_stddev": {"value": 0.5},
+        "sharpness": {"value": 0},
+        "completed": {"value": 1},
+    }

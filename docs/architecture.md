@@ -80,3 +80,19 @@ Install Node and cache comfyui-mcp@1.3.0 before offline use. The image judge
 receives labelled images without tools. A question's `parameters.reference`
 is a project or external file reference resolved by Loam. A missing reference
 only prevents that question from being answered.
+
+## Rubric methods
+
+The [catalog](../src/comfy_opt/observe.py) supplies method and output declarations
+to discovery. The flat measurements list is a projection of its direct outputs.
+Loam validates effective questions and computes summaries. The adapter reads
+one image per output, including masks. Dimensions use stored pixels without
+orientation correction. Aspect ratio is width divided by height. Luminance
+uses Pillow’s 8-bit L conversion scaled to 0–1, ignoring alpha. Standard
+deviation uses the population. [Sharpness](../src/comfy_opt/observe_measures.py)
+retains its original definition.
+
+All four visual templates share a judge request per output. Only include
+questions with available references. A failed call can affect the whole
+group. A missing or unusable answer affects only its own question. Retain
+grouping until a controlled same-protocol comparison is reviewed.

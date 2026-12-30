@@ -30,7 +30,9 @@ Return results as they become available. An image sample needs a usable assigned
 
 Report available progress for each assigned draw, including submission, confirmed acceptance, queueing, execution, cache use, observed node starts, node-local progress and result retrieval. Keep unrelated prompts and manual renders out of this activity. Report actual observations only. A node’s progress describes that node. Preserve normal execution, result collection and stopping when detailed progress is unavailable.
 
-**C6 · Measure and judge.** Supply deterministic measurements for available facts such as image dimensions, decodability and sharpness. Distinguish file facts from execution facts such as realized sample count. Answer only the requested questions. An empty rubric requires no observer. For visual judgments give the observer the relevant image and applicable questions together, with explicit bounds, choices or rating anchors. Return typed answers or specific unavailability reasons with method and revision information. One unreadable image must not erase valid answers about another.
+**C6 · Measure and judge.** Declare one small catalog through [Contract 2](../../loam/docs/contracts/loam-adapter.md) for the operator, Studio and the Optimus proposer. Supply concise read-only guidance for both agents. Each method states its evidence, scope, typed parameters and defaults, and maps each output to a flat question. Offer image properties (decodability, dimensions and aspect ratio), image statistics (mean luminance, luminance standard deviation and sharpness), run statistics (completed samples) and visual predicates, classifications, anchored ratings and short descriptions with optional reference images.
+
+Return one independent typed answer or specific unavailable reason for each requested question and applicable subject. Record the actual model or measurement revision. Apply output questions to every output, including masks. Keep references separate. A missing reference affects only its question. Preserve false, zero, empty text and explicit ratings for absence. An empty rubric requires no observer. The adapter decides which computations to share and which judgments to group. Supply the relevant image, references, bounds, choices and anchors. One unreadable image must not erase valid answers about another.
 
 The same capabilities apply to retained subjects selected later. The adapter neither chooses experimental objectives nor determines which change the operator should keep. Keep credentials out of records, reports and logs.
 
@@ -42,6 +44,7 @@ The same capabilities apply to retained subjects selected later. The adapter nei
 - Keep a restoration seed fixed while varying a composition seed. With a shared source that prevents this, identify the conflict and preserve the locked setting.
 - Run work for two configured projects. Each uses its own resources and output location. A rejected output in one project does not conceal another successful file.
 - Render a workflow with a loader and a sampler. When the target reports both, expose both starts and the sampler’s step count. Ignore an unrelated prompt. Losing node updates must not lose the assigned result or change its outcome.
+- Ask a predicate alongside a comparison with a missing reference. Preserve a false answer to the predicate. Only the comparison is unavailable.
 - Measure a readable image and a corrupt sibling. Preserve the first answer and explain the second. A failed visual judgment leaves both the image and the mechanical measurement available.
 
 ## Revision priorities

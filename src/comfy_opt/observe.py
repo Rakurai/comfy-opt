@@ -6,84 +6,137 @@ import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from loam.adapter import AgentAssignment, Context, Evidence, ObserveReport
+from loam.adapter import AgentAssignment, Context, Evidence, Object, ObserveReport
 from loam.models import Method, Question, Subject, Value
 from PIL import Image
 
-from comfy_opt.observe_measures import METRICS_VERSION, NotFinite, finite, sharpness
+from comfy_opt.observe_measures import (
+    METRICS_VERSION,
+    NotFinite,
+    finite,
+    luminance_stddev,
+    mean_luminance,
+    sharpness,
+)
 
-MEASUREMENTS: list[dict[str, Any]] = [
-    {
-        "id": "width",
-        "text": "Width of the output image in pixels.",
-        "scope": "output",
-        "type": "integer",
-        "method": "measure",
-        "measurement": "width",
-        "unit": "px",
-        "parameters": {},
-        "min": 1,
-        "max": None,
-        "choices": [],
-    },
-    {
-        "id": "height",
-        "text": "Height of the output image in pixels.",
-        "scope": "output",
-        "type": "integer",
-        "method": "measure",
-        "measurement": "height",
-        "unit": "px",
-        "parameters": {},
-        "min": 1,
-        "max": None,
-        "choices": [],
-    },
-    {
-        "id": "decodable",
-        "text": "Whether the output file decodes as an image.",
-        "scope": "output",
-        "type": "boolean",
-        "method": "measure",
-        "measurement": "decodable",
-        "unit": None,
-        "parameters": {},
-        "min": None,
-        "max": None,
-        "choices": [],
-    },
-    {
-        "id": "sharpness",
-        "text": (
-            "Variance of the 4-neighbour Laplacian of the luminance in [0, 1]; "
-            f"higher is sharper ({METRICS_VERSION})."
-        ),
-        "scope": "output",
-        "type": "number",
-        "method": "measure",
-        "measurement": "sharpness",
-        "unit": None,
-        "parameters": {},
-        "min": 0,
-        "max": None,
-        "choices": [],
-    },
-    {
-        "id": "completed",
-        "text": "Number of samples of the run that completed with a usable output.",
-        "scope": "run",
-        "type": "integer",
-        "method": "measure",
-        "measurement": "completed",
-        "unit": "samples",
-        "parameters": {},
-        "min": 0,
-        "max": None,
-        "choices": [],
-    },
+
+def _measure(
+    name: str,
+    text: str,
+    kind: Literal["boolean", "integer", "number"],
+    *,
+    unit: str | None = None,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    scope: Literal["output", "run"] = "output",
+) -> Object:
+    return Question(
+        id=name,
+        text=text,
+        scope=scope,
+        type=kind,
+        measurement=name,
+        unit=unit,
+        min=minimum,
+        max=maximum,
+    ).model_dump()
+
+
+def _visual(
+    name: str,
+    description: str,
+    kind: Literal["boolean", "number", "text"],
+    *fields: Object,
+) -> Object:
+    return dict(
+        name=name,
+        description=description,
+        scope="output",
+        evidence="Output image and optional reference image",
+        parameters=[
+            dict(name="text", type="text", required=True),
+            *fields,
+            dict(name="reference", type="reference", required=False),
+        ],
+        outputs=[Question(id="answer", scope="output", type=kind, method="judge").model_dump()],
+    )
+
+
+METHODS: list[Object] = [
+    dict(
+        name="image_properties",
+        description="Check whether a file decodes and measure its stored dimensions.",
+        scope="output",
+        evidence="Output file",
+        parameters=[],
+        outputs=[
+            _measure("decodable", "File decodes as an image.", "boolean"),
+            _measure("width", "Width in pixels.", "integer", unit="px", minimum=1),
+            _measure("height", "Height in pixels.", "integer", unit="px", minimum=1),
+            _measure("aspect_ratio", "Width divided by height.", "number", minimum=0),
+        ],
+    ),
+    dict(
+        name="image_statistics",
+        description="Measure luminance and detail using Pillow L scaled to 0–1.",
+        scope="output",
+        evidence="Decoded image",
+        parameters=[],
+        outputs=[
+            _measure("mean_luminance", "Mean luminance.", "number", minimum=0, maximum=1),
+            _measure(
+                "luminance_stddev",
+                "Population standard deviation of luminance.",
+                "number",
+                minimum=0,
+                maximum=0.5,
+            ),
+            _measure(
+                "sharpness",
+                "Variance of the four-neighbour Laplacian of luminance.",
+                "number",
+                minimum=0,
+            ),
+        ],
+    ),
+    dict(
+        name="execution_statistics",
+        description="Count completed samples in one run.",
+        scope="run",
+        evidence="Run record",
+        parameters=[],
+        outputs=[
+            _measure(
+                "completed",
+                "Samples completed with a usable output.",
+                "integer",
+                unit="samples",
+                minimum=0,
+                scope="run",
+            ),
+        ],
+    ),
+    _visual("visual_predicate", "Test a visual statement.", "boolean"),
+    _visual(
+        "visual_classification",
+        "Choose one named category.",
+        "text",
+        dict(name="choices", type="choices", required=True),
+    ),
+    _visual(
+        "visual_rating",
+        "Rate on an anchored numeric scale.",
+        "number",
+        dict(name="min", type="number", required=False, default=1),
+        dict(name="max", type="number", required=False, default=5),
+        dict(name="anchors", type="text", required=True),
+    ),
+    _visual("visual_description", "Give a short written answer.", "text"),
 ]
+
+MEASUREMENTS = [q for method in METHODS for q in method["outputs"] if q["method"] == "measure"]
 
 _JSON_TYPES = {"boolean": "boolean", "integer": "integer", "number": "number", "text": "string"}
 
@@ -126,6 +179,9 @@ def _method(question: Question) -> Method:
 _IMAGE_MEASURES: dict[str, Callable[[Image.Image], Value]] = {
     "width": lambda image: image.width,
     "height": lambda image: image.height,
+    "aspect_ratio": lambda image: image.width / image.height,
+    "mean_luminance": mean_luminance,
+    "luminance_stddev": luminance_stddev,
     "sharpness": lambda image: finite("sharpness", sharpness(image)),
 }
 
@@ -177,6 +233,7 @@ JUDGE_SYSTEM_PROMPT = (
     "You answer questions about one image. Judge only what is visible in it.\n"
     "Reference images show what a question compares against. Never score a reference.\n"
     "Use null when the image cannot settle the question. Do not guess from the likely prompt.\n"
+    "Follow rating anchors, including an explicit score for an absent subject.\n"
     "Reply only with StructuredOutput."
 )
 
@@ -213,7 +270,9 @@ def _judge_message(keyed: list[tuple[str, Question, str | None]]) -> str:
     lines = []
     for key, q, label in keyed:
         compare = f" Compare with {label}." if label else ""
-        lines.append(f"{key} ({_expectation(q)}): {q.text}{compare}")
+        anchors = q.parameters.get("anchors")
+        scale = f" Rating anchors: {anchors}." if anchors else ""
+        lines.append(f"{key} ({_expectation(q)}): {q.text}{scale}{compare}")
     return "\n".join(lines)
 
 
@@ -241,7 +300,7 @@ async def _judge(
             reason = "no judge is available for this assignment"
             await report.answer(subject, q.id, {"unavailable": reason}, Method())
         return
-    method = Method(model=agents.model, settings={})
+    method = Method()
 
     async def unavailable(q: Question, reason: str) -> None:
         await report.answer(subject, q.id, {"unavailable": reason}, method)
@@ -279,11 +338,11 @@ async def _judge(
             )
         )
     except Exception as error:  # noqa: BLE001 - a failed judgment must not stop other subjects
-        method = Method(model=agents.model)
+        method = Method(model=agents.model, revision="visual-2")
         for _, q, _ in keyed:
             await unavailable(q, f"the judgment failed ({type(error).__name__})")
         return
-    method = Method(model=agents.model)
+    method = Method(model=agents.model, revision="visual-2")
     for key, q, _ in keyed:
         value = _typed(q, result.get(key))
         if value is None:
@@ -330,4 +389,4 @@ async def observe(
             await _judge(ctx, evidence, judged, report)
 
 
-__all__ = ["MEASUREMENTS", "Subject", "observe"]
+__all__ = ["MEASUREMENTS", "METHODS", "Subject", "observe"]

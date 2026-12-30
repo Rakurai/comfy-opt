@@ -6,7 +6,7 @@ from pathlib import Path
 from loam.adapter import Object
 
 from comfy_opt import __version__
-from comfy_opt.observe import MEASUREMENTS, observe
+from comfy_opt.observe import MEASUREMENTS, METHODS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
 from comfy_opt.validate import POLICIES, apply_edits, check_request, must_keep, validate
@@ -73,6 +73,7 @@ class ComfyOpt:
             },
             controls={"randomness": [], "frozen": [], "images": {}},
             policies=list(POLICIES),
+            methods=METHODS,
             measurements=MEASUREMENTS,
             inputs="Bind LoadImage nodes by node ID to supplied image names.",
             constraints="One prompt per draw. Shared or frozen inputs cannot vary independently.",
@@ -112,6 +113,22 @@ class ComfyOpt:
                     command=sys.executable,
                     args=["-m", "comfy_opt.lookups"],
                     env={"COMFYUI_URL": settings.get("comfyui_url", "http://127.0.0.1:8188")},
+                ),
+            ),
+            dict(
+                name="rubric",
+                purpose="Choose measurements and summaries",
+                effect="read",
+                guidance=(
+                    "Reuse an existing question when it measures the same thing. Preserve its "
+                    "wording and references. Prefer direct measurements for observable facts. "
+                    "For visual judgments choose a statement, closed choices, an anchored rating "
+                    "or a short description. Name the subject, define what counts and identify "
+                    "the reference. Include absence in the rating scale when absence is a bad "
+                    "outcome. Leave an undefined measurement unavailable. Select only useful "
+                    "outputs and summaries. A measurement describes evidence. A target belongs "
+                    "to the caller. If no method answers the question, explain the limitation "
+                    "and offer a clearly labeled approximation when useful."
                 ),
             ),
             dict(
