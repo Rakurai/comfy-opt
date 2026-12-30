@@ -112,8 +112,9 @@ def apply(
     graph: dict[str, Any] = GRAPH,
     requested: dict[str, Any] | None = None,
     inputs: dict[str, Any] | None = None,
+    parent: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
-    """Returns (controls, objections, the candidate file afterwards)."""
+    """Returns (controls, objections, the candidate file afterwards). parent is its controls."""
     candidate = tmp_path / "graph.json"
     candidate.write_text(json.dumps(graph))
     ctx = Context(
@@ -127,7 +128,14 @@ def apply(
         source_kind="instruction" if changes is not None else "edits",
         inputs=inputs or {},
     )
-    result, diags = asyncio.run(ComfyOpt().apply_edits(ctx, candidate, edits, controls, changes))
+    basis = None
+    if parent is not None:
+        artifact = tmp_path / "parent.json"
+        artifact.write_text(json.dumps(GRAPH))
+        basis = Basis(artifact, parent)
+    result, diags = asyncio.run(
+        ComfyOpt().apply_edits(ctx, candidate, edits, controls, changes, basis)
+    )
     return result, [d.message for d in diags], json.loads(candidate.read_text())
 
 
@@ -325,3 +333,107 @@ def test_inherited_policy_expires_with_node_but_override_and_freeze_do_not(tmp_p
     assert run(tmp_path, after, result, basis=basis, requested=seed("increment"))
     _, issues, unchanged = apply(tmp_path, remove, controls, {}, requested={"frozen": [SEED]})
     assert issues and unchanged == GRAPH
+
+
+RETUNE = {"randomness": [{"path": SEED, "policy": "random"}]}
+RESEED = [{"op": "replace", "path": "/3/inputs/seed", "value": 9}]
+
+
+def test_inherited_policy_can_be_changed_by_delegated_edits_but_not_without_a_basis(
+    tmp_path: Path,
+) -> None:
+    inherited = seed("fixed", 5)
+    result, problems, _ = apply(
+        tmp_path, STEPS, inherited, RETUNE, requested=inherited, parent=inherited
+    )
+    assert problems == []
+    assert result["randomness"] == [{"path": SEED, "policy": "random", "start": 5}]
+    _, problems, written = apply(tmp_path, STEPS, inherited, RETUNE, requested=inherited)
+    assert any("Requested policy" in m for m in problems)
+    assert written == GRAPH
+
+
+def test_inherited_seed_value_can_be_edited_and_becomes_the_start(tmp_path: Path) -> None:
+    inherited = seed("fixed", 5)
+    result, problems, written = apply(
+        tmp_path, RESEED, inherited, {}, requested=inherited, parent=inherited
+    )
+    assert problems == []
+    assert result["randomness"] == [{"path": SEED, "policy": "fixed", "start": 9}]
+    assert written["3"]["inputs"]["seed"] == 9
+    _, problems, _ = apply(tmp_path, RESEED, inherited, {}, requested=inherited)
+    assert any("start" in m for m in problems)
+
+
+def test_explicit_request_differing_from_the_parent_is_still_kept(tmp_path: Path) -> None:
+    parent = seed("fixed", 5)
+    asked = seed("increment", 5)
+    _, problems, written = apply(tmp_path, STEPS, parent, RETUNE, requested=asked, parent=parent)
+    assert any("Requested policy" in m for m in problems)
+    assert written == GRAPH
+    result, problems, _ = apply(tmp_path, STEPS, parent, {}, requested=asked, parent=parent)
+    assert problems == []
+    assert result["randomness"] == asked["randomness"]
+
+
+def test_new_requested_row_absent_from_the_parent_is_explicit(tmp_path: Path) -> None:
+    asked = seed("increment", 5)
+    clash = apply(tmp_path, STEPS, {}, RETUNE, requested=asked, parent={})
+    assert any("Requested policy" in m for m in clash[1])
+
+
+def test_requested_freeze_stays_binding_with_a_basis(tmp_path: Path) -> None:
+    inherited = seed("fixed", 5)
+    requested = inherited | {"frozen": [SEED]}
+    _, problems, written = apply(
+        tmp_path, RESEED, inherited, {}, requested=requested, parent=inherited
+    )
+    assert any("Frozen" in m for m in problems)
+    assert written == GRAPH
+    result, problems, _ = apply(
+        tmp_path, STEPS, inherited, {}, requested=requested, parent=inherited
+    )
+    assert problems == []
+    assert result["frozen"] == [SEED]
+
+
+def test_inherited_freeze_in_the_parent_cannot_be_dropped_by_delegated_edits(
+    tmp_path: Path,
+) -> None:
+    parent = seed("fixed", 5) | {"frozen": [SEED]}
+    result, problems, _ = apply(
+        tmp_path, STEPS, seed("fixed", 5), {}, requested=seed("fixed", 5), parent=parent
+    )
+    assert problems == []
+    assert result["frozen"] == [SEED]
+
+
+def test_validation_accepts_changes_to_an_inherited_row_but_not_an_explicit_one(
+    tmp_path: Path,
+) -> None:
+    parent = seed("fixed", 5)
+    final = seed("random", 5)
+    basis = (GRAPH, parent)
+    assert run(tmp_path, GRAPH, final, basis=basis, requested=parent) == []
+    assert run(tmp_path, GRAPH, final, requested=parent)
+    explicit = run(tmp_path, GRAPH, final, basis=basis, requested=seed("increment", 5))
+    assert any("must be kept" in m for _, m in explicit)
+
+
+def test_validation_lets_an_inherited_row_be_removed_but_not_an_explicit_one(
+    tmp_path: Path,
+) -> None:
+    parent = seed("fixed", 5)
+    without = {"3": GRAPH["3"] | {"inputs": {"seed": 5}}, "5": GRAPH["5"]}
+    del without["3"]
+    basis = (GRAPH, parent)
+    assert run(tmp_path, without, {}, basis=basis, requested=parent) == []
+    gone = run(tmp_path, without, {}, basis=basis, requested=seed("increment", 5))
+    assert any("Requested source" in m for _, m in gone)
+
+
+def test_validation_keeps_requested_freezes_with_a_basis(tmp_path: Path) -> None:
+    parent = seed("fixed", 5)
+    requested = parent | {"frozen": [SEED]}
+    problems = run(tmp_path, GRAPH, parent, basis=(GRAPH, parent), requested=requested)
+    assert any("Keep requested frozen" in m for _, m in problems)

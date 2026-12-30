@@ -351,8 +351,23 @@ def _requested_rows(requested: Object) -> dict[str, Object]:
     }
 
 
+def _explicit_rows(requested: Object, basis_controls: Object | None) -> dict[str, Object]:
+    """Requested randomness rows that differ from the parent's effective row at the same path.
+
+    Studio copies every parent control into the requested controls, so an identical row is
+    inherited and may be edited, removed or corrected. Without a basis every row is explicit.
+    """
+    inherited = _requested_rows(basis_controls or {})
+    return {p: r for p, r in _requested_rows(requested).items() if inherited.get(p) != r}
+
+
 def _reconcile(
-    ctx: Context, before: Any, after: Any, controls: Object, changes: Object
+    ctx: Context,
+    before: Any,
+    after: Any,
+    controls: Object,
+    changes: Object,
+    basis_controls: Object | None = None,
 ) -> tuple[Object, list[Diagnostic]]:
     """Controls for the edited graph. Returns the original controls with any objections."""
     problems = [*_controls_shape(controls), *_changes_shape(changes)]
@@ -365,7 +380,7 @@ def _reconcile(
     prior = before if _is_graph(before) else None
     eligible = eligible_sources(after)
     was = eligible_sources(prior) if prior is not None else {}
-    asked = _requested_rows(ctx.requested_controls)
+    asked = _explicit_rows(ctx.requested_controls, basis_controls)
     wanted = _requested_rows(changes)
     current = {row["path"]: row for row in controls.get("randomness", [])}
     diags: list[Diagnostic] = []
@@ -408,6 +423,7 @@ def _reconcile(
     frozen = list(
         dict.fromkeys(
             [
+                *_pointer_list((basis_controls or {}).get("frozen")),
                 *_pointer_list(controls.get("frozen")),
                 *_pointer_list(changes.get("frozen")),
                 *_pointer_list(ctx.requested_controls.get("frozen")),
@@ -453,8 +469,12 @@ async def apply_edits(
     edits: list[Object],
     controls: Object,
     changes: Object | None = None,
+    basis: Basis | None = None,
 ) -> tuple[Object, list[Diagnostic]]:
     """Apply RFC 6902 operations in order. Nothing is written unless everything holds.
+
+    The basis is the parent whose controls Studio copied into the request. Requested
+    randomness rows identical to the parent's are inherited rather than explicit.
 
     Exact edits (no changes) require operations and check the supplied controls without
     reconciling them. Delegated work passes changes, possibly empty, with operations that
@@ -475,7 +495,9 @@ async def apply_edits(
             found = _fit(after, controls)
             reconciled = controls
         else:
-            reconciled, found = _reconcile(ctx, before, after, controls, changes)
+            reconciled, found = _reconcile(
+                ctx, before, after, controls, changes, basis.controls if basis else None
+            )
     if found:
         return controls, found
     if edits:
@@ -750,7 +772,7 @@ def _pointer_list(section: Any) -> list[str]:
 
 
 def _requested_choices(
-    controls: Object, requested: Object, graph: Object, basis: Object
+    controls: Object, requested: Object, basis: Object
 ) -> list[Diagnostic]:
     """Delegated work keeps every explicit randomness choice the operator requested."""
     final = {
@@ -759,17 +781,11 @@ def _requested_choices(
         if isinstance(item, dict) and "path" in item
     }
     out: list[Diagnostic] = []
-    inherited = _requested_rows(basis)
-    for want in requested.get("randomness", []) if isinstance(requested, dict) else []:
-        if not isinstance(want, dict) or not isinstance(want.get("path"), str):
-            continue
-        ptr = want["path"]
+    # Studio copies parent controls into every draft, so only rows that differ from the
+    # parent's are explicit. Freezes stay binding through _locks.
+    for ptr, want in _explicit_rows(requested, basis).items():
         got = final.get(ptr)
         if got is None:
-            # Studio copies parent controls into every draft. An unchanged policy
-            # expires with its node. A changed policy or a freeze remains binding.
-            if _tokens(ptr)[0] not in graph and inherited.get(ptr) == want:
-                continue
             out.append(_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
         elif any(got.get(k) != want[k] for k in ("policy", "start") if k in want):
             out.append(
@@ -869,7 +885,7 @@ def _controls(
     diags += _locks(graph, basis_graph, controls, basis_controls or {}, requested)
     diags += _missing_sources(graph, basis_graph, controls)
     if ctx.source_kind == "instruction" and not applying:
-        diags += _requested_choices(controls, requested, graph, basis_controls or {})
+        diags += _requested_choices(controls, requested, basis_controls or {})
     members: list[tuple[str, str, str, int]] = []  # pointer, role, policy, start
     for item in controls.get("randomness", []):
         ptr = item["path"]
