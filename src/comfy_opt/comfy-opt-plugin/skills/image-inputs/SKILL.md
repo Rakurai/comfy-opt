@@ -4,12 +4,12 @@ description: Use supplied images in a workflow, for example as an img2img source
 ---
 Supplied images have names such as "pose". Use the name, never a file path.
 
-1. Add or find a LoadImage node for each image.
-2. Bind it in the same submission through controls, using the loader's node ID as the key:
-   "controls":{"images":{"2":"pose"}}
-3. Two different images need two loaders, even when their filenames match.
+A photo for inspection alone needs no loader or binding. For each image the workflow consumes, find or add a LoadImage node and bind its node ID to the supplied name in controls. Two different inputs need two loaders even when their filenames match.
 
-To replace a photo, bind its existing loader to the new name.
+To replace a photo, bind its existing loader to the new name. Change only the binding. Keep the loader and its placeholder unchanged.
+
+Example replacement for loader 12
+{"controls":{"images":{"12":"sky"}},"summary":"Use sky as the input photo."}
 
 The file is uploaded when the workflow runs, so the loader's own image value can be any placeholder, such as "input.png".
 LoadImage outputs: 0 is the image, 1 is the mask.

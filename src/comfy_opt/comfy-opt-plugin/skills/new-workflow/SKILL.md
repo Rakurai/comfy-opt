@@ -4,8 +4,8 @@ description: Build a workflow from scratch. Use when the task is "new" and there
 ---
 1. Call start_from with the closest template: txt2img, img2img, inpaint or upscale. It creates workflow.json and returns it.
 2. Call list_local_models for the folder you need. Use an installed filename exactly.
-3. Submit one patch that sets the model, prompts, size, steps, cfg, seed and image inputs.
+3. If size, steps or CFG are missing from the request, load comfy-opt:change-model for the family defaults.
+4. Load comfy-opt:image-inputs for photos the workflow consumes. Photos for inspection alone need no binding.
+5. Submit one patch with the model, prompts and settings, plus any image bindings in controls. Keep other template values.
 
-Load change-model only if the instruction omits size, steps or CFG. Use the ranges for the model family to fill in missing settings. Keep the other template values.
-For supplied images, load image-inputs.
 Never write the whole workflow yourself.
