@@ -186,7 +186,7 @@ _IMAGE_MEASURES: dict[str, Callable[[Image.Image], Value]] = {
 }
 
 
-async def _measure_one(
+def _measure_one(
     question: Question, evidence: Evidence, image: Image.Image | None, reason: str | None
 ) -> dict[str, Any]:
     name = question.measurement
@@ -351,9 +351,8 @@ async def _judge(
             await report.answer(subject, q.id, {"value": value}, method)
 
 
-async def _measure_subject(
-    evidence: Evidence, questions: list[Question], report: ObserveReport
-) -> None:
+def _measure_all(evidence: Evidence, questions: list[Question]) -> list[dict[str, Any]]:
+    """Decode the subject once and measure it. Blocking: run it off the event loop."""
     image: Image.Image | None = None
     reason: str | None = None
     if evidence.subject.kind != "run" and any(q.measurement != "completed" for q in questions):
@@ -365,8 +364,14 @@ async def _measure_subject(
                 image = _load(files[0])
             except _Unreadable as error:
                 reason = str(error)
-    for q in questions:
-        result = await _measure_one(q, evidence, image, reason)
+    return [_measure_one(q, evidence, image, reason) for q in questions]
+
+
+async def _measure_subject(
+    evidence: Evidence, questions: list[Question], report: ObserveReport
+) -> None:
+    results = await asyncio.to_thread(_measure_all, evidence, questions)
+    for q, result in zip(questions, results, strict=True):
         await report.answer(evidence.subject, q.id, result, _method(q))
 
 

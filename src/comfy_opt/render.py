@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 from jsonpointer import JsonPointer
-from loam.adapter import Assignment, Context, ExecuteReport, ExecutionResult
+from loam.adapter import Assignment, Bindings, Context, ExecuteReport, ExecutionResult
 from loam.models import Diagnostic
 from PIL import Image
 
@@ -135,16 +135,18 @@ def _overrides(run: RenderRun, graph: Object, draw: int) -> list[Object]:
 # --- HTTP -------------------------------------------------------------------
 
 
-async def _request(run: RenderRun, method: str, url: str, **kwargs: Any) -> httpx.Response:
+async def _request(
+    client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+) -> httpx.Response:
     try:
-        response = await run.client.request(method, url, **kwargs)
+        response = await client.request(method, url, **kwargs)
     except httpx.HTTPError as exc:
         raise RenderBlocked(
             [
                 _diag(
                     "infrastructure",
                     f"ComfyUI is unreachable: {type(exc).__name__}",
-                    url=str(run.client.base_url),
+                    url=str(client.base_url),
                 )
             ]
         ) from exc
@@ -248,7 +250,7 @@ def _classify_runtime(error: Object) -> Diagnostic:
 
 
 async def _history(run: RenderRun, pid: str) -> Object | None:
-    response = await _request(run, "GET", f"/history/{pid}")
+    response = await _request(run.client, "GET", f"/history/{pid}")
     body = _json_body(response)
     if response.status_code == 200 and isinstance(body, dict):
         entry = body.get(pid)
@@ -264,7 +266,7 @@ def _finished(entry: Object) -> bool:
 
 
 async def _queue_state(run: RenderRun, pid: str) -> str | None:
-    response = await _request(run, "GET", "/queue")
+    response = await _request(run.client, "GET", "/queue")
     body = _json_body(response)
     if not isinstance(body, dict):
         return None
@@ -318,11 +320,11 @@ async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> tuple[str, 
 async def _cancel(run: RenderRun, pid: str) -> bool:
     """Ask ComfyUI to cancel exactly this job; never interrupt or clear anything else."""
     try:
-        response = await _request(run, "POST", f"/api/jobs/{pid}/cancel")
+        response = await _request(run.client, "POST", f"/api/jobs/{pid}/cancel")
         if response.status_code < 300:
             return True
         if await _queue_state(run, pid) == "pending":
-            fallback = await _request(run, "POST", "/queue", json={"delete": [pid]})
+            fallback = await _request(run.client, "POST", "/queue", json={"delete": [pid]})
             return fallback.status_code < 300
     except RenderBlocked:
         return False
@@ -388,13 +390,14 @@ def _is_cached_repeat(entry: Object) -> bool:
     return bool(produced) and produced <= cached
 
 
-def _check_image(data: bytes) -> bool:
+def _image_type(data: bytes) -> str | None:
+    """Identify a usable image by its decoded contents, regardless of filename."""
     try:
         with Image.open(io.BytesIO(data)) as image:
-            image.verify()
-    except (OSError, SyntaxError, ValueError):
-        return False
-    return True
+            image.load()
+            return image.get_format_mimetype() or "application/octet-stream"
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None
 
 
 async def _fetch(
@@ -417,21 +420,19 @@ async def _fetch(
             "type": "output",
         }
         try:
-            response = await _request(run, "GET", "/view", params=params)
+            response = await _request(run.client, "GET", "/view", params=params)
         except RenderBlocked as blocked:
             rejected.extend(blocked.diagnostics)
             continue
-        media = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        problem: str | None = None
+        media = None
         if response.status_code != 200:
             problem = f"ComfyUI could not return the file (status {response.status_code})"
         elif not response.content:
             problem = "the output file is empty"
-        elif media.startswith("image/") and not await asyncio.to_thread(
-            _check_image, response.content
-        ):
-            problem = "the output image cannot be decoded"
-        if problem is not None:
+        else:
+            media = await asyncio.to_thread(_image_type, response.content)
+            problem = "the output cannot be decoded as an image"
+        if media is None:
             rejected.append(_diag("other", f"Output {name} rejected: {problem}", node, file=name))
             continue
         path = run.assignment.outputs_dir / f"{prefix}{draw:04d}-{node}-{index}-{name}"
@@ -443,14 +444,13 @@ async def _fetch(
 # --- inputs -----------------------------------------------------------------
 
 
-async def _restore(run: RenderRun) -> dict[str, str]:
-    """Upload each bound image under a node-specific, content-derived name (once per run)."""
-    if run.restored is not None:
-        return run.restored
+async def stage_images(
+    client: httpx.AsyncClient, images: Object, inputs: Bindings
+) -> dict[str, str]:
+    """Upload each bound image under a node-specific, content-derived name."""
     values: dict[str, str] = {}
-    images = run.assignment.controls.get("images") or {}
     for node, binding in images.items():
-        bound = run.assignment.inputs.get(binding)
+        bound = inputs.get(binding)
         path = bound[0] if isinstance(bound, list) and bound else bound
         if not isinstance(path, Path):
             raise RenderBlocked(
@@ -464,24 +464,25 @@ async def _restore(run: RenderRun) -> dict[str, str]:
                     )
                 ]
             )
-        if not path.is_file():
+        try:
+            data = await asyncio.to_thread(path.read_bytes)
+        except OSError as exc:
             raise RenderBlocked(
                 [
                     _diag(
                         "dependency",
-                        f"Input file {path.name!r} for binding {binding!r} is missing.",
+                        f"File {path.name!r} for binding {binding!r} is missing or unreadable.",
                         str(node),
                         binding=binding,
                         node=str(node),
                         file=path.name,
                     )
                 ]
-            )
-        data = await asyncio.to_thread(path.read_bytes)
+            ) from exc
         name = f"comfy-opt-{node}-{hashlib.sha256(data).hexdigest()[:16]}{path.suffix.lower()}"
         media = mimetypes.guess_type(name)[0] or "application/octet-stream"
         response = await _request(
-            run,
+            client,
             "POST",
             "/upload/image",
             files={"image": (name, data, media)},
@@ -493,7 +494,8 @@ async def _restore(run: RenderRun) -> dict[str, str]:
                 [
                     _diag(
                         "infrastructure",
-                        f"ComfyUI refused the upload for binding {binding!r}.",
+                        f"ComfyUI refused the upload for binding {binding!r}"
+                        f" (status {response.status_code}).",
                         str(node),
                         status=response.status_code,
                     )
@@ -501,11 +503,18 @@ async def _restore(run: RenderRun) -> dict[str, str]:
             )
         subfolder = str(body.get("subfolder") or "")
         values[str(node)] = f"{subfolder}/{body['name']}" if subfolder else str(body["name"])
-    run.restored = values
     return values
 
 
-def _bind_images(graph: Object, values: dict[str, str]) -> None:
+async def _restore(run: RenderRun) -> dict[str, str]:
+    """Stage the bound images once per run."""
+    if run.restored is None:
+        images = run.assignment.controls.get("images") or {}
+        run.restored = await stage_images(run.client, images, run.assignment.inputs)
+    return run.restored
+
+
+def bind_images(graph: Object, values: dict[str, str]) -> None:
     for node, name in values.items():
         inputs = (graph.get(node) or {}).get("inputs")
         if not isinstance(inputs, dict) or "image" not in inputs:
@@ -538,7 +547,7 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
     evidence: Object = {"draw": draw, "overrides": overrides}
     try:
         values = await _restore(run)
-        _bind_images(graph, values)
+        bind_images(graph, values)
         evidence["uploads"] = values
         evidence["seeds"] = {item["path"]: item["value"] for item in overrides}
         evidence["output_scope"] = run.assignment.output_scope
@@ -550,7 +559,7 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
             return RenderDraw("halted", halt=reason)
         await progress.send("submitting")
         response = await _request(
-            run, "POST", "/prompt", json={"prompt": graph, "client_id": run.client_id}
+            run.client, "POST", "/prompt", json={"prompt": graph, "client_id": run.client_id}
         )
         body = _json_body(response)
         if response.status_code == 200 and isinstance(body, dict) and body.get("prompt_id"):

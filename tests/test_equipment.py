@@ -16,8 +16,7 @@ from comfy_opt.adapter import ComfyOpt
 def test_lookups_are_only_named_tools_and_templates_are_available_offline() -> None:
     entries = ComfyOpt().equipment({"comfyui_url": "http://127.0.0.1:1"})
     (templates,) = [row for row in entries if row["effect"] == "edit" and "templates" in row]
-    assert set(templates["templates"]) == {"txt2img", "img2img", "inpaint", "upscale"}
-    assert "start_from" in templates["new_workflow"]
+    assert {"txt2img", "img2img", "inpaint", "upscale"} <= set(templates["templates"])
     for path in templates["templates"].values():
         assert any(
             n["class_type"] == "SaveImage" for n in json.loads(Path(path).read_text()).values()

@@ -2,8 +2,11 @@
 
 import asyncio
 import json
+from email.parser import BytesParser
 from pathlib import Path
 
+import httpx
+import pytest
 from loam.adapter import Basis, Context
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
@@ -58,3 +61,111 @@ def test_unknown_seed_blocks_review_and_image_loader_needs_binding(tmp_path: Pat
     assert valid.artifact and valid.controls["randomness"][0]["start"] == 9007199254740993
     assert any(item["field"] == "inputs.3" for item in valid.unresolved)
     assert any("LoadImage node 3" in msg for msg in valid.warnings)
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, input_dir: Path, upload_status: int = 200) -> list[str]:
+    """Fake ComfyUI: store uploads in its input folder, serve one LoadImage definition."""
+    calls: list[str] = []
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        calls.append(req.url.path)
+        if req.url.path == "/upload/image":
+            header = f"Content-Type: {req.headers['content-type']}\r\n\r\n".encode()
+            message = BytesParser().parsebytes(header + await req.aread())
+            (part,) = [p for p in message.walk() if p.get_filename()]
+            name = part.get_filename()
+            data = part.get_payload(decode=True)
+            assert name and isinstance(data, bytes)
+            if upload_status == 200:
+                (input_dir / name).write_bytes(data)
+            return httpx.Response(upload_status, json={"name": name})
+        assert req.url.path == "/object_info"
+        load = {
+            "input": {"required": {"image": [["x.png"], {"image_upload": True}]}},
+            "output": ["IMAGE", "MASK"],
+            "output_name": ["IMAGE", "MASK"],
+        }
+        return httpx.Response(200, json={"LoadImage": load}, request=req)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    return calls
+
+
+def _copy(tmp_path: Path, inputs: dict[str, Path], dest: Path) -> list[str]:
+    graph = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "photo.png"}},
+        "2": {"class_type": "LoadImage", "inputs": {"image": "photo.png"}},
+    }
+    artifact = tmp_path / "workflow.json"
+    artifact.write_text(json.dumps(graph))
+    controls = {
+        "randomness": [],
+        "frozen": ["/1/inputs/image"],
+        "images": {"1": "front", "2": "side"},
+    }
+    ctx = Context({}, [], [dest], {}, None, asyncio.Event(), inputs=dict(inputs))
+    return asyncio.run(ComfyOpt().editable_copy(ctx, artifact, [], controls))
+
+
+def test_editable_copy_stages_each_bound_photo_before_node_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two loaders that name photo.png keep their own supplied files and stay discoverable."""
+    folders = {"front": tmp_path / "a", "side": tmp_path / "b"}
+    for label, folder in folders.items():
+        folder.mkdir()
+        Image.new("RGB", (4, 4), "red" if label == "front" else "blue").save(folder / "photo.png")
+    inputs = {label: folder / "photo.png" for label, folder in folders.items()}
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    calls = _serve(monkeypatch, input_dir)
+    dest = tmp_path / "Trellis" / "copy.json"
+    limitations = _copy(tmp_path, inputs, dest)
+    assert any("/1/inputs/image" in issue for issue in limitations)
+
+    assert calls == ["/upload/image", "/upload/image", "/object_info"]
+    nodes = {n["id"]: n for n in json.loads(dest.read_text())["nodes"]}
+    names = [nodes[1]["widgets_values"][0], nodes[2]["widgets_values"][0]]
+    assert names[0] != names[1]
+    assert [(input_dir / n).read_bytes() for n in names] == [
+        p.read_bytes() for p in inputs.values()
+    ]
+    # Publishing a preview of the copy resolves the staged files through the input folder.
+    staged = {
+        k: {"class_type": "LoadImage", "inputs": {"image": n}}
+        for k, n in zip("12", names, strict=True)
+    }
+    source = tmp_path / "preview.png"
+    meta = PngInfo()
+    meta.add_text("prompt", json.dumps(staged))
+    Image.new("RGB", (4, 4)).save(source, pnginfo=meta)
+    settings = {"input_dir": str(input_dir), "comfyui_url": "http://127.0.0.1:1"}
+    ctx = Context(settings, [], [tmp_path / "c"], {}, None, asyncio.Event())
+    result = asyncio.run(ComfyOpt().prepare(ctx, source, None))
+    assert not result.unresolved
+    assert result.inputs == {"1": input_dir / names[0], "2": input_dir / names[1]}
+
+    # Reusing one parent binding for both would silently overwrite the first photo.
+    basis = Basis(tmp_path / "workflow.json", {"images": {"1": "front", "2": "front"}})
+    conflict = asyncio.run(ComfyOpt().prepare(ctx, source, basis))
+    assert conflict.artifact is None
+    assert any("front" in item["message"] for item in conflict.unresolved)
+
+
+def test_editable_copy_reports_missing_or_refused_photos_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    present = tmp_path / "photo.png"
+    present.write_bytes(b"x")
+    dest = tmp_path / "Trellis" / "copy.json"
+    _serve(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="gone.png.*side.*missing"):
+        _copy(tmp_path, {"front": present, "side": tmp_path / "gone.png"}, dest)
+    with pytest.raises(ValueError, match="side"):
+        _copy(tmp_path, {"front": present}, dest)
+    _serve(monkeypatch, tmp_path, upload_status=400)
+    with pytest.raises(ValueError, match="refused the upload"):
+        _copy(tmp_path, {"front": present, "side": present}, dest)
+    assert not dest.exists()

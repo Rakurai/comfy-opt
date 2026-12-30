@@ -1,13 +1,16 @@
 """Observe catalog outputs independently, even with a missing reference."""
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any
 
+import pytest
 from loam.adapter import AgentAssignment, Context, Evidence
 from loam.models import Method, Question, Subject
 from PIL import Image
 
+from comfy_opt import observe as observe_module
 from comfy_opt.adapter import ComfyOpt
 from comfy_opt.observe import observe
 
@@ -149,3 +152,46 @@ def test_catalog_measurements_on_a_mask_and_its_run(tmp_path: Path) -> None:
         "sharpness": {"value": 0},
         "completed": {"value": 1},
     }
+
+
+def _measures(*names: str) -> list[Question]:
+    return [
+        Question(id=n, scope="output", type="number", method="measure", measurement=n)
+        for n in names
+    ]
+
+
+def test_decoding_is_off_the_loop_once_per_subject_and_stops_between_subjects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow decode must not freeze the loop, repeat, or outlive a Stop request."""
+    entered, release = threading.Event(), threading.Event()
+    decoded: list[str] = []
+    real = observe_module._load
+
+    def slow(path: Path) -> Image.Image:
+        decoded.append(path.name)
+        entered.set()
+        assert release.wait(2), "the decode blocked the event loop"
+        return real(path)
+
+    monkeypatch.setattr(observe_module, "_load", slow)
+    first, second = _png(tmp_path / "a.png"), _png(tmp_path / "b.png")
+    subjects = [Evidence(Subject(kind="output", id=f.stem), {}, [f]) for f in (first, second)]
+    stop = asyncio.Event()
+    ctx = Context({}, [], [], {}, None, stop)
+    questions = _measures("width", "height", "mean_luminance")
+
+    async def scenario() -> Recorder:
+        report = Recorder()
+        task = asyncio.create_task(observe(ctx, questions, subjects, report))
+        assert await asyncio.to_thread(entered.wait, 2)
+        assert not task.done() and not report.results
+        stop.set()  # Stop arrives during the first subject
+        release.set()
+        await task
+        return report
+
+    report = asyncio.run(scenario())
+    assert decoded == ["a.png"]
+    assert list(report.results) == ["width", "height", "mean_luminance"]

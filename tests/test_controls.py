@@ -203,17 +203,11 @@ def test_removed_sampler_drops_its_entry_and_an_edited_seed_becomes_its_start(
     assert result["randomness"] == [{"path": SEED, "policy": "increment", "start": 8}]
 
 
-def test_requested_choices_survive_and_conflicting_changes_are_refused(tmp_path: Path) -> None:
+def test_requested_choices_survive_a_change_that_omits_them(tmp_path: Path) -> None:
     requested = seed("increment", 5)
     result, problems, _ = apply(tmp_path, STEPS, {}, {}, requested=requested)
     assert problems == []
     assert result["randomness"] == requested["randomness"]
-    before = seed("increment", 5)
-    clash = {"randomness": [{"path": SEED, "policy": "random"}]}
-    result, problems, written = apply(tmp_path, STEPS, before, clash, requested=requested)
-    assert any("Requested policy" in m for m in problems)
-    assert result == before
-    assert written == GRAPH
 
 
 def test_frozen_inputs_cannot_be_edited_or_varied(tmp_path: Path) -> None:
@@ -361,11 +355,16 @@ def test_inherited_seed_and_policy_can_change_across_corrections(tmp_path: Path)
 
 
 def test_explicit_operator_override_stays_binding(tmp_path: Path) -> None:
-    parent, asked = seed("fixed"), seed("increment")
-    _, problems, written = apply(tmp_path, STEPS, parent, seed(), requested=asked, parent=parent)
-    assert any("Requested policy" in m for m in problems)
-    assert written == GRAPH
-    assert run(tmp_path, GRAPH, seed(), basis=(GRAPH, parent), requested=asked)
+    """A conflicting change is refused with no parent and with a parent holding another policy."""
+    asked, fixed = seed("increment"), seed("fixed")
+    for before, parent in ((asked, None), (fixed, fixed)):
+        result, problems, written = apply(
+            tmp_path, STEPS, before, seed(), requested=asked, parent=parent
+        )
+        assert any("Requested policy" in m for m in problems)
+        assert result == before
+        assert written == GRAPH
+    assert run(tmp_path, GRAPH, seed(), basis=(GRAPH, seed("fixed")), requested=asked)
 
 
 def test_inherited_freeze_protects_seed_even_after_replacing_controls(tmp_path: Path) -> None:

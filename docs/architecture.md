@@ -31,11 +31,20 @@ For large seeds use API JSON or PNG prompt metadata. External canvas software
 can lose precision, and the adapter cannot recover digits already lost.
 Validation also needs to work without a live target and distinguish missing
 resources from graph defects.
+The editable copy stages each bound LoadImage file on ComfyUI before reading
+node definitions, using the node- and content-specific upload names of managed
+renders. A missing file, unusable binding or refused upload fails the copy
+without writing it. A preview of the copy finds the staged file through the
+configured `input_dir`. A frozen loader filename that differs from the upload
+produces a copy warning. Publication still enforces the frozen value.
 
 Loam assigns each change an opaque output scope. SaveImage prefixes use that
 scope across runs. A new scope routes siblings independently and does not imply
 independent randomness. Cached branches supply no new files. A wholly cached
 draw retains submission evidence and a limitation without a completed sample.
+An image output counts only if its pixels fully decode, checked off the event
+loop. A truncated or non-image file is rejected by name and valid siblings,
+including masks, are kept. A draw with no valid output fails.
 The submitted file names the exact graph under the run's `submitted/` directory.
 The record carries seed values and routing for display. Custom savers without
 a literal filename prefix may not support scoped routing.
@@ -90,7 +99,9 @@ one image per output, including masks. Dimensions use stored pixels without
 orientation correction. Aspect ratio is width divided by height. Luminance
 uses Pillow’s 8-bit L conversion scaled to 0–1, ignoring alpha. Standard
 deviation uses the population. [Sharpness](../src/comfy_opt/observe_measures.py)
-retains its original definition.
+retains its original definition. Each subject is decoded once and measured off
+the event loop. Answers are reported in question order, and Stop is checked
+between subjects.
 
 All four visual templates share a judge request per output. Only include
 questions with available references. A failed call can affect the whole

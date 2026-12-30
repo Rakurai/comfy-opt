@@ -19,6 +19,7 @@ class Results:
         self.submissions: list[Object] = []
         self.files: list[Path] = []
         self.completed: list[str] = []
+        self.diagnostics: list[Diagnostic] = []
 
     async def progress(
         self,
@@ -40,6 +41,7 @@ class Results:
         self, draw: int, outcome: str, facts: Object, diagnostics: list[Diagnostic]
     ) -> None:
         self.completed.append(outcome)
+        self.diagnostics.extend(diagnostics)
 
 
 def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
@@ -116,3 +118,63 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
             assert "cached" in str(done.limitation)
         if i == 3:
             assert results.files[0].name.endswith("3.png")
+
+
+def _jpeg_cut_short() -> bytes:
+    """A JPEG whose header is intact but whose pixel data ends early."""
+    noise = Image.frombytes("RGB", (64, 64), bytes(range(256)) * 48)
+    buffer = io.BytesIO()
+    noise.save(buffer, format="JPEG")
+    return buffer.getvalue()[:-400]
+
+
+def _draw_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, bytes]) -> Results:
+    source = tmp_path / "workflow.json"
+    tmp_path.mkdir(exist_ok=True)
+    save = {"class_type": "SaveImage", "inputs": {"filename_prefix": "p", "images": ["1", 0]}}
+    source.write_text(json.dumps({str(i): save for i in range(2, 2 + len(files))}))
+    outputs = {
+        str(i): {"images": [{"filename": name, "type": "output"}]}
+        for i, name in enumerate(files, start=2)
+    }
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        if req.url.path == "/prompt":
+            return httpx.Response(200, json={"prompt_id": "job"})
+        if req.url.path == "/history/job":
+            done = {"status": {"completed": True}, "outputs": outputs}
+            return httpx.Response(200, json={"job": done})
+        return httpx.Response(200, content=files[req.url.params["filename"]])
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("No WebSocket")
+
+    monkeypatch.setattr("comfy_opt.progress.connect", offline)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
+    results = Results()
+    asyncio.run(execute(Context({}, [], [], {}, None, asyncio.Event()), job, results))
+    return results
+
+
+def test_undecodable_outputs_are_rejected_by_name_and_valid_siblings_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file with a good header but broken pixels must not count as a completed output."""
+    mask = io.BytesIO()
+    Image.new("L", (2, 2)).save(mask, format="PNG")
+    good = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(good, format="PNG")
+    broken = {"cut.jpg": _jpeg_cut_short(), "note.txt": b"not an image"}
+    valid = {"good.png": good.getvalue(), "mask.png": mask.getvalue()}
+    results = _draw_with(tmp_path / "mixed", monkeypatch, valid | broken)
+    assert [p.read_bytes() for p in results.files] == list(valid.values())
+    assert results.completed == ["completed"]
+    assert {d.details["file"] for d in results.diagnostics} == set(broken)
+
+    results = _draw_with(tmp_path / "broken", monkeypatch, broken)
+    assert not results.files
+    assert results.completed == ["failed"]
+    assert len(results.diagnostics) == 2

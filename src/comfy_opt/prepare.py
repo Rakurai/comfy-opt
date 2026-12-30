@@ -1,6 +1,7 @@
 """Capture once for review. The executable always wins over layout."""
 
 import asyncio
+import filecmp
 import json
 import shutil
 from pathlib import Path
@@ -14,6 +15,7 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from PIL import Image
 
+from comfy_opt.render import RenderBlocked, bind_images, stage_images
 from comfy_opt.sources import eligible_sources
 from comfy_opt.validate import links, object_info, resources
 
@@ -74,6 +76,14 @@ def discover(
             if settings.get("input_dir") and isinstance(name, str):
                 image = Path(settings["input_dir"]) / name
                 if image.is_file():
+                    previous_image = result.inputs.get(binding)
+                    if isinstance(previous_image, Path) and not filecmp.cmp(
+                        previous_image, image, shallow=False
+                    ):
+                        raise SourceProblem(
+                            f"LoadImage node {node_id} conflicts with another loader using "
+                            f"binding {binding!r}. Use one photo or separate bindings."
+                        )
                     result.inputs[binding] = image
                     continue
             issue = f"LoadImage node {node_id} needs a stable file for {name!r}"
@@ -172,11 +182,27 @@ async def editable_copy(
     )
     old = {str(n["id"]): n for n in saved.get("nodes", [])}
     url = ctx.settings.get("comfyui_url", "http://127.0.0.1:8188")
+    warnings: list[str] = []
     async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=15) as client:
+        # Stage the same node- and content-specific names a managed render submits.
+        try:
+            staged = await stage_images(client, controls.get("images") or {}, ctx.inputs)
+            for node, filename in staged.items():
+                path = JsonPointer.from_parts([node, "inputs", "image"])
+                if (
+                    path.path in controls.get("frozen", [])
+                    and path.resolve(graph, None) != filename
+                ):
+                    warnings.append(
+                        f"Frozen {path.path} differs from the uploaded filename. "
+                        "The copy uses the bound photo. Restore the frozen value to publish."
+                    )
+            bind_images(graph, staged)
+        except RenderBlocked as blocked:
+            raise SourceProblem(" ".join(d.message for d in blocked.diagnostics)) from None
         defs = (await client.get("/object_info")).raise_for_status().json()
     nodes: dict[str, Object] = {}
     links: list[list[Any]] = []
-    warnings = []
     positions = {key: i + 1 for i, key in enumerate(graph)}
     if all(key.isdecimal() for key in graph):
         positions = {key: int(key) for key in graph}
