@@ -27,6 +27,8 @@ from loam.adapter import Assignment, Context, ExecuteReport, ExecutionResult
 from loam.models import Diagnostic
 from PIL import Image
 
+from .progress import DrawProgress, watch
+
 type Object = dict[str, Any]
 
 RENDER_DEFAULT_URL = "http://127.0.0.1:8188"
@@ -279,7 +281,7 @@ async def _sleep(stop: asyncio.Event, seconds: float) -> None:
         await asyncio.wait_for(stop.wait(), timeout=seconds)
 
 
-async def _wait(run: RenderRun, pid: str) -> tuple[str, Object | None]:
+async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> tuple[str, Object | None]:
     missing = 0
     flag: bool | None = None
     while True:
@@ -309,6 +311,7 @@ async def _wait(run: RenderRun, pid: str) -> tuple[str, Object | None]:
         if waiting != flag:
             flag = waiting
             run.ctx.queued(waiting)
+        await progress.queue(state)
         await _sleep(run.ctx.stop, RENDER_POLL_SECONDS)
 
 
@@ -522,7 +525,7 @@ def _bind_images(graph: Object, values: dict[str, str]) -> None:
 # --- one draw ---------------------------------------------------------------
 
 
-async def _launch(run: RenderRun, draw: int) -> str | RenderDraw:
+async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | RenderDraw:
     """Submit one draw. Returns its prompt id, or a failed draw already reported."""
     graph = copy.deepcopy(run.graph)
     overrides = _overrides(run, graph, draw)
@@ -543,6 +546,16 @@ async def _launch(run: RenderRun, draw: int) -> str | RenderDraw:
         name = f"draw-{draw:04d}.json"
         await asyncio.to_thread((run.assignment.submitted_dir / name).write_text, _json(graph))
         evidence["file"] = name
+        # Opening the socket overlaps preparation. Give a local handshake a
+        # short head start only when there is ample work allowance left.
+        deadline = run.ctx.deadline
+        if deadline is None or (deadline - datetime.now(deadline.tzinfo)).total_seconds() > 0.5:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(0.05):
+                    await progress.ready.wait()
+        if reason := _halt_reason(run):
+            return RenderDraw("halted", halt=reason)
+        await progress.send("submitting")
         response = await _request(
             run, "POST", "/prompt", json={"prompt": graph, "client_id": run.client_id}
         )
@@ -579,14 +592,20 @@ def _runtime_diagnostics(entry: Object) -> list[Diagnostic]:
     return diagnostics
 
 
-async def _collect(run: RenderRun, draw: int, pid: str) -> RenderDraw:
-    try:
-        verdict, entry = await _wait(run, pid)
-    except RenderBlocked as blocked:
+async def _draw(run: RenderRun, draw: int) -> RenderDraw:
+    async with watch(run.report, draw, run.graph, run.client_id, run.client.base_url) as progress:
+        pid = await _launch(run, draw, progress)
+        if isinstance(pid, RenderDraw):
+            return pid
+        await progress.accept(pid)
+        try:
+            verdict, entry = await _wait(run, pid, progress)
+        except RenderBlocked as blocked:
+            run.ctx.queued(False)
+            await run.report.finished(draw, "failed", {"prompt_id": pid}, blocked.diagnostics)
+            return RenderDraw("failed", _blocks(blocked.diagnostics))
         run.ctx.queued(False)
-        await run.report.finished(draw, "failed", {"prompt_id": pid}, blocked.diagnostics)
-        return RenderDraw("failed", _blocks(blocked.diagnostics))
-    run.ctx.queued(False)
+
     if entry is None:
         return await _halt(run, draw, pid, verdict)
     status = entry.get("status")
@@ -597,6 +616,7 @@ async def _collect(run: RenderRun, draw: int, pid: str) -> RenderDraw:
         )
         return RenderDraw("cached")
     diagnostics = run.rejected + _runtime_diagnostics(entry)
+    await progress.send("retrieving")
     files, rejected = await _fetch(run, draw, entry)
     diagnostics.extend(rejected)
     for path, media in files:
@@ -677,12 +697,7 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
             if result.diagnostic:
                 break
             index += 1
-            launched = await _launch(run, draw)
-            outcome = (
-                launched
-                if isinstance(launched, RenderDraw)
-                else await _collect(run, draw, launched)
-            )
+            outcome = await _draw(run, draw)
             if outcome.halt or (outcome.blocking and not completed):
                 break
             if outcome.outcome == "completed":

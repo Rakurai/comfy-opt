@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from loam.adapter import Assignment, Context, Object
+from loam.adapter import Assignment, Context, Object, ProgressStage
 from loam.models import Diagnostic
 from PIL import Image
 
@@ -19,6 +19,16 @@ class Results:
         self.submissions: list[Object] = []
         self.files: list[Path] = []
         self.completed: list[str] = []
+
+    async def progress(
+        self,
+        draw: int,
+        stage: ProgressStage,
+        label: str | None = None,
+        value: int | None = None,
+        maximum: int | None = None,
+    ) -> None:
+        raise RuntimeError("Progress unavailable")
 
     async def submitted(self, draw: int, evidence: Object) -> None:
         self.submissions.append(evidence)
@@ -83,6 +93,10 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
         assert req.url.path == "/view"
         return httpx.Response(200, content=image.getvalue())
 
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("No WebSocket")
+
+    monkeypatch.setattr("comfy_opt.progress.connect", offline)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     for i, scope in enumerate(("one", "two", "one", "one")):
         dest = tmp_path / str(i)

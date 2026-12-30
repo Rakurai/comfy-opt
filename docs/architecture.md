@@ -40,6 +40,24 @@ The submitted file names the exact graph under the run's `submitted/` directory.
 The record carries seed values and routing for display. Custom savers without
 a literal filename prefix may not support scoped routing.
 
+## Live draw activity
+
+Each draw opens ComfyUI’s native `/ws` with the same client ID as the HTTP
+submission. Setup overlaps graph preparation. Before submission the adapter
+allows up to 50 ms more for the local handshake if over half a second remains.
+A slow handshake can miss early events. The socket's bounded receive queue
+holds early frames until HTTP confirms the prompt ID. Only messages for the
+assigned prompt contribute to [live progress](../../loam/docs/contracts/loam-adapter.md#optional-live-detail).
+Use node class and ID, never the custom title, input data or error body.
+A step updates just its current node. The next node, an execution outcome or
+loss of detail clears the reading.
+
+HTTP queue checks still account for waiting. A running queue entry or observed
+start establishes execution. The WebSocket can report target completion before
+history becomes available. Only history and file retrieval establish output.
+If the socket drops, collection continues over HTTP. The next draw opens a new
+connection. Progress callbacks run in-process and must return without blocking.
+
 ## Agent equipment
 
 Loam loads the bundled [builder guidance](../src/comfy_opt/builder.md), five
