@@ -172,22 +172,47 @@ def _judge_schema(questions: list[Question]) -> dict[str, Any]:
     }
 
 
-def _judge_instructions(questions: list[Question]) -> str:
-    lines = [
-        "Look at the attached image and answer every question about it.",
-        "Answer only from what the image shows. Use null for a question that cannot be",
-        "answered from this image. Honour each question's type, bounds and choices.",
-        "",
-    ]
-    for q in questions:
-        parts = [f"- {q.id}: {q.text}", f"type={q.type}"]
-        if q.min is not None or q.max is not None:
-            parts.append(f"min={q.min} max={q.max}")
-        if q.choices:
-            parts.append(f"choices={json.dumps(q.choices)}")
-        if q.parameters:
-            parts.append(f"parameters={json.dumps(q.parameters, sort_keys=True)}")
-        lines.append("; ".join(parts))
+JUDGE_SYSTEM_PROMPT = (
+    "You answer questions about one image. Judge only what is visible in it.\n"
+    "Reference images show what a question compares against. Never score a reference.\n"
+    "Use null when the image cannot settle the question. Do not guess from the likely prompt.\n"
+    "Reply only with StructuredOutput."
+)
+
+
+def _reference(question: Question) -> Path | None:
+    """The question's reference image; raise LookupError when named but unusable."""
+    ref = question.parameters.get("reference")
+    if ref is None:
+        return None
+    if not isinstance(ref, str) or not Path(ref).is_absolute() or not Path(ref).is_file():
+        raise LookupError("the reference image is missing or unreadable")
+    try:
+        _load(Path(ref)).close()
+    except _Unreadable:
+        raise LookupError("the reference image is missing or unreadable") from None
+    return Path(ref)
+
+
+def _expectation(q: Question) -> str:
+    if q.choices:
+        return "one of " + json.dumps(q.choices)
+    if q.type == "boolean":
+        return "true/false"
+    if q.min is not None and q.max is not None:
+        return f"{q.min:g} to {q.max:g}"
+    if q.min is not None:
+        return f"at least {q.min:g}"
+    if q.max is not None:
+        return f"at most {q.max:g}"
+    return q.type
+
+
+def _judge_message(keyed: list[tuple[str, Question, str | None]]) -> str:
+    lines = []
+    for key, q, label in keyed:
+        compare = f" Compare with {label}." if label else ""
+        lines.append(f"{key} ({_expectation(q)}): {q.text}{compare}")
     return "\n".join(lines)
 
 
@@ -211,46 +236,55 @@ async def _judge(
     subject = evidence.subject
     agents = ctx.agents
     if agents is None:
-        reason = "no judge is available for this assignment"
         for q in questions:
+            reason = "no judge is available for this assignment"
             await report.answer(subject, q.id, {"unavailable": reason}, Method())
         return
     method = Method(model=agents.model, settings={})
-    images = [p for p in _image_files(evidence) if p.is_file()]
-    if not images:
+
+    async def unavailable(q: Question, reason: str) -> None:
+        await report.answer(subject, q.id, {"unavailable": reason}, method)
+
+    subject_files = [p for p in _image_files(evidence) if p.is_file()]
+    if not subject_files:
         for q in questions:
-            await report.answer(
-                subject, q.id, {"unavailable": "no image file is present to judge"}, method
-            )
+            await unavailable(q, "no image file is present to judge")
         return
+    images = [("Image to judge", subject_files[0])]
+    labels: dict[Path, str] = {}
+    keyed: list[tuple[str, Question, str | None]] = []
     for q in questions:
-        for value in q.parameters.values():
-            for ref in value if isinstance(value, list) else [value]:
-                if isinstance(ref, str) and Path(ref).is_absolute() and Path(ref).is_file():
-                    images.append(Path(ref))
+        try:
+            ref = _reference(q)
+        except LookupError as error:
+            await unavailable(q, str(error))
+            continue
+        if ref is not None and ref not in labels:
+            labels[ref] = f"R{len(labels) + 1}"
+            images.append((f"Reference {labels[ref]}", ref))
+        keyed.append((f"q{len(keyed) + 1}", q, labels[ref] if ref is not None else None))
+    if not keyed:
+        return
     try:
         result = await agents.commission(
             AgentAssignment(
                 role="image-judge",
-                instructions=_judge_instructions(questions),
-                files=images,
+                instructions=_judge_message(keyed),
+                files=[],
                 tools=[],
-                result_schema=_judge_schema(questions),
+                result_schema=_judge_schema([q.model_copy(update={"id": k}) for k, q, _ in keyed]),
+                system_prompt=JUDGE_SYSTEM_PROMPT,
+                images=images,
             )
         )
     except Exception as error:  # noqa: BLE001 - a failed judgment must not stop other subjects
-        method.model = agents.model
-        reason = f"the judgment failed ({type(error).__name__})"
-        for q in questions:
-            await report.answer(subject, q.id, {"unavailable": reason}, method)
+        for _, q, _ in keyed:
+            await unavailable(q, f"the judgment failed ({type(error).__name__})")
         return
-    method.model = agents.model
-    for q in questions:
-        value = _typed(q, result.get(q.id))
+    for key, q, _ in keyed:
+        value = _typed(q, result.get(key))
         if value is None:
-            await report.answer(
-                subject, q.id, {"unavailable": "the judge gave no usable answer"}, method
-            )
+            await unavailable(q, "the judge gave no usable answer")
         else:
             await report.answer(subject, q.id, {"value": value}, method)
 
