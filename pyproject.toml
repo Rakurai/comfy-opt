@@ -5,19 +5,19 @@ build-backend = "hatchling.build"
 [project]
 name = "comfy-opt"
 version = "0.1.0"
-description = "Optimus domain plugin for ComfyUI image workflows"
+description = "ComfyUI adapter for Loam"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "clo",
+    "loam", "httpx", "jsonpatch", "mcp",
     "pillow>=10",
     "pydantic>=2.7",
 ]
 
-[project.entry-points."clo.plugins"]
-comfy-opt = "comfy_opt.plugin:ComfyOptPlugin"
+[project.entry-points."loam.adapters"]
+comfy-opt = "comfy_opt.adapter:ComfyOpt"
 
 [tool.uv.sources]
-clo = { path = "../optimus", editable = true }
+loam = { path = "../loam", editable = true }
 
 [dependency-groups]
 dev = [
