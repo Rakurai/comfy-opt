@@ -6,7 +6,7 @@ Loam owns contracts 1–3 and all public evidence. Trellis owns workspaces.
 Use Artokun for discovery, guidance, conversion and validation where available.
 Use native ComfyUI for rendering, tracking, retrieval and targeted cancellation.
 No model for rendering, exact edits, preparation or validation.
-The operator starts ComfyUI. Never download models.
+Trellis starts one ComfyUI per project from the operator's installation. Never download models.
 Preserve immutable sources. Work only in assigned locations.
 Keep credentials and private inputs out of records and commits.
 Use uv sync with Loam installed from the sibling repository.

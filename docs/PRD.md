@@ -24,7 +24,7 @@ Supply editable randomness controls and explain their settings and constraints t
 
 Changing the prompt, sampler, model, resolution, steps, CFG or variation policy creates another change. Output routing may vary without changing the experiment. Retain supplied image associations. General rebinding of arbitrary loader inputs between runs is deferred.
 
-**C5 · Render mechanically.** Execute the recorded candidate for the intended project using the operator's ComfyUI instance. Projects may use distinct instances with distinct input, output and user directories. Never rely on a shared active canvas. Preserve configuration except for declared inputs, permitted stochastic variation and operational file routing. Record what was submitted, including any adapter transformations.
+**C5 · Render mechanically.** Execute the recorded candidate on the project's own ComfyUI instance. Every project requires its own instance, with its user, input and output directories inside the project. ComfyUI lists only the workflows in its user directory, so this is what lets the operator inspect the project's workflows. Models and custom nodes stay shared. Never rely on a shared active canvas. Preserve configuration except for declared inputs, permitted stochastic variation and operational file routing. Record what was submitted, including any adapter transformations.
 
 Return results as they become available. An image sample needs a usable assigned output. A successful submission alone does not establish a completed sample. Retain usable files and report rejected output branches or failed siblings. Distinguish a cached repeat with no new realization from a newly produced sample. Report requested and actual counts, errors, known substitutions and limitations. A scoring failure leaves the render outcome intact. Stop only the requested work. Allow a late file to remain visible without automatically counting or scoring it.
 
@@ -55,4 +55,4 @@ The same capabilities apply to retained subjects selected later. The adapter nei
 
 This revision supersedes the agent-only rendering rule in [ADR 0019](adr/0019-agents-operate-comfyui-through-mcp.md). Use the native ComfyUI API for submission, job tracking, output retrieval and targeted cancellation. This gives mechanical execution structured results and explicit job identity. Prefer Artokun for node discovery, conversion, validation and guidance.
 
-The operator installs and runs ComfyUI. Managing models across instances, downloading models, training, video workflows and arbitrary custom-node coverage are outside this revision.
+The operator installs and maintains ComfyUI. Trellis starts and stops each project's instance. Managing models across instances, downloading models, training, video workflows and arbitrary custom-node coverage are outside this revision.
