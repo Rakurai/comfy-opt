@@ -21,6 +21,7 @@ from comfy_opt.sources import eligible_sources
 
 DEFAULT_URL = "http://127.0.0.1:8188"
 POLICIES = ("fixed", "increment", "random")
+_UNKNOWN_SECTION = "Unknown control section. Use only randomness, frozen and images."
 PATCH_OPS = ("add", "remove", "replace", "move", "copy", "test")
 OBJECT_INFO_TIMEOUT = 20.0
 
@@ -90,7 +91,7 @@ def _controls_shape(controls: Any, prefix: str = "controls") -> list[Object]:
         return [{"field": prefix, "message": "controls must be an object"}]
     for key in controls:
         if key not in ("randomness", "frozen", "images"):
-            bad(f".{key}", "unknown control section")
+            bad(f".{key}", _UNKNOWN_SECTION)
     rand = controls.get("randomness", [])
     if not isinstance(rand, list):
         bad(".randomness", "must be a list")
@@ -317,7 +318,7 @@ def _changes_shape(changes: Any) -> list[Object]:
 
     for key in changes:
         if key not in ("randomness", "frozen", "images"):
-            bad(f".{key}", "unknown control section")
+            bad(f".{key}", _UNKNOWN_SECTION)
     rows = changes.get("randomness", [])
     if not isinstance(rows, list):
         bad(".randomness", "must be a list")

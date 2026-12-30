@@ -44,8 +44,10 @@ a literal filename prefix may not support scoped routing.
 
 Loam loads the bundled [builder guidance](../src/comfy_opt/builder.md), five
 skills and four starting graphs. The adapter applies delegated patches together
-with seed policies keyed by source path. New seeds default to fixed. Exact
-submissions retain their supplied controls.
+with changes to randomness, frozen paths and image bindings. Loam uses the
+adapter's schema for these changes. A seed row copied from the parent can
+change unless frozen. A new or different row in the request is binding.
+New seeds default to fixed. Exact submissions retain their supplied controls.
 
 The read-only MCP server exposes only `node_info` and `list_local_models`.
 Each call invokes the corresponding Artokun action with a one-action allowlist.

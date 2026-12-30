@@ -9,10 +9,40 @@ from comfy_opt import __version__
 from comfy_opt.observe import MEASUREMENTS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
-from comfy_opt.validate import apply_edits, check_request, validate
+from comfy_opt.validate import POLICIES, apply_edits, check_request, validate
 
 _PLUGIN = Path(__file__).with_name("comfy-opt-plugin")
 _BUILDER = Path(__file__).with_name("builder.md").read_text().strip()
+
+
+def _changes_schema() -> Object:
+    """Structured output for a delegated delta. No field implies replacement."""
+    pointer = {"type": "string", "description": "Workflow JSON pointer, e.g. /5/inputs/seed"}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "randomness": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["path"],
+                    "properties": {
+                        "path": pointer,
+                        "policy": {"type": "string", "enum": list(POLICIES)},
+                        "start": {"type": "integer", "minimum": 0, "maximum": 2**64 - 1},
+                    },
+                },
+            },
+            "frozen": {"type": "array", "items": pointer},
+            "images": {
+                "type": "object",
+                "description": "Map LoadImage node IDs to supplied image labels.",
+                "additionalProperties": {"type": "string", "minLength": 1},
+            },
+        },
+    }
 
 
 class ComfyOpt:
@@ -41,7 +71,7 @@ class ComfyOpt:
                 "input_dir": "",
             },
             controls={"randomness": [], "frozen": [], "images": {}},
-            policies=["fixed", "increment", "random"],
+            policies=list(POLICIES),
             measurements=MEASUREMENTS,
             inputs="Bind LoadImage nodes by node ID to supplied image names.",
             constraints="One prompt per draw. Shared or frozen inputs cannot vary independently.",
@@ -52,7 +82,11 @@ class ComfyOpt:
         new = _PLUGIN / "skills" / "new-workflow"
         return [
             dict(
-                name="workflow", purpose="Edit ComfyUI API graphs", effect="edit", guidance=_BUILDER
+                name="workflow",
+                purpose="Edit ComfyUI API graphs",
+                effect="edit",
+                guidance=_BUILDER,
+                controls_schema=_changes_schema(),
             ),
             dict(
                 name="comfy-opt",
