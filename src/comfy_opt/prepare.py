@@ -13,6 +13,8 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from PIL import Image
 
+from comfy_opt.validate import validate_links, validate_object_info, validate_resources
+
 
 def write(path: Path, data: Object) -> None:
     path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
@@ -56,10 +58,10 @@ def discover(
         before = parent.get(node_id, {})
         if kind == "SaveImage" and str(inputs.get("filename_prefix", "")).startswith("Trellis/"):
             inputs["filename_prefix"] = before.get("inputs", {}).get("filename_prefix", "ComfyUI")
-        if kind == "LoadImage":
+        if kind == "LoadImage" and settings.get("input_dir"):
             key = old.get("images", {}).get(node_id, node_id)
             images[node_id] = key
-            if settings.get("input_dir") and isinstance(inputs.get("image"), str):
+            if isinstance(inputs.get("image"), str):
                 image = Path(settings["input_dir"]) / inputs["image"]
                 if image.is_file():
                     result.inputs[key] = image
@@ -84,6 +86,10 @@ def discover(
                 continue
             inherited = previous.get(path) if before.get("class_type") == kind else None
             if not inherited:
+                if kind not in {"KSampler", "KSamplerAdvanced", "RandomNoise", "SamplerCustom"}:
+                    result.warnings.append(
+                        f"Node {node_id} ({kind}) confirm {key} controls randomness."
+                    )
                 result.unresolved.append(
                     dict(
                         field=f"controls.randomness.{len(sources)}.policy",
@@ -132,6 +138,20 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
             result.companions.append(Companion("layout", folder / "layout.json"))
         parent = json.loads(basis.artifact.read_text()) if basis else {}
         discover(graph, parent, basis.controls if basis else {}, result, ctx.settings)
+        info, reason = await validate_object_info(
+            ctx.settings.get("comfyui_url", "http://127.0.0.1:8188")
+        )
+        links, cycles = validate_links(graph, info)
+        result.warnings.extend(d.message for d in links + cycles)
+        if info is None:
+            result.warnings.append(f"Installed node checks deferred: {reason}")
+        else:
+            result.warnings.extend(
+                d.message
+                for d in validate_resources(
+                    ctx, graph, info, parent, set(result.controls["images"])
+                )
+            )
         write(folder / "workflow.json", graph)
         result.artifact = folder / "workflow.json"
     except Exception as error:
@@ -158,6 +178,13 @@ async def editable_copy(
     if all(key.isdecimal() for key in graph):
         positions = {key: int(key) for key in graph}
     routed = False
+    # Keep the proposed draw start when it differs from the graph's original literal.
+    for control in controls.get("randomness", []):
+        parts = control["path"].split("/")
+        if len(parts) == 4 and parts[1] in graph:
+            args = graph[parts[1]]["inputs"]
+            if type(args.get(parts[3])) is int:
+                args[parts[3]] = control["start"]
     for i, (key, row) in enumerate(graph.items()):
         kind = row["class_type"]
         if kind not in defs:
@@ -167,6 +194,8 @@ async def editable_copy(
         if kind == "SaveImage" and not isinstance(inputs.get("filename_prefix"), list):
             inputs["filename_prefix"] = f"Trellis/{dest.stem}/preview"
             routed = True
+        elif definition.get("output_node"):
+            warnings.append(f"Node {key} ({kind}) has no routable SaveImage prefix.")
         ui = old.get(key, {})
         sockets: list[Object] = []
         widgets: list[Any] = []

@@ -253,7 +253,7 @@ async def apply_edits(ctx: Context, candidate: Path, edits: list[Object]) -> lis
     problems = validate_patch_shape(edits, "edits")
     if problems:
         first = problems[0]
-        return [validate_diag("candidate", f"{first['field']}: {first['message']}", **first)]
+        return [validate_diag("candidate", first["message"], field=first["field"])]
     for i, edit in enumerate(edits):
         try:
             doc = jsonpatch.apply_patch(doc, [edit], in_place=False)
@@ -285,7 +285,7 @@ def validate_load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnos
         return None, [
             validate_diag("candidate", "Candidate is a UI save; API JSON is required (convert it)")
         ]
-    if not isinstance(doc, dict):
+    if not isinstance(doc, dict) or not doc:
         return None, [validate_diag("candidate", "API JSON must be an object of node IDs")]
     out: list[Diagnostic] = []
     for nid, node in doc.items():
@@ -539,6 +539,17 @@ def validate_controls(
                 )
             )
             continue
+        if (
+            ctx.source_kind == "edits"
+            and basis_graph
+            and validate_resolve(basis_graph, ptr) != value
+            and item["start"] != value
+        ):
+            diags.append(
+                validate_diag(
+                    "candidate", f"Edited seed {ptr} disagrees with the requested start value."
+                )
+            )
         if item["policy"] != "fixed" and validate_is_link(value):
             diags.append(validate_diag("candidate", f"{ptr} is linked. Vary its source instead."))
         if ptr in controls.get("frozen", []) and item["start"] != value:

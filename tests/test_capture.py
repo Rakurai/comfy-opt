@@ -22,7 +22,9 @@ def test_review_uses_prompt_and_keeps_original_policy(tmp_path: Path) -> None:
     meta.add_text("workflow", json.dumps({"nodes": [{"id": 3, "widgets_values": [99]}]}))
     meta.add_text("prompt", json.dumps({"3": {"class_type": "KSampler", "inputs": {"seed": 23}}}))
     Image.new("RGB", (1, 1)).save(preview, pnginfo=meta)
-    ctx = Context({}, [], [tmp_path / "capture"], {}, None, asyncio.Event())
+    ctx = Context(
+        {"comfyui_url": "http://127.0.0.1:1"}, [], [tmp_path / "capture"], {}, None, asyncio.Event()
+    )
     adapter = ComfyOpt()
     result = asyncio.run(adapter.prepare(ctx, preview, basis))
     preview.unlink()
