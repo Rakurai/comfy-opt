@@ -1,15 +1,14 @@
 # comfy-opt
 
-This is the ComfyUI domain plugin for Optimus. Read docs/PRD.md and docs/architecture.md.
-Use ../optimus/docs/plugin-contract.md and ../optimus/docs/caller-contract.md for interfaces.
-The types in ../optimus/src/clo/models/ define the shared shapes.
-Read docs/primer-comfyui-mcp.md for Artokun’s tool surface.
-Run uv sync with the Optimus checkout beside this repository.
-Use uv run clo --help to see the operations. Select comfy-opt when starting a project.
-Run make check-fast before merging locally. Exercise the real path once in Trellis.
-Optimus owns projects, assignments, limits, run records and summaries.
-Agents operate ComfyUI only through Artokun’s MCP server. The operator starts ComfyUI.
-The builder edits workflow.json. The executor reports each sample to Optimus once.
-Check local workflow constraints and measure only what was requested.
-Trust sibling applications. Keep errors useful and credentials out of records.
-Use the SDK and upstream tools. Avoid migrations and compatibility layers.
+This is the ComfyUI adapter for Loam.
+Read docs/PRD.md, docs/architecture.md and ../loam/docs/contracts/loam-adapter.md.
+Loam owns contracts 1–3 and all public evidence. Trellis owns workspaces.
+Use Artokun for discovery, guidance, conversion and validation where available.
+Use native ComfyUI for rendering, tracking, retrieval and targeted cancellation.
+No model for rendering, exact edits, preparation or validation.
+The operator starts ComfyUI. Never download models.
+Preserve immutable sources. Work only in assigned locations.
+Keep credentials and private inputs out of records and commits.
+Use uv sync with Loam installed from the sibling repository.
+Run make check-fast before local merges. Exercise important behavior once.
+Trust sibling applications. No migrations, pushes or pull requests.

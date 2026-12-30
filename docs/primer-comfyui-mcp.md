@@ -1,6 +1,6 @@
 # Artokun’s comfyui-mcp server
 
-The plugin configures comfyui-mcp@1.3.0. This reference describes the upstream server. Each role has a subset of its tools. Unverified items come from reading upstream source.
+Reference for Artokun domain tooling. Use the native API for render lifecycle and targeted cancellation. Examples below document upstream behavior only.
 
 ## Tool mapping
 
