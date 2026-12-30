@@ -12,8 +12,8 @@ from typing import Any
 
 import httpx
 import jsonpatch  # type: ignore[import-untyped]
-from loam.adapter import Basis, Context, Object, Validation  # type: ignore[import-untyped]
-from loam.models import Diagnostic  # type: ignore[import-untyped]
+from loam.adapter import Basis, Context, Object, Validation
+from loam.models import Diagnostic
 
 DEFAULT_URL = "http://127.0.0.1:8188"
 POLICIES = ("fixed", "increment", "random")
