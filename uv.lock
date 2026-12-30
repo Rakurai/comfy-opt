@@ -176,6 +176,7 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "jsonpatch" },
+    { name = "jsonpointer" },
     { name = "loam" },
     { name = "mcp" },
     { name = "pillow" },
@@ -193,6 +194,7 @@ dev = [
 requires-dist = [
     { name = "httpx" },
     { name = "jsonpatch" },
+    { name = "jsonpointer" },
     { name = "loam", editable = "../loam" },
     { name = "mcp" },
     { name = "pillow", specifier = ">=10" },

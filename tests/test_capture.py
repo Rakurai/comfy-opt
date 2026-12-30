@@ -35,3 +35,26 @@ def test_review_uses_prompt_and_keeps_original_policy(tmp_path: Path) -> None:
     assert any(c.role == "reference_image" and c.path.is_file() for c in result.companions)
     assert adapter.check_request("change", {"review_controls": result.controls, "controls": {}}, {})
     assert json.loads(parent.read_text()) == graph
+
+
+def test_unknown_seed_blocks_review_and_image_loader_needs_binding(tmp_path: Path) -> None:
+    path = tmp_path / "graph.json"
+    graph = {
+        "1": {"class_type": "Unknown", "inputs": {}},
+        "2": {"class_type": "KSampler", "inputs": {"seed": ["1", 0]}},
+        "3": {"class_type": "LoadImage", "inputs": {"image": "source.png"}},
+    }
+    ctx = Context(
+        {"comfyui_url": "http://127.0.0.1:1"}, [], [tmp_path / "capture"], {}, None, asyncio.Event()
+    )
+    adapter = ComfyOpt()
+    path.write_text(json.dumps(graph))
+    failed = asyncio.run(adapter.prepare(ctx, path, None))
+    assert failed.artifact is None
+    assert any("/2/inputs/seed" in item["message"] for item in failed.unresolved)
+    graph["2"]["inputs"] = {"seed": 9007199254740993}
+    path.write_text(json.dumps(graph))
+    valid = asyncio.run(adapter.prepare(ctx, path, None))
+    assert valid.artifact and valid.controls["randomness"][0]["start"] == 9007199254740993
+    assert any(item["field"] == "inputs.3" for item in valid.unresolved)
+    assert any("LoadImage node 3" in msg for msg in valid.warnings)

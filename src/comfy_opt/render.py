@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from jsonpointer import JsonPointer
 from loam.adapter import Assignment, Context, ExecuteReport, ExecutionResult
 from loam.models import Diagnostic
 from PIL import Image
@@ -59,7 +60,6 @@ class RenderBlocked(Exception):
 @dataclass
 class RenderControl:
     path: str
-    parts: list[str]
     policy: str
     start: int
 
@@ -85,42 +85,19 @@ class RenderDraw:
     halt: Diagnostic | None = None
 
 
-def render_diag(
-    category: Any, message: str, subject: str | None = None, **details: Any
-) -> Diagnostic:
+def _diag(category: Any, message: str, subject: str | None = None, **details: Any) -> Diagnostic:
     return Diagnostic(category=category, message=message, subject=subject, details=details)
 
 
-def render_json(value: Object) -> str:
+def _json(value: Object) -> str:
     return json.dumps(value, indent=2, sort_keys=True) + "\n"
 
 
-def render_expired(deadline: datetime | None) -> bool:
+def _expired(deadline: datetime | None) -> bool:
     return deadline is not None and datetime.now(deadline.tzinfo) >= deadline
 
 
-def render_pointer(pointer: str) -> list[str]:
-    if not pointer.startswith("/"):
-        raise ValueError(f"not a JSON pointer: {pointer!r}")
-    return [p.replace("~1", "/").replace("~0", "~") for p in pointer[1:].split("/")]
-
-
-def render_target(graph: Object, parts: list[str]) -> Object | None:
-    """Return the dict holding the final key when the target is a literal value."""
-    node: Any = graph
-    for part in parts[:-1]:
-        if not isinstance(node, dict) or part not in node:
-            return None
-        node = node[part]
-    if not isinstance(node, dict) or parts[-1] not in node:
-        return None
-    value = node[parts[-1]]
-    if isinstance(value, list | dict):  # a link or structure, not a literal
-        return None
-    return node
-
-
-def render_plan(controls: Object, graph: Object) -> tuple[list[RenderControl], list[str]]:
+def _plan(controls: Object) -> tuple[list[RenderControl], list[str]]:
     """Choose the randomness sources that may vary, honoring frozen values."""
     frozen = {str(p) for p in controls.get("frozen") or []}
     chosen: list[RenderControl] = []
@@ -134,19 +111,11 @@ def render_plan(controls: Object, graph: Object) -> tuple[list[RenderControl], l
             if policy != "fixed":
                 notes.append(f"{path} is frozen and kept fixed despite policy {policy}.")
             continue
-        try:
-            parts = render_pointer(path)
-        except ValueError:
-            notes.append(f"{path} is not a JSON pointer and was not varied.")
-            continue
-        if render_target(graph, parts) is None:
-            notes.append(f"{path} is linked or absent and was not varied.")
-            continue
-        chosen.append(RenderControl(path, parts, policy, int(entry.get("start", 0))))
+        chosen.append(RenderControl(path, policy, entry["start"]))
     return chosen, notes
 
 
-def render_overrides(run: RenderRun, graph: Object, draw: int) -> list[Object]:
+def _overrides(run: RenderRun, graph: Object, draw: int) -> list[Object]:
     applied: list[Object] = []
     for control in run.controls:
         value = (
@@ -156,23 +125,21 @@ def render_overrides(run: RenderRun, graph: Object, draw: int) -> list[Object]:
             if control.policy == "increment"
             else secrets.randbelow(RENDER_MAX_SEED)
         )
-        holder = render_target(graph, control.parts)
-        if holder is not None:
-            holder[control.parts[-1]] = value
-            applied.append({"path": control.path, "policy": control.policy, "value": value})
+        JsonPointer(control.path).set(graph, value, inplace=True)
+        applied.append({"path": control.path, "policy": control.policy, "value": value})
     return applied
 
 
 # --- HTTP -------------------------------------------------------------------
 
 
-async def render_request(run: RenderRun, method: str, url: str, **kwargs: Any) -> httpx.Response:
+async def _request(run: RenderRun, method: str, url: str, **kwargs: Any) -> httpx.Response:
     try:
         response = await run.client.request(method, url, **kwargs)
     except httpx.HTTPError as exc:
         raise RenderBlocked(
             [
-                render_diag(
+                _diag(
                     "infrastructure",
                     f"ComfyUI is unreachable: {type(exc).__name__}",
                     url=str(run.client.base_url),
@@ -182,7 +149,7 @@ async def render_request(run: RenderRun, method: str, url: str, **kwargs: Any) -
     if response.status_code >= 500:
         raise RenderBlocked(
             [
-                render_diag(
+                _diag(
                     "infrastructure",
                     f"ComfyUI answered {response.status_code} for {method} {url}",
                     status=response.status_code,
@@ -192,16 +159,14 @@ async def render_request(run: RenderRun, method: str, url: str, **kwargs: Any) -
     return response
 
 
-def render_json_body(response: httpx.Response) -> Any:
+def _json_body(response: httpx.Response) -> Any:
     try:
         return response.json()
     except ValueError:
         return None
 
 
-def render_classify_validation(
-    error: Object, node: str | None, class_type: str | None
-) -> Diagnostic:
+def _classify_validation(error: Object, node: str | None, class_type: str | None) -> Diagnostic:
     kind = str(error.get("type", ""))
     extra = error.get("extra_info") or {}
     input_name = extra.get("input_name") if isinstance(extra, dict) else None
@@ -228,26 +193,24 @@ def render_classify_validation(
         details["detail"] = detail
     if isinstance(extra, dict) and "received_value" in extra:
         details["received_value"] = extra["received_value"]
-    return render_diag(category, message, node, **details)
+    return _diag(category, message, node, **details)
 
 
-def render_validation_diagnostics(response: httpx.Response) -> list[Diagnostic]:
-    body = render_json_body(response)
+def _validation_diagnostics(response: httpx.Response) -> list[Diagnostic]:
+    body = _json_body(response)
     diagnostics: list[Diagnostic] = []
     if isinstance(body, dict):
         for node, info in (body.get("node_errors") or {}).items():
             for error in info.get("errors", []):
-                diagnostics.append(
-                    render_classify_validation(error, str(node), info.get("class_type"))
-                )
+                diagnostics.append(_classify_validation(error, str(node), info.get("class_type")))
         error = body.get("error")
         if not diagnostics and isinstance(error, dict):
-            diagnostics.append(render_classify_validation(error, None, None))
+            diagnostics.append(_classify_validation(error, None, None))
         elif not diagnostics and isinstance(error, str):
-            diagnostics.append(render_diag("candidate", error))
+            diagnostics.append(_diag("candidate", error))
     if not diagnostics:
         diagnostics.append(
-            render_diag(
+            _diag(
                 "other",
                 f"ComfyUI rejected the prompt with status {response.status_code}",
                 status=response.status_code,
@@ -256,7 +219,7 @@ def render_validation_diagnostics(response: httpx.Response) -> list[Diagnostic]:
     return diagnostics
 
 
-def render_classify_runtime(error: Object) -> Diagnostic:
+def _classify_runtime(error: Object) -> Diagnostic:
     kind = str(error.get("exception_type", ""))
     message = str(error.get("exception_message", "")).strip() or kind or "execution failed"
     node = error.get("node_id")
@@ -276,31 +239,31 @@ def render_classify_runtime(error: Object) -> Diagnostic:
         details["node"] = str(node)
     if error.get("node_type"):
         details["class_type"] = error["node_type"]
-    return render_diag(category, message, None if node is None else str(node), **details)
+    return _diag(category, message, None if node is None else str(node), **details)
 
 
 # --- queue and history ------------------------------------------------------
 
 
-async def render_history(run: RenderRun, pid: str) -> Object | None:
-    response = await render_request(run, "GET", f"/history/{pid}")
-    body = render_json_body(response)
+async def _history(run: RenderRun, pid: str) -> Object | None:
+    response = await _request(run, "GET", f"/history/{pid}")
+    body = _json_body(response)
     if response.status_code == 200 and isinstance(body, dict):
         entry = body.get(pid)
         return entry if isinstance(entry, dict) else None
     return None
 
 
-def render_finished(entry: Object) -> bool:
+def _finished(entry: Object) -> bool:
     status = entry.get("status")
     if not isinstance(status, dict):
         return True
     return bool(status.get("completed")) or status.get("status_str") in ("success", "error")
 
 
-async def render_queue_state(run: RenderRun, pid: str) -> str | None:
-    response = await render_request(run, "GET", "/queue")
-    body = render_json_body(response)
+async def _queue_state(run: RenderRun, pid: str) -> str | None:
+    response = await _request(run, "GET", "/queue")
+    body = _json_body(response)
     if not isinstance(body, dict):
         return None
     for key, state in (("queue_running", "running"), ("queue_pending", "pending")):
@@ -311,29 +274,29 @@ async def render_queue_state(run: RenderRun, pid: str) -> str | None:
     return None
 
 
-async def render_sleep(stop: asyncio.Event, seconds: float) -> None:
+async def _sleep(stop: asyncio.Event, seconds: float) -> None:
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(stop.wait(), timeout=seconds)
 
 
-async def render_wait(run: RenderRun, pid: str) -> tuple[str, Object | None]:
+async def _wait(run: RenderRun, pid: str) -> tuple[str, Object | None]:
     missing = 0
     flag: bool | None = None
     while True:
         if run.ctx.stop.is_set():
             return "stop", None
-        if render_expired(run.ctx.deadline):
+        if _expired(run.ctx.deadline):
             return "limit", None
-        entry = await render_history(run, pid)
-        if entry is not None and render_finished(entry):
+        entry = await _history(run, pid)
+        if entry is not None and _finished(entry):
             return "done", entry
-        state = await render_queue_state(run, pid)
+        state = await _queue_state(run, pid)
         if state is None and entry is None:
             missing += 1
             if missing >= RENDER_VANISHED_POLLS:
                 raise RenderBlocked(
                     [
-                        render_diag(
+                        _diag(
                             "infrastructure",
                             "ComfyUI no longer knows the submitted job; it may have restarted.",
                             prompt_id=pid,
@@ -346,33 +309,33 @@ async def render_wait(run: RenderRun, pid: str) -> tuple[str, Object | None]:
         if waiting != flag:
             flag = waiting
             run.ctx.queued(waiting)
-        await render_sleep(run.ctx.stop, RENDER_POLL_SECONDS)
+        await _sleep(run.ctx.stop, RENDER_POLL_SECONDS)
 
 
-async def render_cancel(run: RenderRun, pid: str) -> bool:
+async def _cancel(run: RenderRun, pid: str) -> bool:
     """Ask ComfyUI to cancel exactly this job; never interrupt or clear anything else."""
     try:
-        response = await render_request(run, "POST", f"/api/jobs/{pid}/cancel")
+        response = await _request(run, "POST", f"/api/jobs/{pid}/cancel")
         if response.status_code < 300:
             return True
-        if await render_queue_state(run, pid) == "pending":
-            fallback = await render_request(run, "POST", "/queue", json={"delete": [pid]})
+        if await _queue_state(run, pid) == "pending":
+            fallback = await _request(run, "POST", "/queue", json={"delete": [pid]})
             return fallback.status_code < 300
     except RenderBlocked:
         return False
     return False
 
 
-async def render_settle(run: RenderRun, pid: str) -> tuple[Object | None, bool]:
+async def _settle(run: RenderRun, pid: str) -> tuple[Object | None, bool]:
     """After cancellation: return a finished history entry and whether the job is still live."""
     loop = asyncio.get_running_loop()
     end = loop.time() + RENDER_CANCEL_GRACE_SECONDS
     while True:
         try:
-            entry = await render_history(run, pid)
-            if entry is not None and render_finished(entry):
+            entry = await _history(run, pid)
+            if entry is not None and _finished(entry):
                 return entry, False
-            if await render_queue_state(run, pid) is None:
+            if await _queue_state(run, pid) is None:
                 return None, False
         except RenderBlocked:
             return None, True
@@ -384,7 +347,7 @@ async def render_settle(run: RenderRun, pid: str) -> tuple[Object | None, bool]:
 # --- outputs ----------------------------------------------------------------
 
 
-def render_iter_outputs(entry: Object) -> Iterator[tuple[str, Object]]:
+def _iter_outputs(entry: Object) -> Iterator[tuple[str, Object]]:
     outputs = entry.get("outputs")
     if not isinstance(outputs, dict):
         return
@@ -398,7 +361,7 @@ def render_iter_outputs(entry: Object) -> Iterator[tuple[str, Object]]:
                         yield str(node), item
 
 
-def render_messages(entry: Object) -> list[tuple[str, Object]]:
+def _messages(entry: Object) -> list[tuple[str, Object]]:
     status = entry.get("status")
     raw = status.get("messages") if isinstance(status, dict) else None
     found: list[tuple[str, Object]] = []
@@ -408,31 +371,40 @@ def render_messages(entry: Object) -> list[tuple[str, Object]]:
     return found
 
 
-def render_is_cached_repeat(entry: Object) -> bool:
+def _cached_nodes(entry: Object) -> set[str]:
     cached: set[str] = set()
-    for name, data in render_messages(entry):
+    for name, data in _messages(entry):
         if name == "execution_cached":
             cached.update(str(n) for n in data.get("nodes", []))
-    produced = {node for node, item in render_iter_outputs(entry) if item.get("type") == "output"}
+    return cached
+
+
+def _is_cached_repeat(entry: Object) -> bool:
+    cached = _cached_nodes(entry)
+    produced = {node for node, item in _iter_outputs(entry) if item.get("type") == "output"}
     return bool(produced) and produced <= cached
 
 
-def render_check_image(data: bytes) -> bool:
+def _check_image(data: bytes) -> bool:
     try:
         with Image.open(io.BytesIO(data)) as image:
             image.verify()
-    except Exception:  # noqa: BLE001 - any decode failure rejects the file
+    except (OSError, SyntaxError, ValueError):
         return False
     return True
 
 
-async def render_fetch(
+async def _fetch(
     run: RenderRun, draw: int, entry: Object, prefix: str = ""
 ) -> tuple[list[tuple[Path, str]], list[Diagnostic]]:
     files: list[tuple[Path, str]] = []
     rejected: list[Diagnostic] = []
     run.assignment.outputs_dir.mkdir(parents=True, exist_ok=True)
-    for index, (node, item) in enumerate(render_iter_outputs(entry)):
+    cached = _cached_nodes(entry)
+    for index, (node, item) in enumerate(_iter_outputs(entry)):
+        if node in cached:
+            run.notes.append(f"Draw {draw} omitted cached output from node {node}.")
+            continue
         name = Path(str(item["filename"])).name
         if item.get("type", "output") != "output":
             continue  # temporary previews are not assigned outputs
@@ -442,7 +414,7 @@ async def render_fetch(
             "type": "output",
         }
         try:
-            response = await render_request(run, "GET", "/view", params=params)
+            response = await _request(run, "GET", "/view", params=params)
         except RenderBlocked as blocked:
             rejected.extend(blocked.diagnostics)
             continue
@@ -453,13 +425,11 @@ async def render_fetch(
         elif not response.content:
             problem = "the output file is empty"
         elif media.startswith("image/") and not await asyncio.to_thread(
-            render_check_image, response.content
+            _check_image, response.content
         ):
             problem = "the output image cannot be decoded"
         if problem is not None:
-            rejected.append(
-                render_diag("other", f"Output {name} rejected: {problem}", node, file=name)
-            )
+            rejected.append(_diag("other", f"Output {name} rejected: {problem}", node, file=name))
             continue
         path = run.assignment.outputs_dir / f"{prefix}{draw:04d}-{node}-{index}-{name}"
         await asyncio.to_thread(path.write_bytes, response.content)
@@ -470,7 +440,7 @@ async def render_fetch(
 # --- inputs -----------------------------------------------------------------
 
 
-async def render_restore(run: RenderRun) -> dict[str, str]:
+async def _restore(run: RenderRun) -> dict[str, str]:
     """Upload each bound image under a node-specific, content-derived name (once per run)."""
     if run.restored is not None:
         return run.restored
@@ -482,7 +452,7 @@ async def render_restore(run: RenderRun) -> dict[str, str]:
         if not isinstance(path, Path):
             raise RenderBlocked(
                 [
-                    render_diag(
+                    _diag(
                         "dependency",
                         f"No input path was supplied for image binding {binding!r}.",
                         str(node),
@@ -494,7 +464,7 @@ async def render_restore(run: RenderRun) -> dict[str, str]:
         if not path.is_file():
             raise RenderBlocked(
                 [
-                    render_diag(
+                    _diag(
                         "dependency",
                         f"Input file {path.name!r} for binding {binding!r} is missing.",
                         str(node),
@@ -507,18 +477,18 @@ async def render_restore(run: RenderRun) -> dict[str, str]:
         data = await asyncio.to_thread(path.read_bytes)
         name = f"comfy-opt-{node}-{hashlib.sha256(data).hexdigest()[:16]}{path.suffix.lower()}"
         media = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        response = await render_request(
+        response = await _request(
             run,
             "POST",
             "/upload/image",
             files={"image": (name, data, media)},
             data={"type": "input", "overwrite": "true"},
         )
-        body = render_json_body(response)
+        body = _json_body(response)
         if response.status_code != 200 or not isinstance(body, dict) or "name" not in body:
             raise RenderBlocked(
                 [
-                    render_diag(
+                    _diag(
                         "infrastructure",
                         f"ComfyUI refused the upload for binding {binding!r}.",
                         str(node),
@@ -532,13 +502,13 @@ async def render_restore(run: RenderRun) -> dict[str, str]:
     return values
 
 
-def render_bind_images(graph: Object, values: dict[str, str]) -> None:
+def _bind_images(graph: Object, values: dict[str, str]) -> None:
     for node, name in values.items():
         inputs = (graph.get(node) or {}).get("inputs")
         if not isinstance(inputs, dict) or "image" not in inputs:
             raise RenderBlocked(
                 [
-                    render_diag(
+                    _diag(
                         "candidate",
                         f"Image loader node {node} has no image input.",
                         node,
@@ -552,103 +522,101 @@ def render_bind_images(graph: Object, values: dict[str, str]) -> None:
 # --- one draw ---------------------------------------------------------------
 
 
-async def render_launch(run: RenderRun, draw: int) -> str | RenderDraw:
+async def _launch(run: RenderRun, draw: int) -> str | RenderDraw:
     """Submit one draw. Returns its prompt id, or a failed draw already reported."""
     graph = copy.deepcopy(run.graph)
-    overrides = render_overrides(run, graph, draw)
+    overrides = _overrides(run, graph, draw)
     # Stable operational routing preserves ComfyUI's cache for identical prompts.
     for key, node in graph.items():
         if node["class_type"] == "SaveImage" and isinstance(
             node["inputs"].get("filename_prefix"), str
         ):
-            node["inputs"]["filename_prefix"] = f"Loam/managed/{key}"
+            node["inputs"]["filename_prefix"] = f"Loam/managed/{run.assignment.output_scope}/{key}"
     evidence: Object = {"draw": draw, "overrides": overrides}
     try:
-        values = await render_restore(run)
-        render_bind_images(graph, values)
+        values = await _restore(run)
+        _bind_images(graph, values)
         evidence["uploads"] = values
-        evidence["graph"] = graph
+        evidence["seeds"] = {item["path"]: item["value"] for item in overrides}
+        evidence["output_scope"] = run.assignment.output_scope
         run.assignment.submitted_dir.mkdir(parents=True, exist_ok=True)
         name = f"draw-{draw:04d}.json"
-        (run.assignment.submitted_dir / name).write_text(render_json(graph))
+        await asyncio.to_thread((run.assignment.submitted_dir / name).write_text, _json(graph))
         evidence["file"] = name
-        response = await render_request(
+        response = await _request(
             run, "POST", "/prompt", json={"prompt": graph, "client_id": run.client_id}
         )
-        body = render_json_body(response)
+        body = _json_body(response)
         if response.status_code == 200 and isinstance(body, dict) and body.get("prompt_id"):
             if body.get("node_errors"):
-                run.rejected = render_validation_diagnostics(response)
+                run.rejected = _validation_diagnostics(response)
             else:
                 run.rejected = []
             pid = str(body["prompt_id"])
             evidence["prompt_id"] = pid
             await run.report.submitted(draw, evidence)
             return pid
-        raise RenderBlocked(render_validation_diagnostics(response))
+        raise RenderBlocked(_validation_diagnostics(response))
     except RenderBlocked as blocked:
-        evidence.setdefault("graph", graph)
+        if "file" not in evidence:
+            evidence = {}
         await run.report.submitted(draw, evidence)
         await run.report.finished(draw, "failed", {"submitted": False}, blocked.diagnostics)
-        return RenderDraw("failed", render_blocks(blocked.diagnostics))
+        return RenderDraw("failed", _blocks(blocked.diagnostics))
 
 
-def render_blocks(diagnostics: list[Diagnostic]) -> bool:
+def _blocks(diagnostics: list[Diagnostic]) -> bool:
     return any(d.category in ("candidate", "dependency", "infrastructure") for d in diagnostics)
 
 
-def render_runtime_diagnostics(entry: Object) -> list[Diagnostic]:
+def _runtime_diagnostics(entry: Object) -> list[Diagnostic]:
     diagnostics = [
-        render_classify_runtime(data)
-        for name, data in render_messages(entry)
-        if name == "execution_error"
+        _classify_runtime(data) for name, data in _messages(entry) if name == "execution_error"
     ]
     status = entry.get("status")
     if not diagnostics and isinstance(status, dict) and status.get("status_str") == "error":
-        diagnostics.append(render_diag("other", "ComfyUI reported an execution error."))
+        diagnostics.append(_diag("other", "ComfyUI reported an execution error."))
     return diagnostics
 
 
-async def render_collect(run: RenderRun, draw: int, pid: str) -> RenderDraw:
+async def _collect(run: RenderRun, draw: int, pid: str) -> RenderDraw:
     try:
-        verdict, entry = await render_wait(run, pid)
+        verdict, entry = await _wait(run, pid)
     except RenderBlocked as blocked:
         run.ctx.queued(False)
         await run.report.finished(draw, "failed", {"prompt_id": pid}, blocked.diagnostics)
-        return RenderDraw("failed", render_blocks(blocked.diagnostics))
+        return RenderDraw("failed", _blocks(blocked.diagnostics))
     run.ctx.queued(False)
     if entry is None:
-        return await render_halt(run, draw, pid, verdict)
+        return await _halt(run, draw, pid, verdict)
     status = entry.get("status")
     errored = isinstance(status, dict) and status.get("status_str") == "error"
-    if not errored and render_is_cached_repeat(entry):
+    if not errored and _is_cached_repeat(entry):
         run.notes.append(
             f"Draw {draw} was a cached repeat of an earlier execution and produced no new sample."
         )
         return RenderDraw("cached")
-    diagnostics = run.rejected + render_runtime_diagnostics(entry)
-    files, rejected = await render_fetch(run, draw, entry)
+    diagnostics = run.rejected + _runtime_diagnostics(entry)
+    files, rejected = await _fetch(run, draw, entry)
     diagnostics.extend(rejected)
     for path, media in files:
         await run.report.output(draw, path, media)
     if not files and not diagnostics:
-        diagnostics.append(
-            render_diag("candidate", "The graph produced no saved output for this draw.")
-        )
+        diagnostics.append(_diag("candidate", "The graph produced no saved output for this draw."))
     outcome = "completed" if files else "failed"
     facts = {"prompt_id": pid, "files": len(files), "rejected": len(rejected)}
     await run.report.finished(draw, outcome, facts, diagnostics)
-    return RenderDraw(outcome, outcome == "failed" and render_blocks(diagnostics))
+    return RenderDraw(outcome, outcome == "failed" and _blocks(diagnostics))
 
 
-async def render_halt(run: RenderRun, draw: int, pid: str, verdict: str) -> RenderDraw:
+async def _halt(run: RenderRun, draw: int, pid: str, verdict: str) -> RenderDraw:
     category = "stop" if verdict == "stop" else "limit"
     message = "Stop requested." if verdict == "stop" else "The deadline was reached."
-    cancelled = await render_cancel(run, pid)
-    entry, active = await render_settle(run, pid)
+    cancelled = await _cancel(run, pid)
+    entry, active = await _settle(run, pid)
     kept = 0
-    if entry is not None and not render_is_cached_repeat(entry):
-        files, _ = await render_fetch(run, draw, entry, prefix="late-")
+    if entry is not None and not _is_cached_repeat(entry):
+        files, _ = await _fetch(run, draw, entry, prefix="late-")
         kept = len(files)  # visible in the run directory, never reported or counted
     if kept:
         run.notes.append(
@@ -659,16 +627,16 @@ async def render_halt(run: RenderRun, draw: int, pid: str, verdict: str) -> Rend
             f"Draw {draw} (job {pid}) could not be confirmed cancelled; "
             "ComfyUI may still finish it. Local collection stopped."
         )
-    diagnostic = render_diag(category, message, prompt_id=pid)
+    diagnostic = _diag(category, message, prompt_id=pid)
     await run.report.finished(draw, "failed", {"prompt_id": pid}, [diagnostic])
     return RenderDraw("halted", halt=diagnostic)
 
 
-def render_halt_reason(run: RenderRun) -> Diagnostic | None:
+def _halt_reason(run: RenderRun) -> Diagnostic | None:
     if run.ctx.stop.is_set():
-        return render_diag("stop", "Stop requested before all draws were submitted.")
-    if render_expired(run.ctx.deadline):
-        return render_diag("limit", "The deadline was reached before all draws were submitted.")
+        return _diag("stop", "Stop requested before all draws were submitted.")
+    if _expired(run.ctx.deadline):
+        return _diag("limit", "The deadline was reached before all draws were submitted.")
     return None
 
 
@@ -681,12 +649,12 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         if not isinstance(graph, dict):
             raise ValueError("the API graph must be a JSON object")
     except (OSError, ValueError) as exc:
-        diagnostic = render_diag("candidate", f"The artifact is not readable API JSON: {exc}")
+        diagnostic = _diag("candidate", f"The artifact is not readable API JSON: {exc}")
         await report.submitted(assignment.first_number, {"artifact": assignment.artifact.name})
         await report.finished(assignment.first_number, "failed", {"submitted": False}, [diagnostic])
         return ExecutionResult()
 
-    controls, notes = render_plan(assignment.controls, graph)
+    controls, notes = _plan(assignment.controls)
     draws = list(range(assignment.first_number, assignment.first_number + assignment.count))
     if len(draws) > 1 and all(c.policy == "fixed" for c in controls):
         notes.append(
@@ -705,15 +673,15 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         index = 0
         completed = False
         for draw in draws:
-            result.diagnostic = render_halt_reason(run)
+            result.diagnostic = _halt_reason(run)
             if result.diagnostic:
                 break
             index += 1
-            launched = await render_launch(run, draw)
+            launched = await _launch(run, draw)
             outcome = (
                 launched
                 if isinstance(launched, RenderDraw)
-                else await render_collect(run, draw, launched)
+                else await _collect(run, draw, launched)
             )
             if outcome.halt or (outcome.blocking and not completed):
                 break

@@ -1,4 +1,4 @@
-"""The five image measures of one decoded image, computed with Pillow alone.
+"""The sharpness measure of one decoded image, computed with Pillow alone.
 
 Pure: it reads no file and knows nothing of runs or ComfyUI. Luminance is Pillow's `L` scaled to
 [0, 1]. A change to any definition here is a new `METRICS_VERSION`.
@@ -9,7 +9,7 @@ from __future__ import annotations
 from array import array
 from math import fsum, isfinite
 
-from PIL import Image, ImageMath, ImageStat
+from PIL import Image, ImageMath
 
 METRICS_VERSION = "metrics-1"
 
@@ -55,22 +55,3 @@ def sharpness(image: Image.Image) -> float:
     cells = array("f", laplacian.tobytes())
     mean = fsum(cells) / len(cells)
     return fsum((cell - mean) ** 2 for cell in cells) / len(cells) / _LEVELS**2
-
-
-def luminance_mean(image: Image.Image) -> float:
-    return ImageStat.Stat(image.convert("L")).mean[0] / _LEVELS
-
-
-def luminance_spread(image: Image.Image) -> float:
-    """Population standard deviation of luminance."""
-    return ImageStat.Stat(image.convert("L")).stddev[0] / _LEVELS
-
-
-def clipped_dark_fraction(image: Image.Image) -> float:
-    grey = image.convert("L")
-    return grey.histogram()[0] / (grey.width * grey.height)
-
-
-def clipped_bright_fraction(image: Image.Image) -> float:
-    grey = image.convert("L")
-    return grey.histogram()[255] / (grey.width * grey.height)

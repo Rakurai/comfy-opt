@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "ComfyUI adapter for Loam"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "loam", "httpx", "jsonpatch", "mcp",
+    "loam", "httpx", "jsonpatch", "jsonpointer", "mcp",
     "pillow>=10",
     "pydantic>=2.7",
 ]
