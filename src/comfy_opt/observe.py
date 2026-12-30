@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -255,7 +256,7 @@ async def _judge(
     keyed: list[tuple[str, Question, str | None]] = []
     for q in questions:
         try:
-            ref = _reference(q)
+            ref = await asyncio.to_thread(_reference, q)
         except LookupError as error:
             await unavailable(q, str(error))
             continue
@@ -278,9 +279,11 @@ async def _judge(
             )
         )
     except Exception as error:  # noqa: BLE001 - a failed judgment must not stop other subjects
+        method = Method(model=agents.model)
         for _, q, _ in keyed:
             await unavailable(q, f"the judgment failed ({type(error).__name__})")
         return
+    method = Method(model=agents.model)
     for key, q, _ in keyed:
         value = _typed(q, result.get(key))
         if value is None:

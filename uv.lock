@@ -196,7 +196,7 @@ requires-dist = [
     { name = "jsonpatch" },
     { name = "jsonpointer" },
     { name = "loam", editable = "../loam" },
-    { name = "mcp" },
+    { name = "mcp", specifier = ">=2" },
     { name = "pillow", specifier = ">=10" },
     { name = "pydantic", specifier = ">=2.7" },
 ]

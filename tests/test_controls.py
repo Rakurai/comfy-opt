@@ -124,6 +124,7 @@ def apply(
         None,
         asyncio.Event(),
         requested_controls=requested or {},
+        source_kind="instruction" if changes is not None else "edits",
         inputs=inputs or {},
     )
     result, diags = asyncio.run(ComfyOpt().apply_edits(ctx, candidate, edits, controls, changes))
@@ -284,3 +285,43 @@ def test_linked_unknown_seed_cannot_be_approved_with_empty_controls(tmp_path: Pa
         "2": {"class_type": "KSampler", "inputs": {"seed": ["1", 0]}},
     }
     assert any("/2/inputs/seed" in text for _, text in run(tmp_path, unknown, {}))
+
+
+def test_explicit_missing_resource_is_a_dependency_but_a_guess_can_be_corrected() -> None:
+    from comfy_opt.validate import resources
+
+    ctx = Context({}, [], [], {}, None, asyncio.Event(), source_kind="instruction")
+    graph = {
+        "1": {
+            "class_type": "CheckpointLoaderSimple",
+            "inputs": {"ckpt_name": "requested.safetensors"},
+        },
+        "2": {"class_type": "UnknownNode", "inputs": {}},
+    }
+    info = {
+        "CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [["other.safetensors"]]}}}
+    }
+    ctx.instruction = "Use requested.safetensors and UnknownNode."
+    assert [d.category for d in resources(ctx, graph, info, None, set())] == [
+        "dependency",
+        "dependency",
+    ]
+    ctx.instruction = "Use other-requested.safetensors and UnknownNodeV2"
+    assert [d.category for d in resources(ctx, graph, info, None, set())] == [
+        "candidate",
+        "candidate",
+    ]
+
+
+def test_inherited_policy_expires_with_node_but_override_and_freeze_do_not(tmp_path: Path) -> None:
+    controls = seed()
+    remove = [{"op": "remove", "path": "/3"}]
+    result, issues, after = apply(tmp_path, remove, controls, {}, requested=controls)
+    assert not issues and not result["randomness"]
+    result, issues, after = apply(tmp_path, [], result, {}, graph=after, requested=controls)
+    assert not issues
+    basis = GRAPH, controls
+    assert not run(tmp_path, after, result, basis=basis, requested=controls)
+    assert run(tmp_path, after, result, basis=basis, requested=seed("increment"))
+    _, issues, unchanged = apply(tmp_path, remove, controls, {}, requested={"frozen": [SEED]})
+    assert issues and unchanged == GRAPH

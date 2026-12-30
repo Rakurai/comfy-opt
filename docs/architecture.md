@@ -39,3 +39,17 @@ draw retains submission evidence and a limitation without a completed sample.
 The submitted file names the exact graph under the run's `submitted/` directory.
 The record carries seed values and routing for display. Custom savers without
 a literal filename prefix may not support scoped routing.
+
+## Agent equipment
+
+Loam loads the bundled [builder guidance](../src/comfy_opt/builder.md), five
+skills and four starting graphs. The adapter applies delegated patches together
+with seed policies keyed by source path. New seeds default to fixed. Exact
+submissions retain their supplied controls.
+
+The read-only MCP server exposes only `node_info` and `list_local_models`.
+Each call invokes the corresponding Artokun action with a one-action allowlist.
+Install Node and cache comfyui-mcp@1.3.0 before offline use. The image judge
+receives labelled images without tools. A question's `parameters.reference`
+is a project or external file reference resolved by Loam. A missing reference
+only prevents that question from being answered.

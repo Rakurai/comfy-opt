@@ -6,6 +6,7 @@ Plain module functions matching ``loam.adapter.Adapter`` (context first, no self
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -378,9 +379,6 @@ def _reconcile(
                     path=ptr,
                 )
             )
-    for ptr in asked:
-        if ptr not in eligible:
-            diags.append(_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
 
     rows: list[Object] = []
     for ptr in [*current, *sorted(set(eligible) - set(current))]:
@@ -444,7 +442,7 @@ def _reconcile(
         return controls, diags
 
     result: Object = {"randomness": rows, "frozen": frozen, "images": images}
-    checked, _, _ = _controls(after, prior, result, ctx, controls)
+    checked, _, _ = _controls(after, prior, result, ctx, controls, applying=True)
     found = [d for d in checked if d.category == "candidate"]
     return (controls, found) if found else (result, [])
 
@@ -618,6 +616,16 @@ def _combo_options(spec: list[Any]) -> list[Any] | None:
     return None
 
 
+def _named(instruction: str, value: object) -> bool:
+    """Recognize a complete class name or filename without guessing synonyms."""
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and re.search(rf"(?<![\w.-]){re.escape(value)}(?![\w-]|\.\w)", instruction, re.IGNORECASE)
+        is not None
+    )
+
+
 def resources(
     ctx: Context,
     graph: dict[str, Any],
@@ -636,7 +644,9 @@ def resources(
         if cls not in info:
             out.append(
                 _diag(
-                    "candidate" if free and not inherited_cls else "dependency",
+                    "candidate"
+                    if free and not inherited_cls and not _named(ctx.instruction, cls)
+                    else "dependency",
                     f"Node {nid} uses {cls}, which is not installed",
                     node=nid,
                     class_type=cls,
@@ -664,7 +674,9 @@ def resources(
                 inherited = isinstance(base, dict) and base.get("inputs", {}).get(name) == value
                 out.append(
                     _diag(
-                        "candidate" if free and not inherited else "dependency",
+                        "candidate"
+                        if free and not inherited and not _named(ctx.instruction, value)
+                        else "dependency",
                         f"Node {nid} input {name}={value!r} is not among installed choices",
                         node=nid,
                         input=name,
@@ -737,7 +749,9 @@ def _pointer_list(section: Any) -> list[str]:
     return [p for p in section if isinstance(p, str)] if isinstance(section, list) else []
 
 
-def _requested_choices(controls: Object, requested: Object) -> list[Diagnostic]:
+def _requested_choices(
+    controls: Object, requested: Object, graph: Object, basis: Object
+) -> list[Diagnostic]:
     """Delegated work keeps every explicit randomness choice the operator requested."""
     final = {
         item["path"]: item
@@ -745,12 +759,17 @@ def _requested_choices(controls: Object, requested: Object) -> list[Diagnostic]:
         if isinstance(item, dict) and "path" in item
     }
     out: list[Diagnostic] = []
+    inherited = _requested_rows(basis)
     for want in requested.get("randomness", []) if isinstance(requested, dict) else []:
         if not isinstance(want, dict) or not isinstance(want.get("path"), str):
             continue
         ptr = want["path"]
         got = final.get(ptr)
         if got is None:
+            # Studio copies parent controls into every draft. An unchanged policy
+            # expires with its node. A changed policy or a freeze remains binding.
+            if _tokens(ptr)[0] not in graph and inherited.get(ptr) == want:
+                continue
             out.append(_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
         elif any(got.get(k) != want[k] for k in ("policy", "start") if k in want):
             out.append(
@@ -831,6 +850,8 @@ def _controls(
     controls: Object,
     ctx: Context,
     basis_controls: Object | None = None,
+    *,
+    applying: bool = False,
 ) -> tuple[list[Diagnostic], list[str], list[str]]:
     """Returns (diagnostics, checked, deferred) for the control document."""
     diags: list[Diagnostic] = []
@@ -847,8 +868,8 @@ def _controls(
     requested = ctx.requested_controls
     diags += _locks(graph, basis_graph, controls, basis_controls or {}, requested)
     diags += _missing_sources(graph, basis_graph, controls)
-    if ctx.source_kind == "instruction":
-        diags += _requested_choices(controls, requested)
+    if ctx.source_kind == "instruction" and not applying:
+        diags += _requested_choices(controls, requested, graph, basis_controls or {})
     members: list[tuple[str, str, str, int]] = []  # pointer, role, policy, start
     for item in controls.get("randomness", []):
         ptr = item["path"]

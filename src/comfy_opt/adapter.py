@@ -1,5 +1,8 @@
 """Installable ComfyUI capabilities for Loam."""
 
+import sys
+from pathlib import Path
+
 from loam.adapter import Object
 
 from comfy_opt import __version__
@@ -7,6 +10,9 @@ from comfy_opt.observe import MEASUREMENTS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
 from comfy_opt.validate import apply_edits, check_request, validate
+
+_PLUGIN = Path(__file__).with_name("comfy-opt-plugin")
+_BUILDER = Path(__file__).with_name("builder.md").read_text().strip()
 
 
 class ComfyOpt:
@@ -43,41 +49,42 @@ class ComfyOpt:
         )
 
     def equipment(self, settings: Object) -> list[Object]:
-        actions = [
-            "create_workflow:node_info",
-            "create_workflow:validate",
-            "list_local_models:list",
-            "list_packs:skill_list",
-            "list_packs:skill_read",
-        ]
+        new = _PLUGIN / "skills" / "new-workflow"
         return [
             dict(
+                name="workflow", purpose="Edit ComfyUI API graphs", effect="edit", guidance=_BUILDER
+            ),
+            dict(
+                name="comfy-opt",
+                purpose="Workflow editing skills",
+                effect="edit",
+                skill=str(_PLUGIN),
+            ),
+            dict(
+                name="templates",
+                purpose="Starting workflows",
+                effect="edit",
+                templates={
+                    file.stem: str(file) for file in sorted((new / "templates").glob("*.json"))
+                },
+                new_workflow=(new / "SKILL.md").read_text().partition("\n---\n")[2].strip(),
+            ),
+            dict(
                 name="comfyui",
-                purpose="Discover resources and validate API graphs",
+                purpose="Look up installed nodes and models",
                 effect="read",
                 server=dict(
-                    command="npx",
-                    args=["-y", "comfyui-mcp@1.3.0"],
-                    env={
-                        "COMFYUI_URL": settings.get("comfyui_url", "http://127.0.0.1:8188"),
-                        "COMFYUI_MCP_PANEL_AUTOINSTALL": "0",
-                        "COMFYUI_MCP_AUTOUPDATE": "0",
-                        "COMFYUI_MCP_TOOL_ALLOW": ",".join(
-                            sorted({a.split(":")[0] for a in actions})
-                        ),
-                        "COMFYUI_MCP_TOOL_ACTION_ALLOW": ",".join(actions),
-                    },
+                    command=sys.executable,
+                    args=["-m", "comfy_opt.lookups"],
+                    env={"COMFYUI_URL": settings.get("comfyui_url", "http://127.0.0.1:8188")},
                 ),
             ),
             dict(
-                name="workflow",
-                purpose="ComfyUI authoring and interpretation",
+                name="comparisons",
+                purpose="Interpret sample variation",
                 effect="read",
-                guidance="Edit workflow.json as API JSON with SaveImage. Inspect node_info and "
-                "list_local_models before choosing unfamiliar nodes or checkpoints. Keep controls "
-                "randomness as {path: pointer, start: integer, policy: fixed|random|increment} "
-                "entries, frozen pointers unchanged, images keyed by loader node ID. Compare "
-                "several seeds before attributing a visual change to one intervention. "
-                "A model switch may require a matching encoder, VAE or sampler.",
+                guidance="Fixed seeds can reuse a cached output. Increment advances across runs. "
+                "Random seeds vary each draw. Compare several seeds before attributing a visual "
+                "difference to one edit. Keep linked and frozen sources consistent.",
             ),
         ]
