@@ -6,6 +6,7 @@ from pathlib import Path
 from loam.adapter import Object
 
 from comfy_opt import __version__
+from comfy_opt.editor import lock_controls, scalar_fields
 from comfy_opt.observe import MEASUREMENTS, METHODS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
@@ -54,6 +55,8 @@ class ComfyOpt:
     validate = staticmethod(validate)
     check_request = staticmethod(check_request)
     must_keep = staticmethod(must_keep)
+    scalar_fields = staticmethod(scalar_fields)
+    lock_controls = staticmethod(lock_controls)
 
     def describe(self) -> Object:
         return dict(

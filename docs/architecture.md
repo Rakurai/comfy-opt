@@ -49,6 +49,23 @@ The submitted file names the exact graph under the run's `submitted/` directory.
 The record carries seed values and routing for display. Custom savers without
 a literal filename prefix may not support scoped routing.
 
+## Exact editing and sample settings
+
+The [workflow editor](../../loam/docs/contracts/loam-adapter.md#optional-workflow-inspection)
+projects supported literal fields from the project's installed node definitions.
+It excludes links, frozen inputs, randomness sources, loader bindings and managed
+output prefixes. If definitions are unavailable, expert JSON Patch remains
+available. Apply changes through the ordinary edit and validation path.
+
+A sample lock reads the submitted graph with exact integer values. Its
+`overrides` record identifies submitted paths, policies and values for each
+non-frozen randomness control, including fixed controls. Frozen sources are
+resolved from the graph. Loader widgets must agree with the recorded uploads.
+Missing or contradictory evidence prevents a complete lock. The caller supplies
+the sample's effective input bindings separately. A lock returns new fixed
+controls, leaves the original change untouched and provides no guarantee of
+pixel-identical rendering.
+
 ## Live draw activity
 
 Each draw opens ComfyUI’s native `/ws` with the same client ID as the HTTP
