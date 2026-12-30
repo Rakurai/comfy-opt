@@ -263,21 +263,12 @@ def _settings_shape(values: Object, existing: Object) -> list[Object]:
 # ---------------------------------------------------------------- apply_edits
 
 
-async def apply_edits(ctx: Context, candidate: Path, edits: list[Object]) -> list[Diagnostic]:
-    """Apply RFC 6902 operations in order. Writes only on full success."""
-    try:
-        doc = _read_json(candidate)
-    except (OSError, ValueError) as exc:
-        return [_diag("candidate", f"Cannot read candidate: {exc}", path=str(candidate))]
-    problems = _patch_shape(edits, "edits")
-    if problems:
-        first = problems[0]
-        return [_diag("candidate", first["message"], field=first["field"])]
+def _patched(doc: Any, edits: list[Object]) -> tuple[Any, list[Diagnostic]]:
     for i, edit in enumerate(edits):
         try:
             doc = jsonpatch.apply_patch(doc, [edit], in_place=False)
         except (jsonpatch.JsonPatchException, JsonPointerException) as exc:
-            return [
+            return doc, [
                 _diag(
                     "candidate",
                     f"Edit {i} ({edit['op']} {edit.get('path')}) cannot be applied: {exc}",
@@ -286,8 +277,212 @@ async def apply_edits(ctx: Context, candidate: Path, edits: list[Object]) -> lis
                     path=edit.get("path"),
                 )
             ]
-    candidate.write_text(_canonical(doc), encoding="utf-8")
-    return []
+    return doc, []
+
+
+def _loads_image(graph: dict[str, Any], node: str) -> bool:
+    found = graph.get(node)
+    return (
+        found is not None
+        and found["class_type"].startswith("LoadImage")
+        and "image" in found["inputs"]
+    )
+
+
+def _fit(doc: Any, controls: Object) -> list[Diagnostic]:
+    """Exact edits keep the supplied controls as given, so they must still fit the result."""
+    out = [_diag("candidate", f"{p['field']}: {p['message']}") for p in _controls_shape(controls)]
+    if out:
+        return out
+    pointers = [row["path"] for row in controls.get("randomness", [])] + controls.get("frozen", [])
+    for ptr in pointers:
+        if _resolve(doc, ptr) is _MISSING:
+            message = f"Control {ptr} does not exist after the edits"
+            out.append(_diag("candidate", message, path=ptr))
+    for loader in controls.get("images", {}):
+        if not isinstance(doc, dict) or str(loader) not in doc:
+            out.append(_diag("candidate", f"Image loader {loader} does not exist", node=loader))
+    return out
+
+
+def _changes_shape(changes: Any) -> list[Object]:
+    """Structural problems in delegated control changes. Policy and start are optional."""
+    if not isinstance(changes, dict):
+        return [{"field": "changes", "message": "must be an object"}]
+    out: list[Object] = []
+
+    def bad(field: str, message: str) -> None:
+        out.append({"field": f"changes{field}", "message": message})
+
+    for key in changes:
+        if key not in ("randomness", "frozen", "images"):
+            bad(f".{key}", "unknown control section")
+    rows = changes.get("randomness", [])
+    if not isinstance(rows, list):
+        bad(".randomness", "must be a list")
+        rows = []
+    for i, row in enumerate(rows):
+        at = f".randomness.{i}"
+        if not isinstance(row, dict) or not _pointer_ok(row.get("path")) or not row["path"]:
+            bad(f"{at}.path", "name the source by its workflow path such as /3/inputs/seed")
+            continue
+        if "policy" in row and row["policy"] not in POLICIES:
+            bad(f"{at}.policy", f"must be one of {', '.join(POLICIES)}")
+        if "start" in row and (not _is_int(row["start"]) or not 0 <= row["start"] < 2**64):
+            bad(f"{at}.start", "must be an unsigned 64-bit integer")
+    frozen = changes.get("frozen", [])
+    if not isinstance(frozen, list) or not all(_pointer_ok(p) and p for p in frozen):
+        bad(".frozen", "must be a list of JSON pointers")
+    images = changes.get("images", {})
+    if not isinstance(images, dict) or not all(isinstance(n, str) and n for n in images.values()):
+        bad(".images", "must map loader node IDs to binding names")
+    return out
+
+
+def _requested_rows(requested: Object) -> dict[str, Object]:
+    rows = requested.get("randomness", [])
+    if not isinstance(rows, list):
+        return {}
+    return {
+        row["path"]: row
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get("path"), str)
+    }
+
+
+def _reconcile(
+    ctx: Context, before: Any, after: Any, controls: Object, changes: Object
+) -> tuple[Object, list[Diagnostic]]:
+    """Controls for the edited graph. Returns the original controls with any objections."""
+    problems = [*_controls_shape(controls), *_changes_shape(changes)]
+    if problems:
+        return controls, [_diag("candidate", f"{p['field']}: {p['message']}") for p in problems]
+    if not _is_graph(after):
+        return controls, [
+            _diag("candidate", "The edits leave a graph in which a node lacks class_type or inputs")
+        ]
+    prior = before if _is_graph(before) else None
+    eligible = eligible_sources(after)
+    was = eligible_sources(prior) if prior is not None else {}
+    asked = _requested_rows(ctx.requested_controls)
+    wanted = _requested_rows(changes)
+    current = {row["path"]: row for row in controls.get("randomness", [])}
+    diags: list[Diagnostic] = []
+    for ptr in wanted:
+        if ptr not in eligible:
+            diags.append(
+                _diag(
+                    "candidate",
+                    f"{ptr} is not a seed input in the edited workflow, "
+                    "so it cannot be a randomness source",
+                    path=ptr,
+                )
+            )
+    for ptr in asked:
+        if ptr not in eligible:
+            diags.append(_diag("candidate", f"Requested source {ptr} is missing", path=ptr))
+
+    rows: list[Object] = []
+    for ptr in [*current, *sorted(set(eligible) - set(current))]:
+        if ptr not in eligible:
+            continue  # Obsolete: the edit removed or reshaped its node.
+        value = eligible[ptr]
+        row = dict(current.get(ptr) or {"path": ptr, "policy": "fixed", "start": value})
+        if ptr in current and ptr in was and was[ptr] != value:
+            row["start"] = value  # An edited seed becomes the start unless the builder says so.
+        for key in ("policy", "start"):
+            if key in asked.get(ptr, {}):
+                row[key] = asked[ptr][key]
+            if key not in wanted.get(ptr, {}):
+                continue
+            if key in asked.get(ptr, {}) and asked[ptr][key] != wanted[ptr][key]:
+                diags.append(
+                    _diag(
+                        "candidate",
+                        f"Requested {key} for {ptr} must be kept: {asked[ptr][key]}",
+                        path=ptr,
+                    )
+                )
+            else:
+                row[key] = wanted[ptr][key]
+        rows.append(row)
+
+    frozen = list(
+        dict.fromkeys(
+            [
+                *_pointer_list(controls.get("frozen")),
+                *_pointer_list(changes.get("frozen")),
+                *_pointer_list(ctx.requested_controls.get("frozen")),
+            ]
+        )
+    )
+
+    images: dict[str, str] = {
+        str(node): name
+        for node, name in controls.get("images", {}).items()
+        if _loads_image(after, str(node))
+    }
+    for node, name in changes.get("images", {}).items():
+        node = str(node)
+        if not _loads_image(after, node):
+            diags.append(
+                _diag("candidate", f"Image loader {node} is not a LoadImage node", node=node)
+            )
+        elif images.get(node, name) != name:
+            diags.append(
+                _diag(
+                    "candidate",
+                    f"Keep image loader {node} bound to {images[node]}",
+                    node=node,
+                )
+            )
+        elif ctx.inputs and name not in ctx.inputs:
+            diags.append(_diag("candidate", f"No input is supplied for binding {name}", node=node))
+        else:
+            images[node] = name
+    if diags:
+        return controls, diags
+
+    result: Object = {"randomness": rows, "frozen": frozen, "images": images}
+    checked, _, _ = _controls(after, prior, result, ctx, controls)
+    found = [d for d in checked if d.category == "candidate"]
+    return (controls, found) if found else (result, [])
+
+
+async def apply_edits(
+    ctx: Context,
+    candidate: Path,
+    edits: list[Object],
+    controls: Object,
+    changes: Object | None = None,
+) -> tuple[Object, list[Diagnostic]]:
+    """Apply RFC 6902 operations in order. Nothing is written unless everything holds.
+
+    Exact edits (no changes) require operations and check the supplied controls without
+    reconciling them. Delegated work passes changes, possibly empty, with operations that
+    may also be empty, and receives the controls reconciled with the edited graph.
+    """
+    try:
+        before = _read_json(candidate)
+    except (OSError, ValueError) as exc:
+        return controls, [_diag("candidate", f"Cannot read candidate: {exc}", path=str(candidate))]
+    if edits or changes is None:
+        problems = _patch_shape(edits, "edits")
+        if problems:
+            first = problems[0]
+            return controls, [_diag("candidate", first["message"], field=first["field"])]
+    after, found = _patched(before, edits)
+    if not found:
+        if changes is None:
+            found = _fit(after, controls)
+            reconciled = controls
+        else:
+            reconciled, found = _reconcile(ctx, before, after, controls, changes)
+    if found:
+        return controls, found
+    if edits:
+        candidate.write_text(_canonical(after), encoding="utf-8")
+    return reconciled, []
 
 
 # ---------------------------------------------------------------- validate
