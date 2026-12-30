@@ -12,3 +12,8 @@ Keep credentials and private inputs out of records and commits.
 Use uv sync with Loam installed from the sibling repository.
 Run make check-fast before local merges. Exercise important behavior once.
 Trust sibling applications. No migrations, pushes or pull requests.
+
+Apply the shared [code](../trellis-program/docs/CODE_STANDARDS.md),
+[documentation](../trellis-program/docs/DOC_STANDARDS.md) and
+[test](../trellis-program/docs/TEST_STANDARDS.md) standards.
+Isolated workers use the absolute standards directory in their assignment.
