@@ -456,15 +456,7 @@ def _reconcile(
             diags.append(
                 _diag("candidate", f"Image loader {node} is not a LoadImage node", node=node)
             )
-        elif images.get(node, name) != name:
-            diags.append(
-                _diag(
-                    "candidate",
-                    f"Keep image loader {node} bound to {images[node]}",
-                    node=node,
-                )
-            )
-        elif ctx.inputs and name not in ctx.inputs:
+        elif name not in ctx.inputs:
             diags.append(_diag("candidate", f"No input is supplied for binding {name}", node=node))
         else:
             images[node] = name

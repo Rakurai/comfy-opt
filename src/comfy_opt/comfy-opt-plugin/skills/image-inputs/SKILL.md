@@ -9,6 +9,8 @@ Supplied images have names such as "pose". Use the name, never a file path.
    "controls":{"images":{"2":"pose"}}
 3. Two different images need two loaders, even when their filenames match.
 
+To replace a photo, bind its existing loader to the new name.
+
 The file is uploaded when the workflow runs, so the loader's own image value can be any placeholder, such as "input.png".
 LoadImage outputs: 0 is the image, 1 is the mask.
 For img2img, encode the image with VAEEncode, use it as the sampler's latent_image, and set denoise between 0.4 and 0.8. At 1.0 the source image has no effect.

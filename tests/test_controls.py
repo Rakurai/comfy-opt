@@ -245,7 +245,7 @@ def test_unresolved_seed_link_is_refused(tmp_path: Path) -> None:
     assert written == GRAPH
 
 
-def test_loaders_are_bound_by_node_and_inherited_bindings_are_kept(tmp_path: Path) -> None:
+def test_loader_keeps_its_binding_unless_rebound_to_a_supplied_image(tmp_path: Path) -> None:
     loader = {"class_type": "LoadImage", "inputs": {"image": "a.png"}}
     add = [{"op": "add", "path": "/7", "value": loader}]
     inputs = {"pose": tmp_path / "pose.png"}
@@ -258,8 +258,10 @@ def test_loaders_are_bound_by_node_and_inherited_bindings_are_kept(tmp_path: Pat
     result, problems, _ = apply(tmp_path, STEPS, keep, {}, graph=graph, inputs=inputs)
     assert (problems, result["images"]) == ([], {"7": "pose"})
     rebind = {"images": {"7": "other"}}
-    _, problems, _ = apply(tmp_path, STEPS, keep, rebind, graph=graph, inputs=inputs | {"other": 1})
-    assert any("Keep image loader 7" in m for m in problems)
+    inputs["other"] = tmp_path / "other.png"
+    inputs["other"].write_bytes(b"replacement")
+    result, problems, written = apply(tmp_path, [], keep, rebind, graph=graph, inputs=inputs)
+    assert (problems, result["images"], written) == ([], {"7": "other"}, graph)
     result, problems, _ = apply(tmp_path, [{"op": "remove", "path": "/7"}], keep, {}, graph=graph)
     assert (problems, result["images"]) == ([], {})
     _, problems, _ = apply(tmp_path, STEPS, seed(), {"images": {"5": "pose"}}, inputs=inputs)
