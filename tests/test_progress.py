@@ -3,7 +3,7 @@
 import asyncio
 import io
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -36,9 +36,9 @@ class Readings(Results):
             self.observed.set()
 
 
-@pytest.mark.parametrize("terminal", ["unavailable", "executed", "error"])
+@pytest.mark.parametrize("terminal", ["unavailable", "executed", "error", "fault"])
 def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     source = tmp_path / "graph.json"
     graph = {
@@ -68,6 +68,8 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
         yield event("executing", node="6")
         yield event("progress", node="5", value=9, max=10)
         yield event("progress", node="6", value=2, max=10)
+        if terminal == "fault":
+            raise RuntimeError("private socket diagnostic")
         if terminal == "unavailable":
             raise OSError("socket disconnected")
         if terminal == "executed":
@@ -110,10 +112,14 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
         "step",
         "node",
         "step",
-        terminal,
+        "unavailable" if terminal == "fault" else terminal,
         "retrieving",
     ]
-    assert "private" not in str(report.events)
+    warnings = [r.message for r in caplog.records if r.name == "comfy_opt.progress"]
+    assert len(warnings) == int(terminal == "fault")
+    if warnings:
+        assert "socket" in warnings[0] and "RuntimeError" in warnings[0]
+    assert "private" not in str(report.events) + caplog.text
     assert report.events[4:9] == [
         (3, "node", "CheckpointLoaderSimple · node 1", None, None),
         (3, "node", "KSampler · node 5", None, None),
@@ -121,3 +127,54 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
         (3, "node", "KSampler · node 6", None, None),
         (3, "step", "KSampler · node 6", 2, 10),
     ]
+
+
+def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = tmp_path / "workflow.json"
+    source.write_text("{}")
+    job = Assignment(source, {}, {}, 1, 7, tmp_path / "submitted", tmp_path / "outputs", "scope")
+    report = Results()  # Every progress callback raises.
+    opening = asyncio.Event()
+    yielded_after_preparation = asyncio.Event()
+    to_thread = asyncio.to_thread
+
+    async def prepare(func: Callable[..., object], *args: object, **kwargs: object) -> object:
+        # Once the graph file is ready, the POST must start on this turn.
+        # A handshake wait, even a bounded one, gives the marker a turn first.
+        result = await to_thread(func, *args, **kwargs)
+        asyncio.get_running_loop().call_soon(yielded_after_preparation.set)
+        return result
+
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(image, format="PNG")
+
+    @asynccontextmanager
+    async def stalled(url: str, **kwargs: object) -> AsyncIterator[None]:
+        opening.set()
+        await asyncio.Event().wait()
+        yield None
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        if req.url.path == "/prompt":
+            assert opening.is_set() and not yielded_after_preparation.is_set()
+            return httpx.Response(200, json={"prompt_id": "job"})
+        if req.url.path == "/history/job":
+            outputs = {"1": {"images": [{"filename": "result.png"}]}}
+            return httpx.Response(200, json={"job": {"outputs": outputs}})
+        assert req.url.path == "/view"
+        return httpx.Response(200, content=image.getvalue())
+
+    monkeypatch.setattr(asyncio, "to_thread", prepare)
+    monkeypatch.setattr("comfy_opt.progress.connect", stalled)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    ctx = Context({}, [], [], {}, None, asyncio.Event())
+    asyncio.run(asyncio.wait_for(execute(ctx, job, report), 2))
+    assert report.completed == ["completed"]
+    assert report.files[0].read_bytes() == image.getvalue()
+    (warning,) = [r.message for r in caplog.records if r.name == "comfy_opt.progress"]
+    assert "7" in warning and "callback" in warning and "RuntimeError" in warning
+    assert "Progress unavailable" not in warning

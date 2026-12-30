@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,6 +13,9 @@ from dataclasses import dataclass, field
 import httpx
 from loam.adapter import ExecuteReport, Object, ProgressStage
 from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -20,7 +24,7 @@ class DrawProgress:
     draw: int
     graph: Object
     client_id: str
-    ready: asyncio.Event = field(default_factory=asyncio.Event)
+    warned: bool = False
     assigned: asyncio.Event = field(default_factory=asyncio.Event)
     prompt_id: str | None = None
     started: bool = False
@@ -29,6 +33,13 @@ class DrawProgress:
     node: str | None = None
     label: str | None = None
     last: tuple[ProgressStage, str | None, int | None, int | None] | None = None
+
+    def warn(self, operation: str, exc: Exception) -> None:
+        if not self.warned:
+            self.warned = True
+            log.warning(
+                "Draw %d progress %s failed (%s)", self.draw, operation, type(exc).__name__
+            )
 
     async def send(
         self,
@@ -45,8 +56,8 @@ class DrawProgress:
             # Loam publishes in-process. Drop a stalled or failed progress callback.
             async with asyncio.timeout(0):
                 await self.report.progress(self.draw, stage, label, value, maximum)
-        except Exception:
-            pass
+        except Exception as exc:
+            self.warn("callback", exc)
 
     async def accept(self, pid: str) -> None:
         self.prompt_id = pid
@@ -78,7 +89,6 @@ class DrawProgress:
             async with connect(
                 str(url), proxy=None, open_timeout=0.25, close_timeout=0, max_queue=32
             ) as socket:
-                self.ready.set()
                 # The socket's bounded receive queue keeps early messages until
                 # POST /prompt tells us which ones belong to this draw.
                 await self.assigned.wait()
@@ -87,11 +97,11 @@ class DrawProgress:
                         await self.message(frame)
                     if self.ended:
                         return
-        except Exception:
-            # Socket errors and malformed target detail cannot change execution.
+        except (OSError, WebSocketException):
+            # Connection failure is expected on targets without live detail.
             pass
-        finally:
-            self.ready.set()
+        except Exception as exc:
+            self.warn("socket processing", exc)
         if not self.ended:
             await self.assigned.wait()
             await self.send("unavailable")

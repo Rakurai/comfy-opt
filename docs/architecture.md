@@ -43,8 +43,8 @@ a literal filename prefix may not support scoped routing.
 ## Live draw activity
 
 Each draw opens ComfyUI’s native `/ws` with the same client ID as the HTTP
-submission. Setup overlaps graph preparation. Before submission the adapter
-allows up to 50 ms more for the local handshake if over half a second remains.
+submission. Setup overlaps graph preparation. Submission proceeds as soon
+as the graph is ready, even if the connection is still opening.
 A slow handshake can miss early events. The socket's bounded receive queue
 holds early frames until HTTP confirms the prompt ID. Only messages for the
 assigned prompt contribute to [live progress](../../loam/docs/contracts/loam-adapter.md#optional-live-detail).
@@ -57,6 +57,9 @@ start establishes execution. The WebSocket can report target completion before
 history becomes available. Only history and file retrieval establish output.
 If the socket drops, collection continues over HTTP. The next draw opens a new
 connection. Progress callbacks run in-process and must return without blocking.
+Unexpected callback or socket processing failures produce one local warning per
+draw with the operation and exception type. Ordinary disconnects and connection
+failures only reduce available detail.
 
 ## Agent equipment
 

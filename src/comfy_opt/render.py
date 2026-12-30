@@ -546,13 +546,6 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
         name = f"draw-{draw:04d}.json"
         await asyncio.to_thread((run.assignment.submitted_dir / name).write_text, _json(graph))
         evidence["file"] = name
-        # Opening the socket overlaps preparation. Give a local handshake a
-        # short head start only when there is ample work allowance left.
-        deadline = run.ctx.deadline
-        if deadline is None or (deadline - datetime.now(deadline.tzinfo)).total_seconds() > 0.5:
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(0.05):
-                    await progress.ready.wait()
         if reason := _halt_reason(run):
             return RenderDraw("halted", halt=reason)
         await progress.send("submitting")
