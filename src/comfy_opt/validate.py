@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import jsonpatch  # type: ignore[import-untyped]
+import jsonpatch
 from loam.adapter import Basis, Context, Object, Validation
 from loam.models import Diagnostic
 
@@ -112,8 +112,8 @@ def validate_controls_shape(controls: Any, prefix: str = "controls") -> list[Obj
                 seen.add(path)
             if item.get("policy") not in POLICIES:
                 bad(f"{at}.policy", f"must be one of {', '.join(POLICIES)}")
-            if "start" in item and not validate_is_int(item["start"]):
-                bad(f"{at}.start", "must be an integer")
+            if not validate_is_int(item.get("start")) or not 0 <= item["start"] < 2**64:
+                bad(f"{at}.start", "must be an unsigned 64-bit integer")
     frozen = controls.get("frozen", [])
     if not isinstance(frozen, list):
         bad(".frozen", "must be a list")
@@ -165,10 +165,37 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
             out.append({"field": "source", "message": "must be an object"})
         elif "edits" in source:
             out += validate_patch_shape(source["edits"], "source.edits")
-        elif request.get("kind") == "edits":
+        elif source.get("kind") == "edits":
             out.append({"field": "source.edits", "message": "exact edits require source.edits"})
-        if "controls" in request and request["controls"]:
+        if "controls" in request:
             out += validate_controls_shape(request["controls"])
+            if not out:
+                for idx, item in enumerate(request["controls"].get("randomness", [])):
+                    if (
+                        item["path"] in request["controls"].get("frozen", [])
+                        and item["policy"] != "fixed"
+                    ):
+                        out.append(
+                            {
+                                "field": f"controls.randomness[{idx}].policy",
+                                "message": "Frozen sources must stay fixed",
+                            }
+                        )
+        if not out and request.get("review_controls") is not None:
+            review = request["review_controls"]
+            current = request.get("controls", {})
+            required = {row["path"] for row in review.get("randomness", [])}
+            actual = {row["path"] for row in current.get("randomness", [])}
+            if actual != required:
+                out.append(
+                    {
+                        "field": "controls.randomness",
+                        "message": "Confirm the policy for each reviewed source: "
+                        + ", ".join(sorted(required ^ actual)),
+                    }
+                )
+            if set(review.get("frozen", [])) - set(current.get("frozen", [])):
+                out.append({"field": "controls.frozen", "message": "Keep inherited frozen inputs"})
         out += validate_execution(request.get("execution"))
     elif kind in ("create", "update"):
         values = request.get("settings", request)
@@ -268,9 +295,7 @@ def validate_load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnos
             or not isinstance(node.get("inputs"), dict)
         ):
             out.append(
-                validate_diag(
-                    "candidate", f"Node {nid} needs class_type and inputs", node=nid
-                )
+                validate_diag("candidate", f"Node {nid} needs class_type and inputs", node=nid)
             )
     return (None, out) if out else (doc, [])
 
@@ -424,9 +449,7 @@ def validate_resources(
             if options is not None:
                 if value in options or (nid in bound_loaders and name == "image"):
                     continue
-                inherited = (
-                    isinstance(base, dict) and base.get("inputs", {}).get(name) == value
-                )
+                inherited = isinstance(base, dict) and base.get("inputs", {}).get(name) == value
                 out.append(
                     validate_diag(
                         "candidate" if free and not inherited else "dependency",
@@ -516,6 +539,10 @@ def validate_controls(
                 )
             )
             continue
+        if item["policy"] != "fixed" and validate_is_link(value):
+            diags.append(validate_diag("candidate", f"{ptr} is linked. Vary its source instead."))
+        if ptr in controls.get("frozen", []) and item["start"] != value:
+            diags.append(validate_diag("candidate", f"Frozen value at {ptr} must remain unchanged"))
         members.append((ptr, "randomness", item["policy"], item.get("start", 0)))
     for ptr in controls.get("frozen", []):
         value = validate_resolve(graph, ptr)
@@ -586,7 +613,7 @@ def validate_controls(
 
 async def validate_object_info(url: str) -> tuple[dict[str, Any] | None, str]:
     try:
-        async with httpx.AsyncClient(timeout=OBJECT_INFO_TIMEOUT) as client:
+        async with httpx.AsyncClient(trust_env=False, timeout=OBJECT_INFO_TIMEOUT) as client:
             resp = await client.get(f"{url.rstrip('/')}/object_info")
             resp.raise_for_status()
             data = resp.json()
@@ -644,9 +671,11 @@ async def validate(
     result.deferred += deferred
 
     if info is not None:
-        bound = {
-            str(n) for n, b in controls.get("images", {}).items() if b in ctx.inputs
-        } if isinstance(controls.get("images"), dict) else set()
+        bound = (
+            {str(n) for n, b in controls.get("images", {}).items() if b in ctx.inputs}
+            if isinstance(controls.get("images"), dict)
+            else set()
+        )
         result.checked += ["installed nodes", "installed resources", "input bounds"]
         result.diagnostics += validate_resources(ctx, graph, info, basis_graph, bound)
 

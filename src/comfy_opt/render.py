@@ -74,6 +74,7 @@ class RenderRun:
     controls: list[RenderControl]
     client_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     restored: dict[str, str] | None = None
+    rejected: list[Diagnostic] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
 
@@ -127,10 +128,11 @@ def render_plan(controls: Object, graph: Object) -> tuple[list[RenderControl], l
     for entry in controls.get("randomness") or []:
         path = str(entry.get("path", ""))
         policy = str(entry.get("policy", "fixed"))
-        if policy not in ("increment", "random"):
+        if policy not in ("increment", "random", "fixed"):
             continue
         if path in frozen:
-            notes.append(f"{path} is frozen and kept fixed despite policy {policy}.")
+            if policy != "fixed":
+                notes.append(f"{path} is frozen and kept fixed despite policy {policy}.")
             continue
         try:
             parts = render_pointer(path)
@@ -148,7 +150,9 @@ def render_overrides(run: RenderRun, graph: Object, draw: int) -> list[Object]:
     applied: list[Object] = []
     for control in run.controls:
         value = (
-            control.start + draw - 1
+            control.start
+            if control.policy == "fixed"
+            else control.start + draw - 1
             if control.policy == "increment"
             else secrets.randbelow(RENDER_MAX_SEED)
         )
@@ -552,6 +556,12 @@ async def render_launch(run: RenderRun, draw: int) -> str | RenderDraw:
     """Submit one draw. Returns its prompt id, or a failed draw already reported."""
     graph = copy.deepcopy(run.graph)
     overrides = render_overrides(run, graph, draw)
+    # Stable operational routing preserves ComfyUI's cache for identical prompts.
+    for key, node in graph.items():
+        if node["class_type"] == "SaveImage" and isinstance(
+            node["inputs"].get("filename_prefix"), str
+        ):
+            node["inputs"]["filename_prefix"] = f"Loam/managed/{key}"
     evidence: Object = {"draw": draw, "overrides": overrides}
     try:
         values = await render_restore(run)
@@ -567,6 +577,10 @@ async def render_launch(run: RenderRun, draw: int) -> str | RenderDraw:
         )
         body = render_json_body(response)
         if response.status_code == 200 and isinstance(body, dict) and body.get("prompt_id"):
+            if body.get("node_errors"):
+                run.rejected = render_validation_diagnostics(response)
+            else:
+                run.rejected = []
             pid = str(body["prompt_id"])
             evidence["prompt_id"] = pid
             await run.report.submitted(draw, evidence)
@@ -590,11 +604,7 @@ def render_runtime_diagnostics(entry: Object) -> list[Diagnostic]:
         if name == "execution_error"
     ]
     status = entry.get("status")
-    if (
-        not diagnostics
-        and isinstance(status, dict)
-        and status.get("status_str") == "error"
-    ):
+    if not diagnostics and isinstance(status, dict) and status.get("status_str") == "error":
         diagnostics.append(render_diag("other", "ComfyUI reported an execution error."))
     return diagnostics
 
@@ -616,7 +626,7 @@ async def render_collect(run: RenderRun, draw: int, pid: str) -> RenderDraw:
             f"Draw {draw} was a cached repeat of an earlier execution and produced no new sample."
         )
         return RenderDraw("cached")
-    diagnostics = render_runtime_diagnostics(entry)
+    diagnostics = run.rejected + render_runtime_diagnostics(entry)
     files, rejected = await render_fetch(run, draw, entry)
     diagnostics.extend(rejected)
     for path, media in files:
@@ -678,7 +688,7 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
 
     controls, notes = render_plan(assignment.controls, graph)
     draws = list(range(assignment.first_number, assignment.first_number + assignment.count))
-    if len(draws) > 1 and not controls:
+    if len(draws) > 1 and all(c.policy == "fixed" for c in controls):
         notes.append(
             f"Only one realization is possible: no randomness may vary, so 1 of "
             f"{len(draws)} requested draws was submitted."
@@ -686,46 +696,29 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         draws = draws[:1]
 
     base = str(ctx.settings.get("comfyui_url") or RENDER_DEFAULT_URL)
-    async with httpx.AsyncClient(base_url=base, timeout=httpx.Timeout(30.0)) as client:
+    async with httpx.AsyncClient(
+        trust_env=False, base_url=base, timeout=httpx.Timeout(30.0)
+    ) as client:
         run = RenderRun(ctx, assignment, report, client, graph, controls, notes=notes)
         result = ExecutionResult()
-        completed = False
+        # One outstanding prompt keeps target queue time and Stop scoped to this assignment.
         index = 0
-        # Until one draw completes, submit and finish one at a time.
-        while index < len(draws):
+        completed = False
+        for draw in draws:
             result.diagnostic = render_halt_reason(run)
             if result.diagnostic:
                 break
-            draw = draws[index]
             index += 1
             launched = await render_launch(run, draw)
-            if isinstance(launched, RenderDraw):
-                outcome = launched
-            else:
-                outcome = await render_collect(run, draw, launched)
-            if outcome.halt is not None:
+            outcome = (
+                launched
+                if isinstance(launched, RenderDraw)
+                else await render_collect(run, draw, launched)
+            )
+            if outcome.halt or (outcome.blocking and not completed):
                 break
             if outcome.outcome == "completed":
                 completed = True
-                break
-            if outcome.blocking:
-                break
-
-        if completed and not result.diagnostic:
-            pending: list[asyncio.Task[RenderDraw]] = []
-            for draw in draws[index:]:
-                result.diagnostic = render_halt_reason(run)
-                if result.diagnostic:
-                    break
-                launched = await render_launch(run, draw)
-                index += 1
-                if isinstance(launched, RenderDraw):
-                    if launched.blocking:
-                        break
-                    continue
-                pending.append(asyncio.create_task(render_collect(run, draw, launched)))
-            await asyncio.gather(*pending)
-
         skipped = len(draws) - index
         if skipped > 0 and not run.ctx.stop.is_set():
             run.notes.append(f"{skipped} requested draw(s) were not attempted.")

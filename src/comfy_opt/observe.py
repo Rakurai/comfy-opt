@@ -223,6 +223,11 @@ async def _judge(
                 subject, q.id, {"unavailable": "no image file is present to judge"}, method
             )
         return
+    for q in questions:
+        for value in q.parameters.values():
+            for ref in value if isinstance(value, list) else [value]:
+                if isinstance(ref, str) and Path(ref).is_absolute() and Path(ref).is_file():
+                    images.append(Path(ref))
     try:
         result = await agents.commission(
             AgentAssignment(
@@ -234,10 +239,12 @@ async def _judge(
             )
         )
     except Exception as error:  # noqa: BLE001 - a failed judgment must not stop other subjects
+        method.model = agents.model
         reason = f"the judgment failed ({type(error).__name__})"
         for q in questions:
             await report.answer(subject, q.id, {"unavailable": reason}, method)
         return
+    method.model = agents.model
     for q in questions:
         value = _typed(q, result.get(q.id))
         if value is None:
