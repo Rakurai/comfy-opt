@@ -2,7 +2,7 @@
 name: rewire-nodes
 description: Add, remove or reconnect nodes, for example a LoRA, upscaler, ControlNet or second sampler.
 ---
-1. Call node_info for each class you haven't used here. Note the required inputs and the output order.
+1. Skip node_info for classes already in the workflow. For each new class, call node_info to check required inputs and output order.
 2. Submit one patch that adds the node with all its required inputs, then points consumers at it.
 3. Use a new numeric ID above the highest one. A link is ["<source id>", <output index>], counting outputs from 0.
 

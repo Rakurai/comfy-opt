@@ -6,6 +6,6 @@ description: Build a workflow from scratch. Use when the task is "new" and there
 2. Call list_local_models for the folder you need. Use an installed filename exactly.
 3. Submit one patch that sets the model, prompts, size, steps, cfg, seed and image inputs.
 
-Set size, steps and CFG to suit the model family unless the instruction gives them. The change-model skill lists the ranges. Keep the other template values.
+Load change-model only if the instruction omits size, steps or CFG. Use the ranges for the model family to fill in missing settings. Keep the other template values.
 For supplied images, load image-inputs.
 Never write the whole workflow yourself.

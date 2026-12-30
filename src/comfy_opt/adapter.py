@@ -9,7 +9,7 @@ from comfy_opt import __version__
 from comfy_opt.observe import MEASUREMENTS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
-from comfy_opt.validate import POLICIES, apply_edits, check_request, validate
+from comfy_opt.validate import POLICIES, apply_edits, check_request, must_keep, validate
 
 _PLUGIN = Path(__file__).with_name("comfy-opt-plugin")
 _BUILDER = Path(__file__).with_name("builder.md").read_text().strip()
@@ -53,6 +53,7 @@ class ComfyOpt:
     apply_edits = staticmethod(apply_edits)
     validate = staticmethod(validate)
     check_request = staticmethod(check_request)
+    must_keep = staticmethod(must_keep)
 
     def describe(self) -> Object:
         return dict(

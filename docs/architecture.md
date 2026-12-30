@@ -43,10 +43,12 @@ a literal filename prefix may not support scoped routing.
 ## Agent equipment
 
 Loam loads the bundled [builder guidance](../src/comfy_opt/builder.md), five
-skills and four starting graphs. The adapter applies delegated patches together
+skills and four starting graphs. New workflow guidance is supplied directly
+for new builds. The other four skills load on demand. The adapter applies delegated patches together
 with changes to randomness, frozen paths and image bindings. Loam uses the
 adapter's schema for these changes. A seed row copied from the parent can
 change unless frozen. A new or different row in the request is binding.
+The builder sees the binding rows and all frozen paths under `Must keep`.
 New seeds default to fixed. Exact submissions retain their supplied controls.
 
 The read-only MCP server exposes only `node_info` and `list_local_models`.

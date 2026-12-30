@@ -362,6 +362,19 @@ def _explicit_rows(requested: Object, basis_controls: Object | None) -> dict[str
     return {p: r for p, r in _requested_rows(requested).items() if inherited.get(p) != r}
 
 
+def must_keep(requested: Object, basis: Basis | None) -> Object:
+    """Show the builder the same seed choices and freezes enforced during validation."""
+    parent = basis.controls if basis else {}
+    rows = list(_explicit_rows(requested, parent).values())
+    frozen = [*_pointer_list(parent.get("frozen")), *_pointer_list(requested.get("frozen"))]
+    locks: Object = {}
+    if rows:
+        locks["randomness"] = rows
+    if frozen:
+        locks["frozen"] = list(dict.fromkeys(frozen))
+    return locks
+
+
 def _reconcile(
     ctx: Context,
     before: Any,
@@ -640,12 +653,19 @@ def _combo_options(spec: list[Any]) -> list[Any] | None:
 
 
 def _named(instruction: str, value: object) -> bool:
-    """Recognize a complete class name or filename without guessing synonyms."""
-    return (
-        isinstance(value, str)
-        and bool(value)
-        and re.search(rf"(?<![\w.-]){re.escape(value)}(?![\w-]|\.\w)", instruction, re.IGNORECASE)
-        is not None
+    """Allow model names without their directory, version or file extension."""
+    if not isinstance(value, str) or not value:
+        return False
+    names = [value]
+    file = Path(value.replace("\\", "/"))
+    if file.suffix.lower() in {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"}:
+        names.extend([file.name, file.stem])
+        family = re.split(r"[-_. ]+v?\d", file.stem, maxsplit=1, flags=re.IGNORECASE)[0]
+        if family and family != file.stem:
+            names.append(family)
+    return any(
+        re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", instruction, re.IGNORECASE)
+        for name in names
     )
 
 
@@ -772,9 +792,7 @@ def _pointer_list(section: Any) -> list[str]:
     return [p for p in section if isinstance(p, str)] if isinstance(section, list) else []
 
 
-def _requested_choices(
-    controls: Object, requested: Object, basis: Object
-) -> list[Diagnostic]:
+def _requested_choices(controls: Object, requested: Object, basis: Object) -> list[Diagnostic]:
     """Delegated work keeps every explicit randomness choice the operator requested."""
     final = {
         item["path"]: item

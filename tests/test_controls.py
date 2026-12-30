@@ -299,7 +299,7 @@ def test_explicit_missing_resource_is_a_dependency_but_a_guess_can_be_corrected(
     from comfy_opt.validate import resources
 
     ctx = Context({}, [], [], {}, None, asyncio.Event(), source_kind="instruction")
-    graph = {
+    graph: dict[str, Any] = {
         "1": {
             "class_type": "CheckpointLoaderSimple",
             "inputs": {"ckpt_name": "requested.safetensors"},
@@ -319,6 +319,11 @@ def test_explicit_missing_resource_is_a_dependency_but_a_guess_can_be_corrected(
         "candidate",
         "candidate",
     ]
+    graph["1"]["inputs"]["ckpt_name"] = "sd15/dreamshaper_8.safetensors"
+    ctx.instruction = "Use DreamShaper."
+    assert resources(ctx, graph, info, None, set())[0].category == "dependency"
+    ctx.instruction = "Use DreamShaperXL."
+    assert resources(ctx, graph, info, None, set())[0].category == "candidate"
 
 
 def test_inherited_policy_expires_with_node_but_override_and_freeze_do_not(tmp_path: Path) -> None:
@@ -373,3 +378,14 @@ def test_misplaced_workflow_fields_name_allowed_control_changes(tmp_path: Path) 
     _, problems, written = apply(tmp_path, STEPS, seed(), {"checkpoint": "model"})
     assert any("randomness, frozen and images" in m for m in problems)
     assert written == GRAPH
+
+
+def test_builder_sees_only_explicit_rows_and_all_freezes_as_locks(tmp_path: Path) -> None:
+    parent = Basis(tmp_path / "parent.json", seed("fixed"))
+    adapter = ComfyOpt()
+    assert not adapter.must_keep(seed("fixed"), parent)
+    parent.controls["frozen"] = ["/5/inputs/width"]
+    requested = seed("increment") | {"frozen": ["/5/inputs/height"]}
+    assert adapter.must_keep(requested, parent) == seed("increment") | {
+        "frozen": ["/5/inputs/width", "/5/inputs/height"]
+    }
