@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from loam.adapter import Basis, Context
+from loam.adapter import Basis, Context, Object
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
@@ -187,3 +187,41 @@ def test_editable_copy_reports_missing_or_refused_photos_without_writing(
     with pytest.raises(ValueError, match="refused the upload"):
         _copy(tmp_path, {"front": present, "side": present}, dest)
     assert not dest.exists()
+
+
+def test_saved_widgets_keep_exact_integers_across_javascript_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = 2**53 + 1
+    source = tmp_path / "canvas.json"
+    layout = {
+        "nodes": [
+            {"id": 1, "type": "KSampler", "widgets_values": [seed, "fixed", 3]},
+            {"id": 2, "type": "KSampler", "widgets_values": [2**64 - 1, "fixed", 4]},
+            {"id": 3, "type": "CLIPTextEncode", "widgets_values": [str(seed)]},
+        ],
+        "links": [],
+    }
+    source.write_text(json.dumps(layout))
+
+    async def strip(ui: Object, url: str, warnings: list[str]) -> Object:
+        nodes = json.loads(json.dumps(ui), parse_int=lambda s: int(float(s)))["nodes"]
+        return {
+            str(n["id"]): {
+                "class_type": n["type"],
+                "inputs": {"seed" if n["type"] == "KSampler" else "text": n["widgets_values"][0]},
+            }
+            for n in nodes
+        }
+
+    monkeypatch.setattr("comfy_opt.prepare.convert", strip)
+    capture = tmp_path / "review"
+    ctx = Context({"comfyui_url": "http://127.0.0.1:1"}, [], [capture], {}, None, asyncio.Event())
+    result = asyncio.run(ComfyOpt().prepare(ctx, source))
+    assert result.artifact
+    graph = json.loads(result.artifact.read_text())
+    assert graph["1"]["inputs"]["seed"] == seed
+    assert graph["2"]["inputs"]["seed"] == 2**64 - 1
+    assert graph["3"]["inputs"]["text"] == str(seed)
+    assert [r["start"] for r in result.controls["randomness"]] == [seed, 2**64 - 1]
+    assert json.loads((capture / "layout.json").read_text()) == layout

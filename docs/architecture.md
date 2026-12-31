@@ -35,8 +35,11 @@ node definitions, Artokun reproduced the ordinary seed and links, but JavaScript
 rounded 9007199254740993 to 9007199254740992 and its validator accepted strength
 3 against a maximum of 1. The save tool accepts library-relative destinations.
 Local writing preserves exact integers and targets the assigned workspace file.
-For large seeds use API JSON or PNG prompt metadata. External canvas software
-can lose precision, and the adapter cannot recover digits already lost.
+For UI saves, the adapter temporarily replaces widget integers outside the
+JavaScript safe range with unique strings before conversion. It restores
+those exact integers in the converted graph before review. The stored layout
+keeps the original numbers. Precision already lost in a canvas before saving
+cannot be recovered.
 Validation also needs to work without a live target and distinguish missing
 resources from graph defects. An unavailable target defers installed-resource
 checks. Invalid graph structure can still be reported offline.

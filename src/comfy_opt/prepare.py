@@ -6,6 +6,7 @@ import json
 import shutil
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from jsonpointer import JsonPointer
@@ -45,6 +46,37 @@ async def convert(layout: Object, url: str, warnings: list[str]) -> Object:
     warnings.extend(blocks[:-1])
     converted: Object = json.loads(blocks[-1])
     return converted
+
+
+async def _convert_saved(layout: Object, url: str, warnings: list[str]) -> Object:
+    """Keep large widget integers exact through Artokun's JavaScript number boundary."""
+    integers: dict[str, int] = {}
+
+    def protect(value: Any, widget: bool = False) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: protect(v, widget or k in ("widgets_values", "capturedWidgetValues"))
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [protect(v, widget) for v in value]
+        if widget and type(value) is int and abs(value) >= 2**53:
+            token = uuid4().hex
+            integers[token] = value
+            return token
+        return value
+
+    def restore(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: restore(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [restore(v) for v in value]
+        return integers.get(value, value) if isinstance(value, str) else value
+
+    graph = await convert(protect(layout), url, warnings)
+    if integers:
+        graph = restore(graph)
+    return graph
 
 
 class SourceProblem(ValueError):
@@ -138,7 +170,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
             graph = json.loads(source.read_text())
             if isinstance(graph, dict) and isinstance(graph.get("nodes"), list):
                 layout = graph
-                graph = await convert(
+                graph = await _convert_saved(
                     layout,
                     ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"),
                     result.warnings,
