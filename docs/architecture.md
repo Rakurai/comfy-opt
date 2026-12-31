@@ -24,7 +24,9 @@ A changed LoadImage filename can reflect staging. Check its bound material.
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
 seed inputs. An ambiguous link blocks preparation. Each LoadImage needs a
-stable input binding. Missing bindings can be supplied during review.
+stable input binding. Review uses the prior binding for a retained loader and
+its node ID otherwise. A missing input identifies that binding separately from
+the filename in the example.
 Final validation compares the candidate with both the parent and the request
 so removing a freeze does not authorize a change. Explicit seed edits require
 a corresponding start value. Only the declared node classes support variation.
@@ -66,6 +68,19 @@ a bound loader. Paths describe wiring only. They cannot establish visual
 influence, file delivery or the behavior of custom savers.
 The record carries seed values and routing for display. Custom savers without
 a literal filename prefix may not support scoped routing.
+
+## Authoring
+
+For new workflows, [starting guidance](../src/comfy_opt/comfy-opt-plugin/skills/new-workflow/SKILL.md)
+directs the builder to check filenames on the project server. A configured
+[checkpoint](../README.md#starting-checkpoint) is advice for a compatible
+txt2img start. Existing graphs and corrections receive no such default.
+Resource checks still apply to the selected filename.
+
+The [image input skill](../src/comfy_opt/comfy-opt-plugin/skills/image-inputs/SKILL.md)
+explains how a transparency mask affects compositing. Validation can establish
+that a mask is connected. Preserving original pixels requires checking the
+rendered output against the original.
 
 ## Exact editing and sample settings
 

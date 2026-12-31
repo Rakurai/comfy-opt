@@ -13,6 +13,14 @@ project's own ComfyUI instance and measures the resulting images. Read the
 - For UI conversion and [agent lookups](docs/primer-comfyui-mcp.md), Node.js with
   `comfyui-mcp@1.3.0` in the npm cache. The adapter uses offline npx.
 
+## Starting checkpoint
+
+Optionally set `COMFY_OPT_TXT2IMG_CHECKPOINT` in the Loam service environment
+to an installed filename as listed under `checkpoints`, including its subfolder
+if applicable. Use a checkpoint suitable for the txt2img template. This guides
+new text-to-image requests that leave the choice open. Explicit model choices
+and existing workflows take precedence. Leave it unset for free selection.
+
 ## Local development
 
 ```sh

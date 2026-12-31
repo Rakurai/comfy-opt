@@ -10,11 +10,16 @@ Example replacement for loader 12
 {"controls":{"images":{"12":"sky"}},"summary":"Use sky as the input photo."}
 
 Only a bound loader can use a placeholder such as "input.png". The file is uploaded when the workflow runs.
-LoadImage outputs: 0 is the image, 1 is the mask.
+LoadImage output 0 is RGB. Output 1 is inverse alpha for an RGBA file (opaque 0, transparent 1). Without alpha the mask is empty.
 
 Choose the path to SaveImage according to the request.
 
-- For unchanged pixels, route those pixels directly to the output, for example by compositing the original over a new background. Generative reconstruction can change them.
+- For unchanged opaque pixels, composite after decoding. ImageCompositeMasked takes destination at mask 0 and source at mask 1. With the original inverse alpha, use the original as destination and generated image as source. Match dimensions and alignment. For example, with LoadImage 12 and VAEDecode 9, send this node’s output 0 to SaveImage.
+
+```json
+{"class_type":"ImageCompositeMasked","inputs":{"destination":["12",0],"source":["9",0],"mask":["12",1],"x":0,"y":0,"resize_source":false}}
+```
+
 - For an img2img repaint, connect VAEEncode to the sampler's latent_image. A typical denoise is 0.4 to 0.8. At full denoise the source latent can lose its influence.
 
 Trace the links back from SaveImage. A connected path alone cannot establish visual fidelity.

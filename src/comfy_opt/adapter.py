@@ -1,5 +1,7 @@
 """Installable ComfyUI capabilities for Loam."""
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -85,6 +87,13 @@ class ComfyOpt:
 
     def equipment(self, settings: Object) -> list[Object]:
         new = _PLUGIN / "skills" / "new-workflow"
+        start = (new / "SKILL.md").read_text().partition("\n---\n")[2].strip()
+        if checkpoint := os.environ.get("COMFY_OPT_TXT2IMG_CHECKPOINT", "").strip():
+            start += (
+                f"\n\ntxt2img checkpoint: {json.dumps(checkpoint, ensure_ascii=False)}. "
+                "Use it only for a compatible request with no specified model. "
+                "Verify it in checkpoints first. Report a missing choice without substituting."
+            )
         return [
             dict(
                 name="workflow",
@@ -106,7 +115,7 @@ class ComfyOpt:
                 templates={
                     file.stem: str(file) for file in sorted((new / "templates").glob("*.json"))
                 },
-                new_workflow=(new / "SKILL.md").read_text().partition("\n---\n")[2].strip(),
+                new_workflow=start,
             ),
             dict(
                 name="comfyui",

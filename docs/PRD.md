@@ -6,7 +6,7 @@ The [architecture](architecture.md) describes how the adapter meets these requir
 
 ## Requirements
 
-**C1 · Supply domain expertise independently.** Installing and configuring an adapter authorizes its declared tools. Enable Loam to support ComfyUI image workflows without installing Optimus. Describe the editable artifact, inputs, configuration, available controls, sampling capabilities, measurements and question templates. Explain bounds, defaults and incompatible choices. Make installed models and node definitions discoverable with useful reasons when unavailable.
+**C1 · Supply domain expertise independently.** Installing and configuring an adapter authorizes its declared tools. Enable Loam to support ComfyUI image workflows without installing Optimus. Describe the editable artifact, inputs, configuration, available controls, sampling capabilities, measurements and question templates. Explain bounds, defaults and incompatible choices. Make current installed models and node definitions discoverable with useful reasons when unavailable. A configured starting checkpoint can guide a compatible new text-to-image request. Confirm availability on the project server and respect requested and inherited choices.
 
 Provide focused authoring tools and domain guidance. Studio may use node discovery and Optimus may use advice on interventions, model dependencies, sources of variation and interpretation. Ordinary execution needs neither. Loam records evidence, Trellis manages navigation and Optimus owns experimental decisions.
 
@@ -16,7 +16,7 @@ A preview is captured once. Its recorded graph, available layout and actual seed
 
 Preserve the connections, inputs and settings that affect execution. Retain useful layout information for reopening when available. When asked to reopen a retained artifact, produce a fresh editable copy without overwriting the completed source or an existing copy. The copy restores each bound photo so image associations survive. Explain conversion losses and conflicts between restored bindings and frozen values. The copy remains usable across saves. Keep workspace renders and managed results separate.
 
-**C3 · Help builders edit efficiently.** Let a builder inspect the relevant nodes and connections, use templates, apply focused changes and validate the working workflow without regenerating its complete representation. Support exact parameter edits without inference. Resolve installed resources and referenced images. Keep distinct images distinguishable even with identical filenames. Recover required uploads from stable supplied inputs when possible and identify missing paths.
+**C3 · Help builders edit efficiently.** Let a builder inspect the relevant nodes and connections, use templates, apply focused changes and validate the working workflow without regenerating its complete representation. Support exact parameter edits without inference. Resolve installed resources and referenced images. Keep distinct images distinguishable even with identical filenames. Recover required uploads from stable supplied inputs when possible. Identify each missing input by its binding, loader and original filename so a differently named file can fill it.
 
 Expose editable scalar fields with their current values and applicable constraints from installed node definitions. Links, frozen inputs, randomness sources, loader bindings and managed output prefixes are excluded. When definitions are unavailable it explains why and leaves JSON Patch available. Exact edits still pass normal validation.
 

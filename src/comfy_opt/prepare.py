@@ -123,8 +123,7 @@ def discover(
                         )
                     result.inputs[binding] = image
                     continue
-            issue = f"LoadImage node {node_id} needs a stable file for {name!r}"
-            result.warnings.append(issue)
+            issue = f"Assign a file to input {binding!r} for LoadImage node {node_id} ({name!r})."
             result.unresolved.append(dict(field=f"inputs.{binding}", message=issue))
     blockers: list[str] = []
     for path, value in eligible_sources(graph, blockers).items():

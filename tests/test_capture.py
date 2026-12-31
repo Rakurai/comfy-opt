@@ -77,8 +77,15 @@ def test_unknown_seed_blocks_review_and_image_loader_needs_binding(tmp_path: Pat
     path.write_text(json.dumps(graph))
     valid = asyncio.run(adapter.prepare(ctx, path, None))
     assert valid.artifact and valid.controls["randomness"][0]["start"] == 9007199254740993
-    assert any(item["field"] == "inputs.3" for item in valid.unresolved)
-    assert any("LoadImage node 3" in msg for msg in valid.warnings)
+    missing = next(item for item in valid.unresolved if item["field"] == "inputs.3")
+    assert "LoadImage node 3" in missing["message"]
+    assert missing["message"] not in valid.warnings
+
+    basis = Basis(path, {"images": {"3": "portrait"}})
+    inherited = asyncio.run(adapter.prepare(ctx, path, basis))
+    assert inherited.controls["images"] == {"3": "portrait"}
+    issue = next(i for i in inherited.unresolved if i["field"] == "inputs.portrait")
+    assert "portrait" in issue["message"] and "source.png" in issue["message"]
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, input_dir: Path, upload_status: int = 200) -> list[str]:
