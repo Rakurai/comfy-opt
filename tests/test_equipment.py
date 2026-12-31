@@ -71,3 +71,16 @@ def test_verbose_choices_and_partial_search(monkeypatch: pytest.MonkeyPatch) -> 
         block = asyncio.run(lookups.node_info(name, verbose=True)).content[0]
         assert isinstance(block, TextContent)
         assert json.loads(block.text) == expected
+
+
+def test_missing_class_directs_filename_queries_to_model_inventory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def missing(tool: str, action: str, **options: object) -> CallToolResult:
+        text = 'No nodes found matching "model.safetensors"'
+        return CallToolResult(content=[TextContent(type="text", text=text)])
+
+    monkeypatch.setattr(lookups, "_lookup", missing)
+    block = asyncio.run(lookups.node_info("model.safetensors")).content[0]
+    assert isinstance(block, TextContent)
+    assert "model.safetensors" in block.text and "list_local_models" in block.text

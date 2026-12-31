@@ -261,7 +261,9 @@ def test_loader_keeps_its_binding_unless_rebound_to_a_supplied_image(tmp_path: P
     _, problems, _ = apply(tmp_path, STEPS, seed(), {"images": {"5": "pose"}}, inputs=inputs)
     assert any("not a LoadImage" in m for m in problems)
     _, problems, _ = apply(tmp_path, add, seed(), {"images": {"7": "unknown"}}, inputs=inputs)
-    assert any("binding unknown" in m for m in problems)
+    assert any("binding unknown" in m and "pose" in m and "other" in m for m in problems)
+    _, problems, _ = apply(tmp_path, add, seed(), {"images": {"7": "pose"}})
+    assert any("No images were supplied" in m for m in problems)
 
 
 def test_review_requires_each_image_binding_input() -> None:

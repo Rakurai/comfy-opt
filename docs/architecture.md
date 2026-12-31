@@ -60,6 +60,10 @@ An image output counts only if its pixels fully decode, checked off the event
 loop. A truncated or non-image file is rejected by name and valid siblings,
 including masks, are kept. A draw with no valid output fails.
 The submitted file names the exact graph under the run's `submitted/` directory.
+For graphs with bound uploads, `submitted.save_image_inputs` lists the bindings
+upstream of each SaveImage node by ID. An empty list means no link path from
+a bound loader. Paths describe wiring only. They cannot establish visual
+influence, file delivery or the behavior of custom savers.
 The record carries seed values and routing for display. Custom savers without
 a literal filename prefix may not support scoped routing.
 

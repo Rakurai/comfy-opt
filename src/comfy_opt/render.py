@@ -28,6 +28,7 @@ from loam.models import Diagnostic
 from PIL import Image
 
 from .progress import DrawProgress, watch
+from .validate import _is_link
 
 type Object = dict[str, Any]
 
@@ -534,6 +535,26 @@ def bind_images(graph: Object, values: dict[str, str]) -> None:
 # --- one draw ---------------------------------------------------------------
 
 
+def _save_image_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, list[str]]:
+    """Trace submitted links only. A path does not establish visual influence."""
+    result: dict[str, list[str]] = {}
+    for node, definition in graph.items():
+        if definition["class_type"] != "SaveImage":
+            continue
+        seen: set[str] = set()
+        pending = [node]
+        while pending:
+            current = pending.pop()
+            if current in seen or current not in graph:
+                continue
+            seen.add(current)
+            pending.extend(
+                str(value[0]) for value in graph[current]["inputs"].values() if _is_link(value)
+            )
+        result[node] = sorted({bindings[key] for key in seen if key in bindings})
+    return result
+
+
 async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | RenderDraw:
     """Submit one draw. Returns its prompt id, or a failed draw already reported."""
     graph = copy.deepcopy(run.graph)
@@ -549,6 +570,10 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
         values = await _restore(run)
         bind_images(graph, values)
         evidence["uploads"] = values
+        if values:
+            evidence["save_image_inputs"] = _save_image_inputs(
+                graph, run.assignment.controls["images"]
+            )
         evidence["seeds"] = {item["path"]: item["value"] for item in overrides}
         evidence["output_scope"] = run.assignment.output_scope
         run.assignment.submitted_dir.mkdir(parents=True, exist_ok=True)

@@ -128,11 +128,18 @@ def _jpeg_cut_short() -> bytes:
     return buffer.getvalue()[:-400]
 
 
-def _draw_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, bytes]) -> Results:
-    source = tmp_path / "workflow.json"
+def _draw_with(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, bytes],
+    job: Assignment | None = None,
+) -> Results:
     tmp_path.mkdir(exist_ok=True)
-    save = {"class_type": "SaveImage", "inputs": {"filename_prefix": "p", "images": ["1", 0]}}
-    source.write_text(json.dumps({str(i): save for i in range(2, 2 + len(files))}))
+    if job is None:
+        source = tmp_path / "workflow.json"
+        save = {"class_type": "SaveImage", "inputs": {"filename_prefix": "p", "images": ["1", 0]}}
+        source.write_text(json.dumps({str(i): save for i in range(2, 2 + len(files))}))
+        job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
     outputs = {
         str(i): {"images": [{"filename": name, "type": "output"}]}
         for i, name in enumerate(files, start=2)
@@ -141,6 +148,8 @@ def _draw_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str,
     async def reply(
         client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
     ) -> httpx.Response:
+        if req.url.path == "/upload/image":
+            return httpx.Response(200, json={"name": "uploaded.png"})
         if req.url.path == "/prompt":
             return httpx.Response(200, json={"prompt_id": "job"})
         if req.url.path == "/history/job":
@@ -153,10 +162,32 @@ def _draw_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str,
 
     monkeypatch.setattr("comfy_opt.progress.connect", offline)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
-    job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
     results = Results()
     asyncio.run(execute(Context({}, [], [], {}, None, asyncio.Event()), job, results))
     return results
+
+
+def test_submitted_links_distinguish_direct_copy_from_disconnected_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "input.png"
+    Image.new("RGB", (2, 2)).save(image)
+    source = tmp_path / "workflow.json"
+    graph = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "input.png"}},
+        "2": {"class_type": "SaveImage", "inputs": {"images": ["5", 0]}},
+        "3": {"class_type": "SaveImage", "inputs": {"images": ["4", 0]}},
+        "4": {"class_type": "EmptyImage", "inputs": {}},
+        "5": {"class_type": "ImageScaleBy", "inputs": {"image": ["1", 0], "scale_by": 1}},
+    }
+    source.write_text(json.dumps(graph))
+    job = Assignment(
+        source, {"images": {"1": "art"}}, {"art": image}, 1, 1, tmp_path / "s", tmp_path / "o", "x"
+    )
+    outputs = dict.fromkeys(("a.png", "b.png"), image.read_bytes())
+    result = _draw_with(tmp_path, monkeypatch, outputs, job)
+    assert result.completed == ["completed"]
+    assert result.submissions[0]["save_image_inputs"] == {"2": ["art"], "3": []}
 
 
 def test_undecodable_outputs_are_rejected_by_name_and_valid_siblings_kept(

@@ -457,7 +457,14 @@ def _reconcile(
                 _diag("candidate", f"Image loader {node} is not a LoadImage node", node=node)
             )
         elif name not in ctx.inputs:
-            diags.append(_diag("candidate", f"No input is supplied for binding {name}", node=node))
+            hint = (
+                f"Supplied input names: {json.dumps(list(ctx.inputs))}."
+                if ctx.inputs
+                else "No images were supplied. A loader filename cannot supply an image."
+            )
+            diags.append(
+                _diag("candidate", f"No input is supplied for binding {name}. {hint}", node=node)
+            )
         else:
             images[node] = name
     if diags:

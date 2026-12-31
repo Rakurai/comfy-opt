@@ -2,4 +2,5 @@ The file is a ComfyUI workflow in API format: {"<node id>": {"class_type", "inpu
 Example request — “Make it 640 wide and use 30 steps.”
 {"ops":[{"op":"replace","path":"/4/inputs/width","value":640},{"op":"replace","path":"/5/inputs/steps","value":30}],"summary":"Set width to 640 and steps to 30."}
 Edit known values and prompts at their current paths. Load the relevant skill before adding or rewiring nodes, switching an existing model, binding a photo or varying a seed. For a new workflow, follow the starting instructions.
+Reuse lookup results while the installation is unchanged. Describe workflow changes without claiming a visual result.
 Omit controls unless a seed policy, a frozen value or an image binding changes.
