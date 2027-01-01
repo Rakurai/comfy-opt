@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import threading
 from pathlib import Path
 
 import httpx
@@ -165,7 +166,9 @@ def test_annotated_copy_and_hidden_default_preserve_review(
     ).artifact
 
 
-@pytest.mark.parametrize("scenario", ["mixed", "bad", "cached", "partial", "ambiguous", "poster"])
+@pytest.mark.parametrize(
+    "scenario", ["mixed", "bad", "cached", "partial", "ambiguous", "poster", "stop"]
+)
 def test_only_managed_originals_satisfy_savers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
 ) -> None:
@@ -219,6 +222,8 @@ def test_only_managed_originals_satisfy_savers(
             outputs["4"] = {
                 "images": [saved(tmp_path, "4", data.getvalue(), counter=i) for i in (1, 2)]
             }
+        if scenario == "stop":
+            outputs = {"4": outputs["4"], "3": outputs["3"]}
         cached = {"cached": ["3", "4"], "partial": ["3"]}.get(scenario, [])
         return httpx.Response(
             200,
@@ -238,6 +243,31 @@ def test_only_managed_originals_satisfy_savers(
 
     monkeypatch.setattr("comfy_opt.progress.connect", offline)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    if scenario == "stop":
+        release = threading.Event()
+        original = Path.is_file
+        monkeypatch.setattr("comfy_opt.render.RENDER_CANCEL_GRACE_SECONDS", 0.1)
+
+        async def check() -> None:
+            loop = asyncio.get_running_loop()
+
+            def stalled(path: Path) -> bool:
+                if path.name == "3_00001_.mp4":
+                    loop.call_soon_threadsafe(ctx.stop.set)
+                    assert release.wait(5)
+                return original(path)
+
+            monkeypatch.setattr(Path, "is_file", stalled)
+            try:
+                result = await asyncio.wait_for(ComfyOpt().execute(ctx, job, report), 3)
+                assert result.diagnostic and result.diagnostic.category == "stop"
+                assert [p.name for p in report.late_files] == ["4_00001_.png", "4_00002_.png"]
+                assert not report.files and not report.completed
+            finally:
+                release.set()
+
+        asyncio.run(check())
+        return
     result = asyncio.run(ComfyOpt().execute(ctx, job, report))
     assert result.diagnostic is None
     assert report.completed == (
@@ -293,3 +323,14 @@ def test_generated_frames_still_require_a_movie_decoder_before_submission(
     report = Results()
     result = asyncio.run(ComfyOpt().execute(project(tmp_path), job, report))
     assert not report.submissions and result.diagnostic and "PyAV" in result.diagnostic.message
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_movie_requires_saved_workflow_even_when_disguised(tmp_path: Path, directory: bool) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    clip = source / ("workflow.json" if directory else "movie.mp4")
+    clip.write_bytes(b"\0\0\0\x18ftypisom")
+    ctx = project(tmp_path, tmp_path / "capture")
+    review = asyncio.run(ComfyOpt().prepare(ctx, source if directory else clip))
+    assert not review.artifact and "saved workflow" in review.unresolved[0]["message"]

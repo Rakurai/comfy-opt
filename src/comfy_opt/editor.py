@@ -41,7 +41,7 @@ async def inspect_workflow(
         return "Unknown workflow structure. Bindings and resources unavailable."
     images = binding_map(controls)
     if not isinstance(images, dict) or not all(isinstance(v, str) for v in images.values()):
-        return "Invalid image bindings. Workflow inspection incomplete."
+        return "Invalid media bindings. Workflow inspection incomplete."
 
     info: Object | None = None
     url = settings.get("comfyui_url")
@@ -107,7 +107,7 @@ def _image_bindings(
             source = f"{binding!r} = {files}"
         lines.append(f"Loader {nid}: {source}, {', '.join(consumers) or 'no consumers'}")
     for nid in sorted(images.keys() - loaders.keys()):
-        lines.append(f"{nid}: binding {images[nid]!r} has no image loader")
+        lines.append(f"{nid}: binding {images[nid]!r} has no media loader")
     for key in sorted(inputs.keys() - used):
         lines.append(f"{key!r} supplied but not bound")
     return lines
@@ -276,7 +276,7 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
     uploads = submitted.get("uploads", {})
     images = binding_map(controls)
     if not isinstance(uploads, dict) or uploads.keys() != images.keys():
-        raise _fail("recorded loader names do not match the image bindings")
+        raise _fail("recorded loader names do not match the media bindings")
     for node, name in uploads.items():
         if (
             not isinstance(name, str)
@@ -284,5 +284,5 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
             or not _loads_media(graph, node)
             or graph[node]["inputs"][LOADER_WIDGETS[graph[node]["class_type"]]] != name
         ):
-            raise _fail(f"loader {node} does not match the image submitted for the sample")
+            raise _fail(f"loader {node} does not match the file submitted for the sample")
     return {**copy.deepcopy(controls), "randomness": rows}

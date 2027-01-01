@@ -446,13 +446,10 @@ def _result_path(run: RenderRun, node: str, item: Object) -> Path:
     return path
 
 
-def _verified_output(run: RenderRun, node: str, item: Object) -> tuple[Path, MediaFacts]:
-    path = _result_path(run, node, item)
-    if path in run.seen:
-        raise ValueError("Previously reported output")
+def _verified_image(path: Path) -> MediaFacts:
     with Image.open(path) as image:
         image.load()
-        return path, MediaFacts(
+        return MediaFacts(
             "image",
             image.get_format_mimetype() or "application/octet-stream",
             image.width,
@@ -468,56 +465,60 @@ class Collection:
     cached: bool = False
     media: Object = field(default_factory=dict)
 
+    def record(self, run: RenderRun, node: str, path: Path, facts: MediaFacts) -> None:
+        relative = path.relative_to(run.media.root).as_posix()
+        self.media[relative] = asdict(facts)
+        run.seen.add(path)
+        self.files[path] = facts.media_type
+        self.producers[relative] = node
+
 
 async def _collect(run: RenderRun, draw: int, entry: Object, result: Collection) -> None:
     cached = _cached_nodes(entry)
-    candidates: dict[str, set[Path]] = {}
+    groups: dict[str, list[Object]] = {}
     for node, item in _iter_outputs(entry):
-        if node not in cached and run.graph.get(node, {}).get("class_type") == "SaveVideo":
-            try:
-                candidate = _result_path(run, node, item)
-            except ValueError:
-                continue
-            if candidate not in run.seen:
-                candidates.setdefault(node, set()).add(candidate)
+        if item.get("type") not in ("input", "temp"):
+            groups.setdefault(node, []).append(item)
+
     budget = DecodeBudget()
-    inspected: set[Path] = set()
-    for node, item in _iter_outputs(entry):
-        if item.get("type") in ("input", "temp"):
-            continue
-        if node in cached and run.graph.get(node, {}).get("class_type") in SAVER_KINDS:
+    for node, items in groups.items():
+        kind = run.graph.get(node, {}).get("class_type")
+        if node in cached and kind in SAVER_KINDS:
             run.notes.append(f"Draw {draw} omitted cached output from node {node}.")
             result.cached = True
             continue
-        try:
-            if run.graph.get(node, {}).get("class_type") == "SaveVideo":
-                if isinstance(item["filename"], str) and item["filename"].endswith(".png"):
-                    continue
-                path = _result_path(run, node, item)
-                if path in inspected:
-                    continue
+        movie = kind == "SaveVideo"
+        candidates: dict[str, Path] = {}
+        for item in items:
+            name = str(item["filename"])
+            if movie and (name.endswith(".png") or name in candidates):
+                continue
+            try:
+                path = await asyncio.to_thread(_result_path, run, node, item)
                 if path in run.seen:
                     raise ValueError("Previously reported output")
-                if len(candidates.get(node, set())) != 1:
-                    raise ValueError("Ambiguous movie delivery")
-                inspected.add(path)
-                facts = await validate_movie(path, run.ctx.stop, budget)
-                if facts.issue or facts.kind != "video":
-                    raise ValueError(facts.reason or "Expected a movie")
+                if movie:
+                    candidates[name] = path
+                else:
+                    result.record(run, node, path, await asyncio.to_thread(_verified_image, path))
+            except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+                problem = str(exc) if isinstance(exc, ValueError) else "cannot read media"
+                result.rejected.append(
+                    _diag("other", f"Output {name} rejected: {problem}", node, file=name)
+                )
+
+        for name, path in candidates.items():
+            if len(candidates) != 1:
+                problem = "Ambiguous movie delivery"
             else:
-                path, facts = await asyncio.to_thread(_verified_output, run, node, item)
-            media = facts.media_type
-            result.media[path.relative_to(run.media.root).as_posix()] = asdict(facts)
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
-            name = str(item["filename"])
-            problem = str(exc) if isinstance(exc, ValueError) else "cannot decode image"
+                facts = await validate_movie(path, run.ctx.stop, budget)
+                if not facts.issue and facts.kind == "video":
+                    result.record(run, node, path, facts)
+                    continue
+                problem = facts.reason or "Expected a movie"
             result.rejected.append(
                 _diag("other", f"Output {name} rejected: {problem}", node, file=name)
             )
-            continue
-        run.seen.add(path)
-        result.files[path] = media
-        result.producers[path.relative_to(run.media.root).as_posix()] = node
 
 
 async def _late(run: RenderRun, draw: int, files: Collection) -> None:

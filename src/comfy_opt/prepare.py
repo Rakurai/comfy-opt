@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 from jsonpointer import JsonPointer
 from loam.adapter import Basis, Companion, Context, Object, Prepared
+from loam.media import workflow_bytes
 from loam.paths import project_path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -214,33 +215,52 @@ def discover(
     )
 
 
+def _workflow(path: Path) -> Object:
+    try:
+        data = workflow_bytes(path)
+    except ValueError as exc:
+        raise SourceProblem(
+            "Select a saved workflow JSON or a PNG with prompt metadata. Bind movies as inputs."
+        ) from exc
+    graph: Object = json.loads(data)
+    return graph
+
+
+def _read_source(
+    source: Path, media: SharedMedia, result: Prepared
+) -> tuple[Object, Object | None]:
+    if source.is_dir():
+        source = project_path(source, "workflow.json")
+    if source.suffix.lower() != ".png":
+        return _workflow(source), None
+    media.loader(source)
+    with Image.open(source, formats=["PNG"]) as image:
+        if not image.info.get("prompt"):
+            raise SourceProblem("Preview lacks the submitted prompt metadata")
+        graph = json.loads(image.info["prompt"])
+        layout = json.loads(image.info["workflow"]) if image.info.get("workflow") else None
+    result.companions.append(Companion("reference_image", source, shared=True))
+    return graph, layout
+
+
 async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Prepared:
     result = Prepared(None)
     folder = ctx.write_paths[0]
     folder.mkdir(parents=True, exist_ok=True)
-    layout = None
     try:
-        if source.is_dir():
-            source = project_path(source, "workflow.json")
-        media = SharedMedia(ctx.project_root, ctx.settings)
-        if source.suffix.lower() == ".png":
-            media.loader(source)
-            with Image.open(source) as image:
-                if not image.info.get("prompt"):
-                    raise SourceProblem("Preview lacks the submitted prompt metadata")
-                graph = json.loads(image.info["prompt"])
-                if image.info.get("workflow"):
-                    layout = json.loads(image.info["workflow"])
-            result.companions.append(Companion("reference_image", source, shared=True))
-        else:
-            graph = json.loads(source.read_text())
-            if isinstance(graph, dict) and isinstance(graph.get("nodes"), list):
-                layout = graph
-                graph = await _convert_saved(
-                    layout,
-                    ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"),
-                    result.warnings,
-                )
+        media = await asyncio.to_thread(SharedMedia, ctx.project_root, ctx.settings)
+        graph, layout = await asyncio.to_thread(_read_source, source, media, result)
+        if (
+            not result.companions
+            and isinstance(graph, dict)
+            and isinstance(graph.get("nodes"), list)
+        ):
+            layout = graph
+            graph = await _convert_saved(
+                layout,
+                ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"),
+                result.warnings,
+            )
         if not isinstance(graph, dict) or not graph:
             raise SourceProblem("Expected a non-empty API graph")
         if layout and not isinstance(layout, dict):
@@ -248,7 +268,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
         if layout:
             write(folder / "layout.json", layout)
             result.companions.append(Companion("layout", folder / "layout.json"))
-        parent = json.loads(basis.artifact.read_text()) if basis else {}
+        parent = await asyncio.to_thread(_workflow, basis.artifact) if basis else {}
         await asyncio.to_thread(
             discover, graph, parent, basis.controls if basis else {}, result, media
         )

@@ -218,7 +218,7 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
 
 
 def check_review(review: Object, request: Object) -> list[Object]:
-    """The final request must settle every source and image binding that was reviewed."""
+    """The final request must settle every source and media binding that was reviewed."""
     out: list[Object] = []
     current = request.get("controls") or {}
     required = {row["path"] for row in review.get("randomness", []) if "path" in row}
@@ -242,7 +242,7 @@ def check_review(review: Object, request: Object) -> list[Object]:
     supplied = request.get("inputs")
     supplied = supplied if isinstance(supplied, dict) else {}
     if isinstance(images, dict):
-        if binding_map(current) != images:
+        if "slots" not in review and binding_map(current) != images:
             out.append(
                 {"field": "controls.images", "message": "Keep the reviewed image associations"}
             )
@@ -320,7 +320,7 @@ def _fit(doc: Any, controls: Object) -> list[Diagnostic]:
             out.append(_diag("candidate", message, path=ptr))
     for loader in binding_map(controls):
         if not isinstance(doc, dict) or str(loader) not in doc:
-            out.append(_diag("candidate", f"Image loader {loader} does not exist", node=loader))
+            out.append(_diag("candidate", f"Media loader {loader} does not exist", node=loader))
     return out
 
 
@@ -471,13 +471,17 @@ def _reconcile(
         node = str(node)
         if not _loads_media(after, node):
             diags.append(
-                _diag("candidate", f"Image loader {node} is not a LoadImage node", node=node)
+                _diag(
+                    "candidate",
+                    f"Media loader {node} is not a LoadImage or LoadVideo node",
+                    node=node,
+                )
             )
         elif name not in ctx.inputs:
             hint = (
                 f"Supplied input names: {json.dumps(list(ctx.inputs))}."
                 if ctx.inputs
-                else "No images were supplied. A loader filename cannot supply an image."
+                else "No files were supplied. Assign an original to this binding."
             )
             diags.append(
                 _diag("candidate", f"No input is supplied for binding {name}. {hint}", node=node)
@@ -727,7 +731,7 @@ def writer_problem(node: Object, definition: Object) -> str | None:
     elif kind != "PreviewImage" and (
         definition.get("output_node") or "filename_prefix" in node["inputs"]
     ):
-        return f"{kind} cannot guarantee stable managed outputs. Use SaveImage."
+        return f"{kind} cannot guarantee stable managed outputs. Use SaveImage or SaveVideo."
     return None
 
 
@@ -1028,14 +1032,14 @@ def _controls(
         diags.append(_diag("candidate", str(exc)))
     images = binding_map(controls)
     if images:
-        checked.append("image bindings")
+        checked.append("media bindings")
         for loader, binding in sorted(images.items()):
             node = graph.get(str(loader))
             if node is None or not _loads_media(graph, loader):
                 diags.append(
                     _diag(
                         "candidate",
-                        f"Image loader {loader} is not a node with an image input",
+                        f"Media loader {loader} is not a supported loader",
                         node=loader,
                     )
                 )
@@ -1049,7 +1053,7 @@ def _controls(
                 )
                 continue
             if bound is None:
-                deferred.append(f"image binding {binding}: no input supplied for node {loader}")
+                deferred.append(f"media binding {binding}: no input supplied for node {loader}")
                 continue
             try:
                 media = SharedMedia(ctx.project_root, ctx.settings)
