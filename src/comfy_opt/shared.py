@@ -2,15 +2,22 @@
 
 from pathlib import Path
 
+from jsonpointer import JsonPointer
 from loam.adapter import Bindings, Object
 
 IMAGE_LOADERS = frozenset({"LoadImage", "LoadImageMask", "LoadImageOutput"})
 
 
+def frozen_loader_conflict(graph: Object, controls: Object, node: str, filename: str) -> str | None:
+    """Return the frozen widget path if binding this original would change it."""
+    widget = JsonPointer.from_parts([node, "inputs", "image"])
+    if widget.path in controls.get("frozen", []) and widget.resolve(graph) != filename:
+        return widget.path
+    return None
+
+
 class SharedMedia:
-    def __init__(self, project_root: Path | None, settings: Object) -> None:
-        if project_root is None:
-            raise ValueError("A project root is required to locate shared ComfyUI media.")
+    def __init__(self, project_root: Path, settings: Object) -> None:
         self.root = project_root.resolve()
         self.input_dir = self._directory(settings, "input_dir")
         self.output_dir = self._directory(settings, "output_dir")

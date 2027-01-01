@@ -45,7 +45,7 @@ def _png(path: Path) -> Path:
 def _judge(tmp_path: Path, facility: FakeFacility, questions: list[Question]) -> Recorder:
     subject = Subject(kind="output", id="o1")
     evidence = Evidence(subject, {}, [_png(tmp_path / "out.png")])
-    ctx = Context({}, [], [], {}, None, asyncio.Event(), agents=facility)
+    ctx = Context({}, [], [], {}, None, asyncio.Event(), project_root=tmp_path, agents=facility)
     report = Recorder()
     asyncio.run(observe(ctx, questions, [evidence], report))
     return report
@@ -140,7 +140,7 @@ def test_catalog_measurements_on_a_mask_and_its_run(tmp_path: Path) -> None:
         Evidence(Subject(kind="run", id="run"), {"completed": 1}, []),
     ]
     report = Recorder()
-    ctx = Context({}, [], [], {}, None, asyncio.Event())
+    ctx = Context({}, [], [], {}, None, asyncio.Event(), project_root=tmp_path)
     asyncio.run(adapter.observe(ctx, questions, subjects, report))
     assert report.results == {
         "decodable": {"value": True},
@@ -179,7 +179,7 @@ def test_decoding_is_off_the_loop_once_per_subject_and_stops_between_subjects(
     first, second = _png(tmp_path / "a.png"), _png(tmp_path / "b.png")
     subjects = [Evidence(Subject(kind="output", id=f.stem), {}, [f]) for f in (first, second)]
     stop = asyncio.Event()
-    ctx = Context({}, [], [], {}, None, stop)
+    ctx = Context({}, [], [], {}, None, stop, project_root=tmp_path)
     questions = _measures("width", "height", "mean_luminance")
 
     async def scenario() -> Recorder:

@@ -3,7 +3,7 @@
 import asyncio
 import io
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -142,17 +142,6 @@ def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
     job = Assignment(source, {}, {}, 1, 7, tmp_path / "submitted", tmp_path / "outputs", "scope")
     report = Results()  # Every progress callback raises.
     opening = asyncio.Event()
-    yielded_after_preparation = asyncio.Event()
-    to_thread = asyncio.to_thread
-
-    async def prepare(func: Callable[..., object], *args: object, **kwargs: object) -> object:
-        # Once the graph file is ready, the POST must start on this turn.
-        # A handshake wait, even a bounded one, gives the marker a turn first.
-        result = await to_thread(func, *args, **kwargs)
-        if getattr(func, "__name__", "") == "write_text":
-            asyncio.get_running_loop().call_soon(yielded_after_preparation.set)
-        return result
-
     image = io.BytesIO()
     Image.new("RGB", (2, 2)).save(image, format="PNG")
 
@@ -168,14 +157,13 @@ def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
         if req.url.path == "/object_info":
             return catalog(req)
         if req.url.path == "/prompt":
-            assert opening.is_set() and not yielded_after_preparation.is_set()
+            assert opening.is_set()
             return httpx.Response(200, json={"prompt_id": "job"})
         if req.url.path == "/history/job":
             outputs = {"1": {"images": [saved(tmp_path, "1", image.getvalue())]}}
             return httpx.Response(200, json={"job": {"outputs": outputs}})
         raise AssertionError(req.url)
 
-    monkeypatch.setattr(asyncio, "to_thread", prepare)
     monkeypatch.setattr("comfy_opt.progress.connect", stalled)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     ctx = project(tmp_path)

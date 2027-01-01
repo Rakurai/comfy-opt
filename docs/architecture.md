@@ -20,7 +20,10 @@ its prompt and available layout, and retains the original by reference. Reopenin
 retained executable and controls, independent of later workspace edits.
 Review restores the parent’s SaveImage prefix in place of preview routing.
 Review flags changed loader filenames. Two distinct paths conflict when they
-claim the same logical binding, even when their bytes match.
+claim the same logical binding, even when their bytes match. Capture also
+blocks a missing file paired with a resolved file under one binding. A directory
+import checks the resolved workflow.json against the project or the explicitly
+selected external directory before reading it.
 
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
@@ -119,9 +122,12 @@ pixel-identical rendering.
 
 When every source is fixed, the adapter submits at most one draw. Increment
 uses the change's draw sequence across runs. Random draws can repeat a value.
-Cancel targets the assigned prompt. If cancellation cannot be confirmed, local
-collection stops and the external job may finish. Verified paths known during bounded settlement stay visible
-as unrecorded files. No scan discovers further late writes.
+Stop interrupts pending history and queue reads. Cancellation targets only
+the assigned prompt. If cancellation cannot be confirmed, the external job
+may finish. Local verification has a bounded grace period. Already verified
+paths stay visible as unrecorded files even if a sibling exceeds the limit.
+An outstanding decoder thread can finish later without publishing its result.
+No scan discovers further late writes.
 
 ## Live draw activity
 

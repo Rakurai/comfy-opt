@@ -9,12 +9,13 @@ from uuid import uuid4
 import httpx
 from jsonpointer import JsonPointer
 from loam.adapter import Basis, Companion, Context, Object, Prepared
+from loam.paths import project_path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from PIL import Image
 
-from comfy_opt.shared import IMAGE_LOADERS, SharedMedia
+from comfy_opt.shared import IMAGE_LOADERS, SharedMedia, frozen_loader_conflict
 from comfy_opt.sources import eligible_sources
 from comfy_opt.validate import links, object_info, resources
 
@@ -87,6 +88,7 @@ def discover(
     previous = {r["path"]: r for r in old.get("randomness", [])}
     sources: list[Object] = []
     images: dict[str, str] = {}
+    originals: dict[str, tuple[str, object, Path | None]] = {}
     for node_id, node in graph.items():
         if (
             not isinstance(node, dict)
@@ -107,21 +109,23 @@ def discover(
                 image = media.resolve(name) if isinstance(name, str) else None
             except ValueError:
                 image = None
+            previous_node, previous_name, previous_image = originals.setdefault(
+                binding, (node_id, name, image)
+            )
+            if previous_image != image or (image is None and previous_name != name):
+                raise SourceProblem(
+                    f"Loaders {previous_node} ({previous_name!r}) and {node_id} ({name!r}) "
+                    f"conflict on binding {binding!r}. Use one photo or separate bindings."
+                )
             if image is not None:
-                previous_image = result.inputs.get(binding)
-                if previous_image is not None and previous_image != image:
-                    raise SourceProblem(
-                        f"{kind} node {node_id} conflicts with another loader using "
-                        f"binding {binding!r}. Use one photo or separate bindings."
-                    )
                 if before.get("class_type") == kind and before["inputs"].get("image") != name:
                     result.warnings.append(
                         f"{kind} node {node_id} changed to {name!r}. Check input {binding!r}."
                     )
-                result.inputs[binding] = image
                 continue
             issue = f"Assign a file to input {binding!r} for {kind} node {node_id} ({name!r})."
             result.unresolved.append(dict(field=f"inputs.{binding}", message=issue))
+    result.inputs.update({key: path for key, (_, _, path) in originals.items() if path is not None})
     blockers: list[str] = []
     for path, value in eligible_sources(graph, blockers).items():
         node_id = JsonPointer(path).parts[0]
@@ -149,9 +153,11 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
     folder = ctx.write_paths[0]
     folder.mkdir(parents=True, exist_ok=True)
     layout = None
-    if source.is_dir():
-        source = source / "workflow.json"
     try:
+        if source.is_dir():
+            # The selected directory may also be an explicitly granted external source.
+            root = ctx.project_root if source.is_relative_to(ctx.project_root) else source
+            source = project_path(root, (source / "workflow.json").relative_to(root).as_posix())
         media = SharedMedia(ctx.project_root, ctx.settings)
         if source.suffix.lower() == ".png":
             media.loader(source)
@@ -216,13 +222,12 @@ async def editable_copy(
             media.bindings, graph, controls.get("images", {}), ctx.inputs
         )
         for node, filename in values.items():
-            path = JsonPointer.from_parts([node, "inputs", "image"])
-            if path.path in controls.get("frozen", []) and path.resolve(graph) != filename:
+            if path := frozen_loader_conflict(graph, controls, node, filename):
                 warnings.append(
-                    f"Frozen {path.path} differs from the bound filename. "
+                    f"Frozen {path} differs from the bound filename. "
                     "The copy uses the bound photo. Restore the frozen value to publish."
                 )
-            path.set(graph, filename, inplace=True)
+            graph[node]["inputs"]["image"] = filename
         defs = (await client.get("/object_info")).raise_for_status().json()
     nodes: dict[str, Object] = {}
     links: list[list[Any]] = []

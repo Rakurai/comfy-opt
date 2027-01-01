@@ -35,7 +35,17 @@ def run(
         given = Basis(parent, basis[1])
     stop = asyncio.Event()
     stop.set()
-    ctx = Context({}, [], [], {}, None, stop, source_kind=kind, requested_controls=requested or {})
+    ctx = Context(
+        {},
+        [],
+        [],
+        {},
+        None,
+        stop,
+        project_root=tmp_path,
+        source_kind=kind,
+        requested_controls=requested or {},
+    )
     result = asyncio.run(ComfyOpt().validate(ctx, candidate, given, controls))
     return [(d.category, d.message) for d in result.diagnostics if d.category == "candidate"]
 
@@ -124,6 +134,7 @@ def apply(
         {},
         None,
         asyncio.Event(),
+        project_root=tmp_path,
         requested_controls=requested or {},
         source_kind="instruction" if changes is not None else "edits",
         inputs=inputs or {},
@@ -293,10 +304,14 @@ def test_linked_unknown_seed_cannot_be_approved_with_empty_controls(tmp_path: Pa
     assert any("/2/inputs/seed" in text for _, text in run(tmp_path, unknown, {}))
 
 
-def test_explicit_missing_resource_is_a_dependency_but_a_guess_can_be_corrected() -> None:
+def test_explicit_missing_resource_is_a_dependency_but_a_guess_can_be_corrected(
+    tmp_path: Path,
+) -> None:
     from comfy_opt.validate import resources
 
-    ctx = Context({}, [], [], {}, None, asyncio.Event(), source_kind="instruction")
+    ctx = Context(
+        {}, [], [], {}, None, asyncio.Event(), project_root=tmp_path, source_kind="instruction"
+    )
     graph: dict[str, Any] = {
         "1": {
             "class_type": "CheckpointLoaderSimple",

@@ -17,7 +17,7 @@ from jsonpointer import EndOfList, JsonPointer, JsonPointerException
 from loam.adapter import Basis, Context, Object, Validation
 from loam.models import Diagnostic
 
-from comfy_opt.shared import IMAGE_LOADERS, SharedMedia
+from comfy_opt.shared import IMAGE_LOADERS, SharedMedia, frozen_loader_conflict
 from comfy_opt.sources import eligible_sources
 
 DEFAULT_URL = "http://127.0.0.1:8188"
@@ -997,10 +997,9 @@ def _controls(
             except ValueError as exc:
                 diags.append(_diag("dependency", str(exc), node=loader))
                 continue
-            ptr = JsonPointer.from_parts([loader, "inputs", "image"])
-            if ptr.path in controls.get("frozen", []) and ptr.resolve(graph) != value:
+            if path := frozen_loader_conflict(graph, controls, loader, value):
                 diags.append(
-                    _diag("candidate", f"Binding conflicts with frozen {ptr.path}", node=loader)
+                    _diag("candidate", f"Binding conflicts with frozen {path}", node=loader)
                 )
     for key, row in graph.items():
         if row["class_type"] in IMAGE_LOADERS and key not in images:

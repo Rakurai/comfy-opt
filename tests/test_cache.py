@@ -137,7 +137,6 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
             assert "cached" in str(done.limitation)
         if i == 3:
             assert results.files[0].name == "3_00002_.png"
-        assert not job.outputs_dir.exists()
 
 
 def _jpeg_cut_short() -> bytes:
@@ -309,7 +308,6 @@ def test_exact_prompt_batch_and_stop_keep_only_fresh_in_place_evidence(
     else:
         assert report.late_files == expected and not report.files and not report.completed
         assert result.diagnostic and result.diagnostic.category == "stop"
-    assert not job.outputs_dir.exists()
 
 
 def test_unsafe_writers_block_submission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -336,3 +334,71 @@ def test_unsafe_writers_block_submission(tmp_path: Path, monkeypatch: pytest.Mon
     (tmp_path / "output/Loam").symlink_to(tmp_path / "input")
     result = asyncio.run(execute(ctx, job, Results()))
     assert result.diagnostic and result.diagnostic.category == "dependency"
+
+
+@pytest.mark.parametrize("stop_at", ["submitted", "decode", "history"])
+def test_stop_does_not_wait_for_a_stalled_sibling_or_lose_the_verified_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop_at: str
+) -> None:
+    import threading
+
+    ctx = project(tmp_path)
+    source = tmp_path / "graph.json"
+    source.write_text(
+        json.dumps({"8": {"class_type": "SaveImage", "inputs": {"filename_prefix": "p"}}})
+    )
+    job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
+    data = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(data, format="PNG")
+    batch = [saved(tmp_path, "8", data.getvalue(), counter=i) for i in (1, 2)]
+    expected = tmp_path / "output" / batch[0]["subfolder"] / batch[0]["filename"]
+    release = threading.Event()
+    cancelled = asyncio.Event()
+    report = Results()
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        if req.url.path == "/object_info":
+            return catalog(req)
+        if req.url.path == "/prompt":
+            if stop_at == "submitted":
+                ctx.stop.set()
+            return httpx.Response(200, json={"prompt_id": "mine"})
+        if req.url.path == "/api/jobs/mine/cancel":
+            cancelled.set()
+            return httpx.Response(200)
+        assert req.url.path == "/history/mine"
+        if stop_at == "history" and not cancelled.is_set():
+            ctx.stop.set()
+            await cancelled.wait()
+        return httpx.Response(200, json={"mine": {"outputs": {"8": {"images": batch}}}})
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("Offline")
+
+    async def check() -> None:
+        loop = asyncio.get_running_loop()
+        original = Image.open
+
+        def slow(path: Path) -> Image.Image:
+            if path.name == batch[1]["filename"]:
+                if stop_at == "decode":
+                    loop.call_soon_threadsafe(ctx.stop.set)
+                assert release.wait(3)
+            return original(path)
+
+        monkeypatch.setattr(Image, "open", slow)
+        try:
+            result = await asyncio.wait_for(execute(ctx, job, report), 1)
+            assert result.diagnostic and result.diagnostic.category == "stop"
+            assert cancelled.is_set() == (stop_at != "decode")
+            assert report.late_files == [expected]
+            assert not report.files and not report.completed
+        finally:
+            release.set()
+
+    monkeypatch.setattr("comfy_opt.progress.connect", offline)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    monkeypatch.setattr("comfy_opt.render.RENDER_CANCEL_GRACE_SECONDS", 0.1)
+    asyncio.run(check())

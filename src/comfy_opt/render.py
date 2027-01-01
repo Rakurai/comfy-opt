@@ -7,14 +7,13 @@ targeted cancellation. Originals stay on the shared project filesystem.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import copy
 import hashlib
 import json
 import re
 import secrets
 import uuid
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +26,7 @@ from loam.models import Diagnostic
 from PIL import Image
 
 from .progress import DrawProgress, watch
-from .shared import IMAGE_LOADERS, SharedMedia
+from .shared import IMAGE_LOADERS, SharedMedia, frozen_loader_conflict
 from .validate import _is_graph, _is_link, object_info, writer_problem
 
 type Object = dict[str, Any]
@@ -281,22 +280,32 @@ async def _queue_state(run: RenderRun, pid: str) -> str | None:
     return None
 
 
-async def _sleep(stop: asyncio.Event, seconds: float) -> None:
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(stop.wait(), timeout=seconds)
+async def _until_stop[T](
+    ctx: Context, operation: Coroutine[Any, Any, T], *, grace: float = 0
+) -> T | None:
+    """Interrupt pending I/O on Stop or deadline. Only local verification gets grace."""
+    deadline = ctx.deadline
+    remaining = (deadline - datetime.now(deadline.tzinfo)).total_seconds() if deadline else None
+    work = asyncio.create_task(operation)
+    stop = asyncio.create_task(ctx.stop.wait())
+    try:
+        await asyncio.wait((work, stop), timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+        if not work.done() and grace:
+            await asyncio.wait((work,), timeout=grace)
+        return work.result() if work.done() else None
+    finally:
+        work.cancel()
+        stop.cancel()
+        await asyncio.gather(work, stop, return_exceptions=True)
 
 
-async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> tuple[str, Object | None]:
+async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> Object:
     missing = 0
     flag: bool | None = None
     while True:
-        if run.ctx.stop.is_set():
-            return "stop", None
-        if _expired(run.ctx.deadline):
-            return "limit", None
         entry = await _history(run, pid)
         if entry is not None and _finished(entry):
-            return "done", entry
+            return entry
         state = await _queue_state(run, pid)
         if state is None and entry is None:
             missing += 1
@@ -317,7 +326,7 @@ async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> tuple[str, 
             flag = waiting
             run.ctx.queued(waiting)
         await progress.queue(state)
-        await _sleep(run.ctx.stop, RENDER_POLL_SECONDS)
+        await asyncio.sleep(RENDER_POLL_SECONDS)
 
 
 async def _cancel(run: RenderRun, pid: str) -> bool:
@@ -408,10 +417,11 @@ def _result_path(run: RenderRun, node: str, item: Object) -> Path:
     return path
 
 
-def _image_type(path: Path) -> str:
+def _verified_output(run: RenderRun, node: str, item: Object) -> tuple[Path, str]:
+    path = _result_path(run, node, item)
     with Image.open(path) as image:
         image.load()
-        return image.get_format_mimetype() or "application/octet-stream"
+        return path, image.get_format_mimetype() or "application/octet-stream"
 
 
 @dataclass
@@ -422,8 +432,7 @@ class Collection:
     cached: bool = False
 
 
-async def _collect(run: RenderRun, draw: int, entry: Object) -> Collection:
-    result = Collection()
+async def _collect(run: RenderRun, draw: int, entry: Object, result: Collection) -> None:
     cached = _cached_nodes(entry)
     for node, item in _iter_outputs(entry):
         if item.get("type") in ("input", "temp"):
@@ -433,8 +442,7 @@ async def _collect(run: RenderRun, draw: int, entry: Object) -> Collection:
             result.cached = True
             continue
         try:
-            path = _result_path(run, node, item)
-            media = await asyncio.to_thread(_image_type, path)
+            path, media = await asyncio.to_thread(_verified_output, run, node, item)
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
             name = str(item["filename"])
             problem = str(exc) if isinstance(exc, ValueError) else "cannot decode image"
@@ -445,7 +453,6 @@ async def _collect(run: RenderRun, draw: int, entry: Object) -> Collection:
         run.seen.add(path)
         result.files[path] = media
         result.producers[path.relative_to(run.media.root).as_posix()] = node
-    return result
 
 
 async def _late(run: RenderRun, draw: int, files: Collection) -> None:
@@ -546,7 +553,9 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
             return pid
         await progress.accept(pid)
         try:
-            verdict, entry = await _wait(run, pid, progress)
+            entry = (
+                None if _halt_reason(run) else await _until_stop(run.ctx, _wait(run, pid, progress))
+            )
         except RenderBlocked as blocked:
             run.ctx.queued(False)
             await run.report.finished(draw, "failed", {"prompt_id": pid}, blocked.diagnostics)
@@ -554,10 +563,13 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
         run.ctx.queued(False)
 
     if entry is None:
-        return await _halt(run, draw, pid, verdict)
+        return await _halt(run, draw, pid)
     diagnostics = run.rejected + _runtime_diagnostics(entry)
     await progress.send("retrieving")
-    collected = await _collect(run, draw, entry)
+    collected = Collection()
+    await _until_stop(
+        run.ctx, _collect(run, draw, entry, collected), grace=RENDER_CANCEL_GRACE_SECONDS
+    )
     diagnostics.extend(collected.rejected)
     facts = {
         "prompt_id": pid,
@@ -581,18 +593,20 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
     return RenderDraw(outcome, outcome == "failed" and _blocks(diagnostics))
 
 
-async def _halt(run: RenderRun, draw: int, pid: str, verdict: str) -> RenderDraw:
-    category = "stop" if verdict == "stop" else "limit"
-    message = "Stop requested." if verdict == "stop" else "The deadline was reached."
+async def _halt(run: RenderRun, draw: int, pid: str) -> RenderDraw:
+    category = "stop" if run.ctx.stop.is_set() else "limit"
+    message = "Stop requested." if category == "stop" else "The deadline was reached."
+    collected = Collection()
     cancelled, active = False, True
     try:
         async with asyncio.timeout(RENDER_CANCEL_GRACE_SECONDS):
             cancelled = await _cancel(run, pid)
             entry, active = await _settle(run, pid)
             if entry is not None:
-                await _late(run, draw, await _collect(run, draw, entry))
+                await _collect(run, draw, entry, collected)
     except TimeoutError:
         run.notes.append(f"Draw {draw} exceeded the cancellation grace period.")
+    await _late(run, draw, collected)
     if active or not cancelled:
         run.notes.append(
             f"Draw {draw} (job {pid}) could not be confirmed cancelled; "
@@ -639,7 +653,14 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         )
     except ValueError as exc:
         return ExecutionResult(diagnostic=_diag("dependency", str(exc)))
-    info, reason = await object_info(base)
+    catalog = await _until_stop(ctx, object_info(base))
+    if catalog is None:
+        return ExecutionResult(
+            diagnostic=_diag(
+                "stop" if ctx.stop.is_set() else "limit", "Stopped checking installed writers."
+            )
+        )
+    info, reason = catalog
     if info is None:
         return ExecutionResult(
             diagnostic=_diag("infrastructure", f"Cannot check writers: {reason}")
@@ -657,13 +678,9 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         if kind in IMAGE_LOADERS:
             if node not in names:
                 return ExecutionResult(diagnostic=_diag("candidate", f"Bind {kind} node {node}."))
-            path = JsonPointer.from_parts([node, "inputs", "image"])
-            if (
-                path.path in assignment.controls.get("frozen", [])
-                and path.resolve(graph) != names[node]
-            ):
+            if path := frozen_loader_conflict(graph, assignment.controls, node, names[node]):
                 return ExecutionResult(
-                    diagnostic=_diag("candidate", f"Binding conflicts with frozen {path.path}.")
+                    diagnostic=_diag("candidate", f"Binding conflicts with frozen {path}.")
                 )
 
     controls, notes = _plan(assignment.controls)

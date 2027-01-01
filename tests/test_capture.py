@@ -228,3 +228,46 @@ def test_loader_boundary_rejects_ambiguous_paths_and_escaping_links(tmp_path: Pa
             media.resolve(value)
     with pytest.raises(ValueError):
         SharedMedia(tmp_path, ctx.settings | {"input_dir": str(tmp_path.parent)})
+
+
+@pytest.mark.parametrize("missing", ["1", "2"])
+def test_shared_binding_cannot_approve_a_substitute_for_a_missing_photo(
+    tmp_path: Path, missing: str
+) -> None:
+    ctx = project(tmp_path, tmp_path / "capture")
+    Image.new("RGB", (1, 1)).save(tmp_path / "input/valid.png")
+    graph: Object = {
+        n: {"class_type": "LoadImage", "inputs": {"image": "valid.png"}} for n in ("1", "2")
+    }
+    source = tmp_path / "graph.json"
+    source.write_text(json.dumps(graph))
+    basis = Basis(source, {"images": {"1": "front", "2": "front"}})
+    adapter = ComfyOpt()
+    valid = asyncio.run(adapter.prepare(ctx, source, basis))
+    assert valid.artifact and valid.inputs == {"front": tmp_path / "input/valid.png"}
+
+    graph[missing]["inputs"]["image"] = "missing.png"
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps(graph))
+    rejected = asyncio.run(adapter.prepare(project(tmp_path, tmp_path / "failed"), edited, basis))
+    assert rejected.artifact is None and "front" not in rejected.inputs
+    assert any(
+        "front" in item["message"] and "missing.png" in item["message"]
+        for item in rejected.unresolved
+    )
+
+
+def test_directory_capture_cannot_follow_workflow_out_of_the_project(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    folder = root / "saved"
+    folder.mkdir(parents=True)
+    external = tmp_path / "outside.json"
+    external.write_text(json.dumps({"1": {"class_type": "EmptyImage", "inputs": {}}}))
+    workflow = folder / "workflow.json"
+    workflow.symlink_to(external)
+    adapter = ComfyOpt()
+    denied = asyncio.run(adapter.prepare(project(root, root / "failed"), folder))
+    assert denied.artifact is None and denied.unresolved[0]["field"] == "source.path"
+    workflow.unlink()
+    workflow.write_bytes(external.read_bytes())
+    assert asyncio.run(adapter.prepare(project(root, root / "accepted"), folder)).artifact
