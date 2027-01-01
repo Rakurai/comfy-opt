@@ -10,7 +10,6 @@ from loam.adapter import AgentAssignment, Context, Evidence
 from loam.models import Method, Question, Subject
 from PIL import Image
 
-from comfy_opt import observe as observe_module
 from comfy_opt.adapter import ComfyOpt
 from comfy_opt.observe import observe
 
@@ -167,7 +166,7 @@ def test_decoding_is_off_the_loop_once_per_subject_and_stops_between_subjects(
     """A slow decode must not freeze the loop, repeat, or outlive a Stop request."""
     entered, release = threading.Event(), threading.Event()
     decoded: list[str] = []
-    real = observe_module._load
+    real = Image.open
 
     def slow(path: Path) -> Image.Image:
         decoded.append(path.name)
@@ -175,7 +174,7 @@ def test_decoding_is_off_the_loop_once_per_subject_and_stops_between_subjects(
         assert release.wait(2), "the decode blocked the event loop"
         return real(path)
 
-    monkeypatch.setattr(observe_module, "_load", slow)
+    monkeypatch.setattr(Image, "open", slow)
     first, second = _png(tmp_path / "a.png"), _png(tmp_path / "b.png")
     subjects = [Evidence(Subject(kind="output", id=f.stem), {}, [f]) for f in (first, second)]
     stop = asyncio.Event()
@@ -194,7 +193,7 @@ def test_decoding_is_off_the_loop_once_per_subject_and_stops_between_subjects(
 
     report = asyncio.run(scenario())
     assert decoded == ["a.png"]
-    assert list(report.results) == ["width", "height", "mean_luminance"]
+    assert set(report.results) == {"width", "height", "mean_luminance"}
 
 
 def test_movie_skips_still_measurement_and_judge_even_with_a_poster(tmp_path: Path) -> None:

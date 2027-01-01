@@ -105,6 +105,11 @@ Verify saved movies by decoding through the final frame. Two inspections
 can run concurrently. Each gets 15 seconds with cooperative cancellation.
 A group shares 30 seconds, 128 MiB and 1,800 frames at 1080p.
 
+Movie inspection distinguishes an unavailable original, busy decoder, missing
+decoder, cancellation, budget limits, unsupported input and corrupt media.
+Frame requests carry the same issue codes. Unexpected programming faults
+propagate to the caller.
+
 A missing saver or rejected file leaves verified siblings available as
 partial evidence. Sample facts include media details by project-relative
 path. Still measurements and image judging are unavailable for movie samples.

@@ -281,7 +281,10 @@ def test_inspection_uses_effective_files_and_choices(monkeypatch: pytest.MonkeyP
     assert any("a.png" in line and "image_composition" in line for line in lines)
     assert any("b.png" in line and "c.png" in line and "image_style" in line for line in lines)
     assert "unused" in result and "not bound" in result
-    assert "vision.pt' (listed)" in result and "plus.bin' (not listed)" in result
+    assert any(
+        "vision.pt" in line and "listed" in line and "not listed" not in line for line in lines
+    )
+    assert any("plus.bin" in line and "not listed" in line for line in lines)
     assert "other.bin" not in result
 
 
@@ -297,5 +300,5 @@ def test_inspection_keeps_unresolved_bindings_offline(monkeypatch: pytest.Monkey
         )
     )
     assert "portrait" in result and "not supplied" in result and "no consumers" in result
-    assert "a.pt' (unknown)" in result
+    assert any("a.pt" in line and "unknown" in line for line in result.splitlines())
     assert "a cat" not in result

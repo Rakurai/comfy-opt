@@ -131,12 +131,13 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
         (evidence,) = results.submissions
         assert json.loads((job.submitted_dir / evidence["file"]).read_text()) == requests[-1]
         assert requests[-1]["1"]["inputs"]["seed"] == 9007199254740993
-        assert len(results.files) == [2, 2, 0, 1][i]
+        fresh = {"2_00001_.png", "3_00001_.png"} if i < 2 else set()
+        if i == 3:
+            fresh.add("3_00002_.png")
+        assert {p.name for p in results.files} == fresh
         assert results.completed == ([] if i == 2 else ["completed"])
         if i >= 2:
             assert "cached" in str(done.limitation)
-        if i == 3:
-            assert results.files[0].name == "3_00002_.png"
 
 
 def _jpeg_cut_short() -> bytes:
@@ -229,7 +230,7 @@ def test_undecodable_outputs_are_rejected_by_name_and_valid_siblings_kept(
     results = _draw_with(tmp_path / "broken", monkeypatch, broken)
     assert not results.files
     assert results.completed == ["failed"]
-    assert len(results.diagnostics) == 2
+    assert {d.details["file"] for d in results.diagnostics} == {"2_00001_.png", "3_00001_.png"}
 
 
 @pytest.mark.parametrize("stop", ["before_history", "during_history", "no"])
@@ -304,7 +305,9 @@ def test_exact_prompt_batch_and_stop_keep_only_fresh_in_place_evidence(
         assert report.facts[0]["producers"] == {
             p.relative_to(tmp_path).as_posix(): "8" for p in expected
         }
-        assert len(report.diagnostics) == 6
+        assert {old["filename"], manual["filename"], "../bad.png"} <= {
+            d.details["file"] for d in report.diagnostics
+        }
     else:
         assert report.late_files == expected and not report.files and not report.completed
         assert result.diagnostic and result.diagnostic.category == "stop"
@@ -442,7 +445,6 @@ def test_waiting_for_prompt_respects_stop_and_queue_budget(
                 ctx.stop.set()
                 if scenario == "no_reply":
                     await cancelled.wait()
-                await asyncio.sleep(0)
             return httpx.Response(200, json={"prompt_id": "mine"})
         if route == "/api/jobs/mine/cancel":
             cancelled.set()

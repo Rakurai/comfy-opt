@@ -9,7 +9,13 @@ from jsonpointer import JsonPointer
 from loam.adapter import Object
 
 from comfy_opt.render import RENDER_RESOURCE_INPUTS
-from comfy_opt.shared import LOADER_WIDGETS, SAVER_KINDS, binding_map, check_declarations
+from comfy_opt.shared import (
+    LOADER_WIDGETS,
+    SAVER_KINDS,
+    binding_map,
+    check_declarations,
+    loads_media,
+)
 from comfy_opt.sources import _SEEDS, eligible_sources
 from comfy_opt.validate import (
     _MISSING,
@@ -20,7 +26,6 @@ from comfy_opt.validate import (
     _is_graph,
     _is_int,
     _is_link,
-    _loads_media,
     _pointer_list,
     _resolve,
     object_info,
@@ -53,7 +58,7 @@ async def inspect_workflow(
         except TimeoutError:
             pass
 
-    loaders: dict[str, list[str]] = {nid: [] for nid in graph if _loads_media(graph, nid)}
+    loaders: dict[str, list[str]] = {nid: [] for nid in graph if loads_media(graph, nid)}
     resources: list[str] = []
     conditioning: list[str] = []
     for nid, node in graph.items():
@@ -281,7 +286,7 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
         if (
             not isinstance(name, str)
             or not name
-            or not _loads_media(graph, node)
+            or not loads_media(graph, node)
             or graph[node]["inputs"][LOADER_WIDGETS[graph[node]["class_type"]]] != name
         ):
             raise _fail(f"loader {node} does not match the file submitted for the sample")

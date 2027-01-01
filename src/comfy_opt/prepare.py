@@ -17,6 +17,7 @@ from mcp.types import TextContent
 from PIL import Image
 
 from comfy_opt.shared import (
+    LOADER_KINDS,
     LOADER_WIDGETS,
     SAVER_KINDS,
     SharedMedia,
@@ -92,7 +93,8 @@ def _check_movie_conversion(layout: Object, graph: Object) -> None:
     """Require actual saved choices and links to survive native UI conversion."""
     for row in layout["nodes"]:
         kind = row.get("type")
-        if kind not in ("LoadVideo", "Video Slice", "SaveVideo"):
+        video_loader = LOADER_KINDS.get(kind) == "video"
+        if not video_loader and kind not in ("Video Slice", "SaveVideo"):
             continue
         node = str(row["id"])
         target = graph.get(node, {})
@@ -101,11 +103,11 @@ def _check_movie_conversion(layout: Object, graph: Object) -> None:
         message = f"Node {node} ({kind}) lost settings during conversion. Review the API graph."
         if target.get("class_type") != kind or not isinstance(widgets, list):
             raise SourceProblem(message)
-        if kind == "LoadVideo":
+        if video_loader:
             if not widgets or not isinstance(widgets[0], str):
                 raise SourceProblem(message)
             # Conversion can replace picker entries absent from a stale server list.
-            args["file"] = widgets[0]
+            args[LOADER_WIDGETS[kind]] = widgets[0]
         if kind == "Video Slice":
             for index, key in enumerate(("start_time", "duration", "strict_duration")):
                 if len(widgets) <= index or args.get(key) != widgets[index]:
@@ -124,7 +126,7 @@ def _check_movie_conversion(layout: Object, graph: Object) -> None:
                 if key in args and args[key] != val:
                     raise SourceProblem(message)
                 args[key] = val
-        if kind != "LoadVideo":
+        if not video_loader:
             links = [
                 link
                 for link in layout.get("links", [])

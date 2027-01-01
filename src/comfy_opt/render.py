@@ -30,6 +30,7 @@ from .progress import DrawProgress, watch
 from .shared import (
     LOADER_WIDGETS,
     SAVER_KINDS,
+    BindingProblem,
     SharedMedia,
     binding_map,
     frozen_loader_conflict,
@@ -752,8 +753,8 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         await _until_stop(
             ctx, verify_bindings(graph, assignment.controls, assignment.inputs, ctx.stop)
         )
-    except ValueError as exc:
-        return ExecutionResult(diagnostic=_diag("dependency", str(exc)))
+    except BindingProblem as exc:
+        return ExecutionResult(diagnostic=_diag(exc.category, str(exc), issue=exc.issue))
     if ctx.stop.is_set() or _expired(ctx.deadline):
         return ExecutionResult(
             diagnostic=_diag("stop" if ctx.stop.is_set() else "limit", "Stopped validating inputs.")

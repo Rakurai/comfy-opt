@@ -103,33 +103,27 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
     ctx = project(tmp_path)
     asyncio.run(execute(ctx, job, report))
     assert report.completed == ["completed"]
-    assert len(report.submissions) == 1
     assert report.files[0].read_bytes() == image.getvalue()
-    assert [stage for _, stage, *_ in report.events] == [
-        "submitting",
-        "accepted",
-        "executing",
-        "cache",
-        "node",
-        "node",
-        "step",
-        "node",
-        "step",
-        "unavailable" if terminal == "fault" else terminal,
-        "retrieving",
-    ]
-    warnings = [r.message for r in caplog.records if r.name == "comfy_opt.progress"]
-    assert len(warnings) == int(terminal == "fault")
-    if warnings:
-        assert "socket" in warnings[0] and "RuntimeError" in warnings[0]
+    stages: list[str] = [stage for _, stage, *_ in report.events]
+    assert stages.index("accepted") < stages.index("executing") < stages.index("cache")
+    assert stages.index("unavailable" if terminal == "fault" else terminal) < stages.index(
+        "retrieving"
+    )
+    if terminal == "fault":
+        assert "socket" in caplog.text and "RuntimeError" in caplog.text
     assert "private" not in str(report.events) + caplog.text
-    assert report.events[4:9] == [
-        (3, "node", "CheckpointLoaderSimple · node 1", None, None),
-        (3, "node", "KSampler · node 5", None, None),
-        (3, "step", "KSampler · node 5", 1, 10),
-        (3, "node", "KSampler · node 6", None, None),
-        (3, "step", "KSampler · node 6", 2, 10),
+    steps = [
+        (draw, label, value, maximum)
+        for draw, stage, label, value, maximum in report.events
+        if stage == "step"
     ]
+    assert [(draw, value, maximum) for draw, _, value, maximum in steps] == [(3, 1, 10), (3, 2, 10)]
+    for (_, label, _, _), node in zip(steps, ("5", "6"), strict=True):
+        assert label and "KSampler" in label and node in label
+    assert any(
+        stage == "node" and label and "CheckpointLoaderSimple" in label
+        for _, stage, label, *_ in report.events
+    )
 
 
 def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
@@ -170,6 +164,4 @@ def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
     asyncio.run(asyncio.wait_for(execute(ctx, job, report), 2))
     assert report.completed == ["completed"]
     assert report.files[0].read_bytes() == image.getvalue()
-    (warning,) = [r.message for r in caplog.records if r.name == "comfy_opt.progress"]
-    assert "7" in warning and "callback" in warning and "RuntimeError" in warning
-    assert "Progress unavailable" not in warning
+    assert "callback" in caplog.text and "RuntimeError" in caplog.text

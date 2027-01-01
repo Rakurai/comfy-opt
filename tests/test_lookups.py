@@ -100,10 +100,14 @@ def test_repeated_reads_share_one_restricted_upstream_and_see_updated_definition
     log = _log(upstream)
     starts = [row for row in log if "start" in row]
     assert len(starts) == 1
-    assert starts[0]["COMFYUI_MCP_TOOL_ALLOW"] == "create_workflow,list_local_models"
-    assert starts[0]["COMFYUI_MCP_TOOL_ACTION_ALLOW"] == (
-        "create_workflow:node_info,list_local_models:list"
-    )
+    assert set(str(starts[0]["COMFYUI_MCP_TOOL_ALLOW"]).split(",")) == {
+        "create_workflow",
+        "list_local_models",
+    }
+    assert set(str(starts[0]["COMFYUI_MCP_TOOL_ACTION_ALLOW"]).split(",")) == {
+        "create_workflow:node_info",
+        "list_local_models:list",
+    }
 
     pid = starts[0]["start"]
     assert isinstance(pid, int)
@@ -125,7 +129,7 @@ def test_empty_listing_does_not_suggest_unavailable_discovery(upstream: Path) ->
 
     text = asyncio.run(scenario())
 
-    assert text.startswith('No models in "loras"')
+    assert "loras" in text and "No models" in text
     assert "clip_vision" not in text and "NO model_type" not in text
     assert "node_info" in text
 

@@ -20,10 +20,12 @@ from loam.models import Diagnostic
 from comfy_opt.shared import (
     LOADER_WIDGETS,
     SAVER_KINDS,
+    BindingProblem,
     SharedMedia,
     binding_map,
     check_declarations,
     frozen_loader_conflict,
+    loads_media,
     media_controls,
     verify_bindings,
 )
@@ -303,11 +305,6 @@ def _patched(doc: Any, edits: list[Object]) -> tuple[Any, list[Diagnostic]]:
     return doc, []
 
 
-def _loads_media(graph: dict[str, Any], node: str) -> bool:
-    found = graph.get(node)
-    return found is not None and LOADER_WIDGETS.get(found["class_type"]) in found["inputs"]
-
-
 def _fit(doc: Any, controls: Object) -> list[Diagnostic]:
     """Exact edits keep the supplied controls as given, so they must still fit the result."""
     out = [_diag("candidate", f"{p['field']}: {p['message']}") for p in _controls_shape(controls)]
@@ -465,11 +462,11 @@ def _reconcile(
     images: dict[str, str] = {
         str(node): name
         for node, name in binding_map(controls).items()
-        if _loads_media(after, str(node))
+        if loads_media(after, str(node))
     }
     for node, name in changes.get("images", {}).items():
         node = str(node)
-        if not _loads_media(after, node):
+        if not loads_media(after, node):
             diags.append(
                 _diag(
                     "candidate",
@@ -1035,7 +1032,7 @@ def _controls(
         checked.append("media bindings")
         for loader, binding in sorted(images.items()):
             node = graph.get(str(loader))
-            if node is None or not _loads_media(graph, loader):
+            if node is None or not loads_media(graph, loader):
                 diags.append(
                     _diag(
                         "candidate",
@@ -1147,7 +1144,7 @@ async def validate(
     if "slots" in controls and not control_diags and not deferred and not ctx.stop.is_set():
         try:
             await verify_bindings(graph, controls, ctx.inputs, ctx.stop, full=False)
-        except ValueError as exc:
-            result.diagnostics.append(_diag("dependency", str(exc)))
+        except BindingProblem as exc:
+            result.diagnostics.append(_diag(exc.category, str(exc), issue=exc.issue))
     result.checked = _unique(result.checked)
     return result

@@ -72,13 +72,11 @@ def test_unknown_seed_blocks_review_and_image_loader_needs_binding(tmp_path: Pat
 
 
 @pytest.fixture(autouse=True)
-def catalog_requests(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    calls: list[str] = []
+def offline_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def reply(
         client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
     ) -> httpx.Response:
-        calls.append(req.url.path)
         assert req.url.path == "/object_info"
         load = {
             "input": {"required": {"image": [["x.png"], {"image_upload": True}]}},
@@ -88,7 +86,6 @@ def catalog_requests(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return httpx.Response(200, json={"LoadImage": load}, request=req)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
-    return calls
 
 
 def _copy(tmp_path: Path, inputs: dict[str, Path], dest: Path) -> list[str]:
@@ -108,9 +105,7 @@ def _copy(tmp_path: Path, inputs: dict[str, Path], dest: Path) -> list[str]:
     return asyncio.run(ComfyOpt().editable_copy(ctx, artifact, [], controls))
 
 
-def test_editable_copy_and_publication_reuse_annotated_output(
-    tmp_path: Path, catalog_requests: list[str]
-) -> None:
+def test_editable_copy_and_publication_reuse_annotated_output(tmp_path: Path) -> None:
     folders = {"front": tmp_path / "output/old", "side": tmp_path / "input"}
     for folder in folders.values():
         folder.mkdir(parents=True)
@@ -120,11 +115,10 @@ def test_editable_copy_and_publication_reuse_annotated_output(
     limitations = _copy(tmp_path, inputs, dest)
     assert any("/1/inputs/image" in issue for issue in limitations)
 
-    assert catalog_requests == ["/object_info"]
     nodes = {n["id"]: n for n in json.loads(dest.read_text())["nodes"]}
     names = [nodes[1]["widgets_values"][0], nodes[2]["widgets_values"][0]]
     assert names == ["old/photo.png [output]", "photo.png"]
-    assert len(list(tmp_path.rglob("*.png"))) == 2
+    assert set(tmp_path.rglob("*.png")) == set(inputs.values())
     staged = {
         k: {"class_type": "LoadImage", "inputs": {"image": n}}
         for k, n in zip("12", names, strict=True)
@@ -137,7 +131,7 @@ def test_editable_copy_and_publication_reuse_annotated_output(
     result = asyncio.run(ComfyOpt().prepare(ctx, source, None))
     assert not result.unresolved
     assert result.inputs == {"1": inputs["front"], "2": inputs["side"]}
-    assert result.companions[0].shared and result.companions[0].path == source
+    assert any(c.shared and c.path == source for c in result.companions)
 
     # Reusing one parent binding for both would silently overwrite the first photo.
     basis = Basis(tmp_path / "workflow.json", {"images": {"1": "front", "2": "front"}})

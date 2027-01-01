@@ -6,13 +6,17 @@ from pathlib import Path
 from typing import Literal
 
 from jsonpointer import JsonPointer
-from loam.adapter import Bindings, MediaSaver, MediaSlot, Object
+from loam.adapter import Bindings, MediaIssue, MediaSaver, MediaSlot, Object
 from pydantic import TypeAdapter
 
-IMAGE_LOADERS = frozenset({"LoadImage", "LoadImageMask", "LoadImageOutput"})
-
-
-LOADER_WIDGETS = {**dict.fromkeys(IMAGE_LOADERS, "image"), "LoadVideo": "file"}
+LOADER_KINDS: dict[str, Literal["image", "video"]] = {
+    "LoadImage": "image",
+    "LoadImageMask": "image",
+    "LoadImageOutput": "image",
+    "LoadVideo": "video",
+}
+_WIDGETS = {"image": "image", "video": "file"}
+LOADER_WIDGETS = {node: _WIDGETS[kind] for node, kind in LOADER_KINDS.items()}
 SAVER_KINDS: dict[str, Literal["image", "video"]] = {"SaveImage": "image", "SaveVideo": "video"}
 _SLOTS = TypeAdapter(list[MediaSlot])
 _SAVERS = TypeAdapter(list[MediaSaver])
@@ -41,7 +45,7 @@ def binding_map(controls: Object) -> dict[str, str]:
         raise ValueError("Each loader and saver needs a distinct node ID.")
     kinds: dict[str, str] = {}
     for slot in slots:
-        if not slot.binding or slot.widget != ("file" if slot.kind == "video" else "image"):
+        if not slot.binding or slot.widget != _WIDGETS[slot.kind]:
             raise ValueError(f"Check the binding and widget for node {slot.node}.")
         if kinds.setdefault(slot.binding, slot.kind) != slot.kind:
             raise ValueError(f"Binding {slot.binding!r} cannot supply two different media kinds.")
@@ -49,7 +53,10 @@ def binding_map(controls: Object) -> dict[str, str]:
 
 
 def media_controls(graph: Object, bindings: dict[str, str]) -> Object:
-    if not any(n["class_type"] in {"LoadVideo", "SaveVideo"} for n in graph.values()):
+    if not any(
+        LOADER_KINDS.get(n["class_type"]) == "video" or SAVER_KINDS.get(n["class_type"]) == "video"
+        for n in graph.values()
+    ):
         return {"images": bindings}
     slots: list[MediaSlot] = []
     savers: list[MediaSaver] = []
@@ -62,7 +69,7 @@ def media_controls(graph: Object, bindings: dict[str, str]) -> Object:
                 MediaSlot(
                     node,
                     LOADER_WIDGETS[kind],
-                    "video" if kind == "LoadVideo" else "image",
+                    LOADER_KINDS[kind],
                     bindings[node],
                 )
             )
@@ -87,17 +94,45 @@ def check_declarations(graph: Object, controls: Object) -> None:
             )
 
 
+def loads_media(graph: Object, node: str) -> bool:
+    found = graph.get(node)
+    return found is not None and LOADER_WIDGETS.get(found["class_type"]) in found["inputs"]
+
+
+class BindingProblem(ValueError):
+    """A known failure to verify the supplied original or a required decoder."""
+
+    def __init__(self, issue: MediaIssue, message: str):
+        self.issue = issue
+        super().__init__(message)
+
+    @property
+    def category(self) -> str:
+        if self.issue == "cancelled":
+            return "stop"
+        if self.issue in ("decoder", "unavailable"):
+            return "dependency"
+        if self.issue == "busy":
+            return "infrastructure"
+        if self.issue == "limit":
+            return "limit"
+        return "candidate"
+
+
 async def verify_bindings(
     graph: Object, controls: Object, inputs: Bindings, stop: asyncio.Event, *, full: bool = True
 ) -> None:
     from .movies import DecodeBudget, decoder, inspect_media, validate_movie
 
-    check_declarations(graph, controls)
+    try:
+        check_declarations(graph, controls)
+    except ValueError as exc:
+        raise BindingProblem("unsupported", str(exc)) from exc
     if any(s["kind"] == "video" for s in controls.get("savers", [])):
         try:
             await asyncio.to_thread(decoder)
         except ImportError as exc:
-            raise ValueError(str(exc)) from exc
+            raise BindingProblem("decoder", str(exc)) from exc
     checked: set[str] = set()
     budget = DecodeBudget()
     for node, binding in binding_map(controls).items():
@@ -108,17 +143,20 @@ async def verify_bindings(
         if "slots" not in controls and isinstance(path, list) and path:
             path = path[0]
         if not isinstance(path, Path):
-            raise ValueError(f"inputs.{binding}: assign one shared original.")
-        if graph[node]["class_type"] == "LoadVideo":
-            facts = await validate_movie(path, stop, budget) if full else await inspect_media(path)
-            if facts.kind != "video" or facts.issue or facts.has_audio:
-                raise ValueError(
-                    f"inputs.{binding}: {facts.reason or 'Expected a silent H.264 MP4.'}"
-                )
-        else:
-            facts = await inspect_media(path)
-            if facts.kind != "image" or facts.issue:
-                raise ValueError(f"inputs.{binding}: expected an image.")
+            raise BindingProblem("unsupported", f"inputs.{binding}: assign one shared original.")
+        expected = LOADER_KINDS.get(graph[node]["class_type"])
+        if not expected:
+            raise BindingProblem("unsupported", f"Expected a media loader at node {node}.")
+        facts = (
+            await validate_movie(path, stop, budget)
+            if expected == "video" and full
+            else await inspect_media(path)
+        )
+        if facts.issue or facts.kind != expected or facts.has_audio:
+            hint = "Expected a silent H.264 MP4." if expected == "video" else "Expected an image."
+            raise BindingProblem(
+                facts.issue or "unsupported", f"inputs.{binding}: {facts.reason or hint}"
+            )
 
 
 def frozen_loader_conflict(graph: Object, controls: Object, node: str, filename: str) -> str | None:

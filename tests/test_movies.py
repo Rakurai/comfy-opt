@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from loam.adapter import Assignment, Basis, Object
+from loam.adapter import Assignment, Basis, MediaFrameError, Object
 from PIL import Image
 
 from comfy_opt.adapter import ComfyOpt
@@ -50,11 +50,12 @@ def test_probe_seek_and_validate_use_content_and_presented_time(tmp_path: Path) 
     with Image.open(io.BytesIO(result.content)) as sample:
         pixel = sample.getpixel((10, 10))
         assert isinstance(pixel, tuple) and abs(pixel[0] - 120) < 7
-    with pytest.raises(ValueError):
+    with pytest.raises(MediaFrameError) as error:
         asyncio.run(media_frame(path, 2))
+    assert error.value.issue == "unsupported"
     stop = asyncio.Event()
     stop.set()
-    assert asyncio.run(validate_movie(path, stop)).issue == "limit"
+    assert asyncio.run(validate_movie(path, stop)).issue == "cancelled"
     path.write_bytes(path.read_bytes()[:-60])
     assert asyncio.run(validate_movie(path, asyncio.Event())).issue == "corrupt"
     other = _movie(tmp_path / "other.mp4", "mpeg4")
@@ -273,7 +274,10 @@ def test_only_managed_originals_satisfy_savers(
     assert report.completed == (
         [] if scenario == "cached" else ["completed" if scenario == "mixed" else "failed"]
     )
-    assert len(report.files) == {"mixed": 3, "poster": 0, "cached": 0}.get(scenario, 2)
+    expected = [] if scenario in ("poster", "cached") else ["4_00001_.png", "4_00002_.png"]
+    if scenario == "mixed":
+        expected.append("3_00001_.mp4")
+    assert sorted(path.name for path in report.files) == sorted(expected)
     if scenario == "mixed":
         assert report.facts[0]["media"]["output/Loam/managed/scope/3_00001_.mp4"]["codec"] == "h264"
     elif scenario != "cached":
@@ -323,6 +327,10 @@ def test_generated_frames_still_require_a_movie_decoder_before_submission(
     report = Results()
     result = asyncio.run(ComfyOpt().execute(project(tmp_path), job, report))
     assert not report.submissions and result.diagnostic and "PyAV" in result.diagnostic.message
+    assert (
+        result.diagnostic.category == "dependency"
+        and result.diagnostic.details["issue"] == "decoder"
+    )
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -334,3 +342,27 @@ def test_movie_requires_saved_workflow_even_when_disguised(tmp_path: Path, direc
     ctx = project(tmp_path, tmp_path / "capture")
     review = asyncio.run(ComfyOpt().prepare(ctx, source if directory else clip))
     assert not review.artifact and "saved workflow" in review.unresolved[0]["message"]
+
+
+def test_original_unavailable_and_decoder_faults_are_not_corruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = tmp_path / "gone.mp4"
+    assert asyncio.run(inspect_media(clip)).issue == "unavailable"
+    av = pytest.importorskip("av")
+    _movie(clip)
+
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise av.error.DecoderNotFoundError(1, "private filename")
+
+    monkeypatch.setattr(av, "open", unavailable)
+    with pytest.raises(MediaFrameError) as failure:
+        asyncio.run(media_frame(clip, 0))
+    assert failure.value.issue == "decoder" and "private" not in str(failure.value)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise TypeError("decoder integration bug")
+
+    monkeypatch.setattr(av, "open", broken)
+    with pytest.raises(TypeError):
+        asyncio.run(inspect_media(clip))

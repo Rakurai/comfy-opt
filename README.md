@@ -34,8 +34,8 @@ uv sync
 
 `make setup` runs the same sync and also points git hooks at `.githooks`.
 
-For [native movie support](docs/architecture.md#movies), use `uv sync --extra video`
-and install `comfy-opt[video]` in the environment running Loam. Still workflows
+Development dependencies include PyAV for type checking and movie tests.
+For [native movie support](docs/architecture.md#movies), install `comfy-opt[video]` in the environment running Loam. Still workflows
 remain available without PyAV. Movie workflows require compatible native
 ComfyUI nodes and an H.264 decoder.
 

@@ -107,6 +107,10 @@ def test_composite_example_keeps_opaque_pixels_and_replaces_transparency() -> No
     (plugin,) = [row["skill"] for row in ComfyOpt().equipment({}) if "skill" in row]
     skill = (Path(plugin) / "skills" / "image-inputs" / "SKILL.md").read_text()
     node = json.loads(skill.split("```json")[1].split("```")[0])
+    assert node["class_type"] == "ImageCompositeMasked"
+    inputs = node["inputs"]
+    assert (inputs["x"], inputs["y"]) == (0, 0)
+    assert inputs["resize_source"] is False
     # LoadImage returns inverse alpha. Pixel zero is opaque.
     outputs = {("12", 0): bytes([10, 20]), ("12", 1): bytes([0, 255]), ("9", 0): bytes([80, 90])}
 

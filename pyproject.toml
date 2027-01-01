@@ -25,6 +25,7 @@ loam = { path = "../loam", editable = true }
 
 [dependency-groups]
 dev = [
+    "av>=19.2,<20",
     "pytest>=8.0",
     "ruff>=0.4",
     "mypy>=1.10",

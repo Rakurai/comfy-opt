@@ -1,20 +1,37 @@
 """Bounded, read-only inspection of authorized originals."""
 
+from __future__ import annotations
+
 import asyncio
-import importlib
 import io
 import math
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
-from loam.adapter import MediaFacts, MediaFrame
+from loam.adapter import MediaFacts, MediaFrame, MediaFrameError
 from PIL import Image
+
+if TYPE_CHECKING:
+    from av import VideoFrame
 
 _CAPACITY = threading.BoundedSemaphore(2)
 _MAX_BYTES = 64 * 1024 * 1024
+
+
+class InvalidMovie(ValueError):
+    """The original lacks a usable frame or timing."""
+
+
+class InspectionCancelled(Exception):
+    """The caller stopped this inspection."""
+
+
+class DecodeLimit(Exception):
+    """The original or group exceeds the allowed work."""
 
 
 @dataclass
@@ -34,22 +51,27 @@ class DecodeBudget:
             min(self.remaining_bytes, self.remaining_frames, self.remaining_pixels) < 0
             or time.monotonic() > self.deadline
         ):
-            raise TimeoutError("Movie group exceeds its decode budget.")
+            raise DecodeLimit("Movie group exceeds its decode budget.")
 
 
-def decoder() -> Any:
+def decoder() -> None:
     """Require a local H.264 decoder, even when no movie input is bound."""
     try:
-        av = importlib.import_module("av")
-        av.Codec("h264", "r")
-        return av
-    except (ImportError, OSError, ValueError) as exc:
+        import av
+
+        try:
+            av.Codec("h264", "r")
+        except (av.codec.codec.UnknownCodecError, av.error.FFmpegError) as exc:
+            raise ImportError from exc
+    except (ImportError, OSError) as exc:
         raise ImportError(
             "PyAV with H.264 decoding is unavailable. Install comfy-opt[video]."
         ) from exc
 
 
-def _sample(frame: Any, origin: int, base: float, time_base: str) -> MediaFrame:
+def _sample(frame: VideoFrame, origin: int, base: float, time_base: str) -> MediaFrame:
+    if frame.pts is None:
+        raise InvalidMovie("Missing presentation timestamp.")
     image = frame.to_image()
     image.thumbnail((1024, 1024))
     data = io.BytesIO()
@@ -71,10 +93,13 @@ def _read(
     facts = MediaFacts("unknown", "application/octet-stream")
 
     def check() -> None:
-        if cancel.is_set() or (stop and stop.is_set()) or time.monotonic() >= deadline:
-            raise TimeoutError("Movie inspection stopped or exceeded its budget.")
+        if cancel.is_set() or (stop and stop.is_set()):
+            raise InspectionCancelled
+        if time.monotonic() >= deadline:
+            raise DecodeLimit("Movie inspection exceeded its budget.")
 
     try:
+        check()
         with path.open("rb") as source:
             header = source.read(32)
             mp4 = header[4:8] == b"ftyp" and header[8:12] not in (
@@ -100,112 +125,128 @@ def _read(
             size = path.stat().st_size
             budget.charge(size=size)
             if size > _MAX_BYTES:
-                raise TimeoutError("Movie exceeds 64 MiB.")
+                raise DecodeLimit("Movie exceeds 64 MiB.")
             if header[8:12] == b"qt  ":
                 return replace(facts, issue="unsupported", reason="Unsupported container.")
-            try:
-                av = decoder()
-            except ImportError as exc:
-                return replace(facts, issue="decoder", reason=str(exc))
-            source.seek(0)
-            with av.open(
-                source, mode="r", format="mov", options={"enable_drefs": "0"}
-            ) as container:
-                streams = [
-                    s
-                    for s in container.streams.video
-                    if not s.disposition & av.stream.Disposition.attached_pic
-                ]
-                if len(streams) != 1:
-                    return replace(
-                        facts,
-                        kind="unknown",
-                        issue="unsupported",
-                        reason="Expected one video stream excluding cover art.",
-                    )
-                stream = streams[0]
-                base = float(stream.time_base)
-                origin = stream.start_time or 0
-                duration = (stream.duration or 0) * base
-                rate = float(stream.average_rate or 0)
-                width, height = stream.codec_context.width, stream.codec_context.height
-                facts = replace(
-                    facts,
-                    width=width,
-                    height=height,
-                    duration_seconds=duration,
-                    codec=stream.codec_context.name,
-                    has_audio=bool(container.streams.audio),
-                )
-                if facts.codec != "h264":
-                    return replace(facts, issue="unsupported", reason="Expected H.264 video.")
-                if min(width, height, duration, rate) <= 0:
-                    raise ValueError("Missing movie timing or dimensions.")
-                if (
-                    max(width, height) > 1920
-                    or min(width, height) > 1080
-                    or rate > 30
-                    or duration > 30
-                    or stream.frames > 900
-                ):
-                    raise TimeoutError("Movie exceeds 30 seconds, 1080p or 30 fps.")
-                if full and facts.has_audio:
-                    return replace(
-                        facts,
-                        issue="unsupported",
-                        reason="Soundtrack preservation is not supported.",
-                    )
-                if requested is None and not full:
-                    return facts
-                if requested is not None:
-                    if not 0 <= requested < duration:
-                        raise ValueError("Requested time is outside the clip.")
-                    container.seek(
-                        origin + math.floor(requested / base), stream=stream, backward=True
-                    )
-                stream.codec_context.options = {"err_detect": "explode"}
-                stream.codec_context.thread_count = 1
-                previous = None
-                count = 0
-                check()
-                for frame in container.decode(stream):
-                    budget.charge(pixels=frame.width * frame.height)
-                    check()
-                    count += 1
-                    if count > 900 or (frame.width, frame.height) != (width, height):
-                        raise TimeoutError("Movie exceeds the frame or pixel budget.")
-                    if (
-                        frame.is_corrupt
-                        or frame.pts is None
-                        or (previous is not None and frame.pts <= previous.pts)
-                    ):
-                        raise ValueError("Corrupt frame or invalid timestamp.")
-                    actual = (frame.pts - origin) * base
-                    if requested is not None and actual > requested + 1e-9:
-                        if previous is None:
-                            raise ValueError("Cannot identify the requested frame.")
-                        return _sample(previous, origin, base, str(stream.time_base))
-                    if full and abs(actual - (count - 1) / rate) > base + 1e-6:
-                        return replace(
-                            facts, issue="unsupported", reason="Expected constant frame rate."
-                        )
-                    previous = frame
-                if (
-                    previous is None
-                    or abs((previous.pts - origin) * base + 1 / rate - duration) > base + 1e-6
-                ):
-                    raise ValueError("Incomplete movie or inconsistent duration.")
-                if requested is not None:
-                    return _sample(previous, origin, base, str(stream.time_base))
-                if stream.frames and count != stream.frames:
-                    raise ValueError("Incomplete movie.")
-                return facts
-    except TimeoutError as exc:
+            return _movie(source, requested, full, budget, check)
+    except DecodeLimit as exc:
         return replace(facts, issue="limit", reason=str(exc))
-    except (OSError, ValueError, RuntimeError, OverflowError, TypeError) as exc:
-        return replace(
-            facts, issue="corrupt", reason=f"Movie unreadable or incomplete ({type(exc).__name__})."
-        )
+    except InspectionCancelled:
+        return replace(facts, issue="cancelled", reason="Inspection cancelled.")
+    except OSError:
+        return replace(facts, issue="unavailable", reason="Original unavailable.")
+
+
+def _movie(
+    source: io.BufferedReader,
+    requested: float | None,
+    full: bool,
+    budget: DecodeBudget,
+    check: Callable[[], None],
+) -> MediaFacts | MediaFrame:
+    facts = MediaFacts("video", "video/mp4")
+    try:
+        decoder()
+        import av
+    except ImportError as exc:
+        return replace(facts, issue="decoder", reason=str(exc))
+    source.seek(0)
+    try:
+        with av.open(source, mode="r", format="mov", options={"enable_drefs": "0"}) as container:
+            streams = [
+                s
+                for s in container.streams.video
+                if not s.disposition & av.stream.Disposition.attached_pic
+            ]
+            if len(streams) != 1:
+                return replace(
+                    facts,
+                    kind="unknown",
+                    issue="unsupported",
+                    reason="Expected one video stream excluding cover art.",
+                )
+            stream = streams[0]
+            if not stream.time_base:
+                raise InvalidMovie("Missing movie time base.")
+            base = float(stream.time_base)
+            origin = stream.start_time or 0
+            duration = (stream.duration or 0) * base
+            rate = float(stream.average_rate or 0)
+            width, height = stream.codec_context.width, stream.codec_context.height
+            facts = replace(
+                facts,
+                width=width,
+                height=height,
+                duration_seconds=duration,
+                codec=stream.codec_context.name,
+                has_audio=bool(container.streams.audio),
+            )
+            if facts.codec != "h264":
+                return replace(facts, issue="unsupported", reason="Expected H.264 video.")
+            if min(width, height, duration, rate) <= 0:
+                raise InvalidMovie("Missing movie timing or dimensions.")
+            if (
+                max(width, height) > 1920
+                or min(width, height) > 1080
+                or rate > 30
+                or duration > 30
+                or stream.frames > 900
+            ):
+                raise DecodeLimit("Movie exceeds 30 seconds, 1080p or 30 fps.")
+            if full and facts.has_audio:
+                return replace(
+                    facts,
+                    issue="unsupported",
+                    reason="Soundtrack preservation is not supported.",
+                )
+            if requested is None and not full:
+                return facts
+            if requested is not None:
+                if not 0 <= requested < duration:
+                    return replace(
+                        facts,
+                        issue="unsupported",
+                        reason="Requested time is outside the clip.",
+                    )
+                container.seek(origin + math.floor(requested / base), stream=stream, backward=True)
+            stream.codec_context.options = {"err_detect": "explode"}
+            stream.codec_context.thread_count = 1
+            previous = None
+            previous_time = -math.inf
+            count = 0
+            check()
+            for frame in container.decode(stream):
+                budget.charge(pixels=frame.width * frame.height)
+                check()
+                count += 1
+                if count > 900 or (frame.width, frame.height) != (width, height):
+                    raise DecodeLimit("Movie exceeds the frame or pixel budget.")
+                if frame.is_corrupt or frame.pts is None:
+                    raise InvalidMovie("Corrupt frame or invalid timestamp.")
+                actual = (frame.pts - origin) * base
+                if actual <= previous_time:
+                    raise InvalidMovie("Non-increasing timestamp.")
+                if requested is not None and actual > requested + 1e-9:
+                    if previous is None:
+                        raise InvalidMovie("Cannot identify the requested frame.")
+                    return _sample(previous, origin, base, str(stream.time_base))
+                if full and abs(actual - (count - 1) / rate) > base + 1e-6:
+                    return replace(
+                        facts, issue="unsupported", reason="Expected constant frame rate."
+                    )
+                previous_time = actual
+                previous = frame
+            if previous is None or abs(previous_time + 1 / rate - duration) > base + 1e-6:
+                raise InvalidMovie("Incomplete movie or inconsistent duration.")
+            if requested is not None:
+                return _sample(previous, origin, base, str(stream.time_base))
+            if stream.frames and count != stream.frames:
+                raise InvalidMovie("Incomplete movie.")
+            return facts
+    except (av.error.InvalidDataError, av.error.EOFError, InvalidMovie):
+        return replace(facts, issue="corrupt", reason="Movie unreadable or incomplete.")
+    except av.error.FFmpegError:
+        return replace(facts, issue="decoder", reason="The decoder could not process the movie.")
 
 
 async def _inspect(
@@ -218,9 +259,16 @@ async def _inspect(
     cancel = threading.Event()
 
     def run() -> MediaFacts | MediaFrame:
+        if stop and stop.is_set():
+            return MediaFacts(
+                "unknown",
+                "application/octet-stream",
+                issue="cancelled",
+                reason="Inspection cancelled.",
+            )
         if not _CAPACITY.acquire(timeout=2):
             return MediaFacts(
-                "unknown", "application/octet-stream", issue="limit", reason="Decoder busy."
+                "unknown", "application/octet-stream", issue="busy", reason="Decoder busy."
             )
         try:
             return _read(path, requested, full, stop, cancel, budget or DecodeBudget())
@@ -248,9 +296,9 @@ async def validate_movie(
 
 
 async def media_frame(path: Path, time_seconds: float) -> MediaFrame:
-    if not math.isfinite(time_seconds) or time_seconds < 0:
-        raise ValueError("Expected a finite non-negative clip time.")
+    if isinstance(time_seconds, bool) or not math.isfinite(time_seconds) or time_seconds < 0:
+        raise MediaFrameError("unsupported", "Expected a finite non-negative clip time.")
     result = await _inspect(path, time_seconds)
     if isinstance(result, MediaFacts):
-        raise ValueError(result.reason or "Expected a movie.")
+        raise MediaFrameError(result.issue or "unsupported", result.reason or "Expected a movie.")
     return result
