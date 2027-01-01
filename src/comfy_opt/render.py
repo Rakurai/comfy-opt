@@ -1,7 +1,7 @@
 """Native ComfyUI execution of one Loam run (adapter call ``execute``).
 
-One queued prompt is one draw. Submission, tracking, file retrieval and
-targeted cancellation use ComfyUI's own HTTP API only.
+One queued prompt is one draw. ComfyUI handles submission, tracking and
+targeted cancellation. Originals stay on the shared project filesystem.
 """
 
 from __future__ import annotations
@@ -10,9 +10,8 @@ import asyncio
 import contextlib
 import copy
 import hashlib
-import io
 import json
-import mimetypes
+import re
 import secrets
 import uuid
 from collections.abc import Iterator
@@ -23,12 +22,13 @@ from typing import Any
 
 import httpx
 from jsonpointer import JsonPointer
-from loam.adapter import Assignment, Bindings, Context, ExecuteReport, ExecutionResult
+from loam.adapter import Assignment, Context, ExecuteReport, ExecutionResult
 from loam.models import Diagnostic
 from PIL import Image
 
 from .progress import DrawProgress, watch
-from .validate import _is_link
+from .shared import IMAGE_LOADERS, SharedMedia
+from .validate import _is_graph, _is_link, object_info, writer_problem
 
 type Object = dict[str, Any]
 
@@ -75,8 +75,10 @@ class RenderRun:
     client: httpx.AsyncClient
     graph: Object
     controls: list[RenderControl]
+    media: SharedMedia
+    seen: set[Path]
+    names: dict[str, str]
     client_id: str = field(default_factory=lambda: uuid.uuid4().hex)
-    restored: dict[str, str] | None = None
     rejected: list[Diagnostic] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -334,8 +336,6 @@ async def _cancel(run: RenderRun, pid: str) -> bool:
 
 async def _settle(run: RenderRun, pid: str) -> tuple[Object | None, bool]:
     """After cancellation: return a finished history entry and whether the job is still live."""
-    loop = asyncio.get_running_loop()
-    end = loop.time() + RENDER_CANCEL_GRACE_SECONDS
     while True:
         try:
             entry = await _history(run, pid)
@@ -344,8 +344,6 @@ async def _settle(run: RenderRun, pid: str) -> tuple[Object | None, bool]:
             if await _queue_state(run, pid) is None:
                 return None, False
         except RenderBlocked:
-            return None, True
-        if loop.time() >= end:
             return None, True
         await asyncio.sleep(0.5)
 
@@ -385,151 +383,76 @@ def _cached_nodes(entry: Object) -> set[str]:
     return cached
 
 
-def _is_cached_repeat(entry: Object) -> bool:
+def _prefix(scope: str, node: str) -> str:
+    token = (
+        node if re.fullmatch(r"[0-9]+", node) else "n" + hashlib.sha256(node.encode()).hexdigest()
+    )
+    return f"Loam/managed/{scope}/{token}"
+
+
+def _result_path(run: RenderRun, node: str, item: Object) -> Path:
+    if run.graph.get(node, {}).get("class_type") != "SaveImage":
+        raise ValueError("Unexpected producer")
+    prefix = Path(_prefix(run.assignment.output_scope, node))
+    name = item["filename"]
+    if (
+        item.get("type") != "output"
+        or item.get("subfolder") != prefix.parent.as_posix()
+        or not isinstance(name, str)
+        or not re.fullmatch(rf"{prefix.name}_[0-9]{{5,}}_\.png", name)
+    ):
+        raise ValueError("Wrong file type, scope or saver name")
+    path = run.media.resolve(f"{prefix.parent}/{name} [output]")
+    if path in run.seen:
+        raise ValueError("Previously reported output")
+    return path
+
+
+def _image_type(path: Path) -> str:
+    with Image.open(path) as image:
+        image.load()
+        return image.get_format_mimetype() or "application/octet-stream"
+
+
+@dataclass
+class Collection:
+    files: dict[Path, str] = field(default_factory=dict)
+    producers: dict[str, str] = field(default_factory=dict)
+    rejected: list[Diagnostic] = field(default_factory=list)
+    cached: bool = False
+
+
+async def _collect(run: RenderRun, draw: int, entry: Object) -> Collection:
+    result = Collection()
     cached = _cached_nodes(entry)
-    produced = {node for node, item in _iter_outputs(entry) if item.get("type") == "output"}
-    return bool(produced) and produced <= cached
-
-
-def _image_type(data: bytes) -> str | None:
-    """Identify a usable image by its decoded contents, regardless of filename."""
-    try:
-        with Image.open(io.BytesIO(data)) as image:
-            image.load()
-            return image.get_format_mimetype() or "application/octet-stream"
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
-        return None
-
-
-async def _fetch(
-    run: RenderRun, draw: int, entry: Object, prefix: str = ""
-) -> tuple[list[tuple[Path, str]], list[Diagnostic]]:
-    files: list[tuple[Path, str]] = []
-    rejected: list[Diagnostic] = []
-    run.assignment.outputs_dir.mkdir(parents=True, exist_ok=True)
-    cached = _cached_nodes(entry)
-    for index, (node, item) in enumerate(_iter_outputs(entry)):
-        if node in cached:
+    for node, item in _iter_outputs(entry):
+        if item.get("type") in ("input", "temp"):
+            continue
+        if node in cached and run.graph.get(node, {}).get("class_type") == "SaveImage":
             run.notes.append(f"Draw {draw} omitted cached output from node {node}.")
+            result.cached = True
             continue
-        name = Path(str(item["filename"])).name
-        if item.get("type", "output") != "output":
-            continue  # temporary previews are not assigned outputs
-        params = {
-            "filename": name,
-            "subfolder": str(item.get("subfolder", "")),
-            "type": "output",
-        }
         try:
-            response = await _request(run.client, "GET", "/view", params=params)
-        except RenderBlocked as blocked:
-            rejected.extend(blocked.diagnostics)
+            path = _result_path(run, node, item)
+            media = await asyncio.to_thread(_image_type, path)
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            name = str(item["filename"])
+            problem = str(exc) if isinstance(exc, ValueError) else "cannot decode image"
+            result.rejected.append(
+                _diag("other", f"Output {name} rejected: {problem}", node, file=name)
+            )
             continue
-        media = None
-        if response.status_code != 200:
-            problem = f"ComfyUI could not return the file (status {response.status_code})"
-        elif not response.content:
-            problem = "the output file is empty"
-        else:
-            media = await asyncio.to_thread(_image_type, response.content)
-            problem = "the output cannot be decoded as an image"
-        if media is None:
-            rejected.append(_diag("other", f"Output {name} rejected: {problem}", node, file=name))
-            continue
-        path = run.assignment.outputs_dir / f"{prefix}{draw:04d}-{node}-{index}-{name}"
-        await asyncio.to_thread(path.write_bytes, response.content)
-        files.append((path, media))
-    return files, rejected
+        run.seen.add(path)
+        result.files[path] = media
+        result.producers[path.relative_to(run.media.root).as_posix()] = node
+    return result
 
 
-# --- inputs -----------------------------------------------------------------
-
-
-async def stage_images(
-    client: httpx.AsyncClient, images: Object, inputs: Bindings
-) -> dict[str, str]:
-    """Upload each bound image under a node-specific, content-derived name."""
-    values: dict[str, str] = {}
-    for node, binding in images.items():
-        bound = inputs.get(binding)
-        path = bound[0] if isinstance(bound, list) and bound else bound
-        if not isinstance(path, Path):
-            raise RenderBlocked(
-                [
-                    _diag(
-                        "dependency",
-                        f"No input path was supplied for image binding {binding!r}.",
-                        str(node),
-                        binding=binding,
-                        node=str(node),
-                    )
-                ]
-            )
-        try:
-            data = await asyncio.to_thread(path.read_bytes)
-        except OSError as exc:
-            raise RenderBlocked(
-                [
-                    _diag(
-                        "dependency",
-                        f"File {path.name!r} for binding {binding!r} is missing or unreadable.",
-                        str(node),
-                        binding=binding,
-                        node=str(node),
-                        file=path.name,
-                    )
-                ]
-            ) from exc
-        name = f"comfy-opt-{node}-{hashlib.sha256(data).hexdigest()[:16]}{path.suffix.lower()}"
-        media = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        response = await _request(
-            client,
-            "POST",
-            "/upload/image",
-            files={"image": (name, data, media)},
-            data={"type": "input", "overwrite": "true"},
-        )
-        body = _json_body(response)
-        if response.status_code != 200 or not isinstance(body, dict) or "name" not in body:
-            raise RenderBlocked(
-                [
-                    _diag(
-                        "infrastructure",
-                        f"ComfyUI refused the upload for binding {binding!r}"
-                        f" (status {response.status_code}).",
-                        str(node),
-                        status=response.status_code,
-                    )
-                ]
-            )
-        subfolder = str(body.get("subfolder") or "")
-        values[str(node)] = f"{subfolder}/{body['name']}" if subfolder else str(body["name"])
-    return values
-
-
-async def _restore(run: RenderRun) -> dict[str, str]:
-    """Stage the bound images once per run."""
-    if run.restored is None:
-        images = run.assignment.controls.get("images") or {}
-        run.restored = await stage_images(run.client, images, run.assignment.inputs)
-    return run.restored
-
-
-def bind_images(graph: Object, values: dict[str, str]) -> None:
-    for node, name in values.items():
-        inputs = (graph.get(node) or {}).get("inputs")
-        if not isinstance(inputs, dict) or "image" not in inputs:
-            raise RenderBlocked(
-                [
-                    _diag(
-                        "candidate",
-                        f"Image loader node {node} has no image input.",
-                        node,
-                        node=node,
-                    )
-                ]
-            )
-        inputs["image"] = name
+async def _late(run: RenderRun, draw: int, files: Collection) -> None:
+    for path in files.files:
+        await run.report.late(draw, path)
+    if files.files:
+        run.notes.append(f"Draw {draw} left {len(files.files)} late file(s) unrecorded.")
 
 
 # --- one draw ---------------------------------------------------------------
@@ -561,14 +484,13 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
     overrides = _overrides(run, graph, draw)
     # Stable operational routing preserves ComfyUI's cache for identical prompts.
     for key, node in graph.items():
-        if node["class_type"] == "SaveImage" and isinstance(
-            node["inputs"].get("filename_prefix"), str
-        ):
-            node["inputs"]["filename_prefix"] = f"Loam/managed/{run.assignment.output_scope}/{key}"
+        if node["class_type"] == "SaveImage":
+            node["inputs"]["filename_prefix"] = _prefix(run.assignment.output_scope, key)
     evidence: Object = {"draw": draw, "overrides": overrides}
     try:
-        values = await _restore(run)
-        bind_images(graph, values)
+        values = run.names
+        for node, name in values.items():
+            graph[node]["inputs"]["image"] = name
         evidence["uploads"] = values
         if values:
             evidence["save_image_inputs"] = _save_image_inputs(
@@ -598,8 +520,6 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
             return pid
         raise RenderBlocked(_validation_diagnostics(response))
     except RenderBlocked as blocked:
-        if "file" not in evidence:
-            evidence = {}
         await run.report.submitted(draw, evidence)
         await run.report.finished(draw, "failed", {"submitted": False}, blocked.diagnostics)
         return RenderDraw("failed", _blocks(blocked.diagnostics))
@@ -635,23 +555,28 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
 
     if entry is None:
         return await _halt(run, draw, pid, verdict)
-    status = entry.get("status")
-    errored = isinstance(status, dict) and status.get("status_str") == "error"
-    if not errored and _is_cached_repeat(entry):
-        run.notes.append(
-            f"Draw {draw} was a cached repeat of an earlier execution and produced no new sample."
-        )
-        return RenderDraw("cached")
     diagnostics = run.rejected + _runtime_diagnostics(entry)
     await progress.send("retrieving")
-    files, rejected = await _fetch(run, draw, entry)
-    diagnostics.extend(rejected)
-    for path, media in files:
-        await run.report.output(draw, path, media)
-    if not files and not diagnostics:
+    collected = await _collect(run, draw, entry)
+    diagnostics.extend(collected.rejected)
+    facts = {
+        "prompt_id": pid,
+        "files": len(collected.files),
+        "rejected": len(collected.rejected),
+        "producers": collected.producers,
+    }
+    if reason := _halt_reason(run):
+        await _late(run, draw, collected)
+        reason.details["prompt_id"] = pid
+        return RenderDraw("halted", halt=reason)
+    if not collected.files and not diagnostics:
+        if collected.cached:
+            run.notes.append(f"Draw {draw} was a cached repeat and produced no new sample.")
+            return RenderDraw("cached")
         diagnostics.append(_diag("candidate", "The graph produced no saved output for this draw."))
-    outcome = "completed" if files else "failed"
-    facts = {"prompt_id": pid, "files": len(files), "rejected": len(rejected)}
+    for path, media in collected.files.items():
+        await run.report.output(draw, path, media)
+    outcome = "completed" if collected.files else "failed"
     await run.report.finished(draw, outcome, facts, diagnostics)
     return RenderDraw(outcome, outcome == "failed" and _blocks(diagnostics))
 
@@ -659,31 +584,29 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
 async def _halt(run: RenderRun, draw: int, pid: str, verdict: str) -> RenderDraw:
     category = "stop" if verdict == "stop" else "limit"
     message = "Stop requested." if verdict == "stop" else "The deadline was reached."
-    cancelled = await _cancel(run, pid)
-    entry, active = await _settle(run, pid)
-    kept = 0
-    if entry is not None and not _is_cached_repeat(entry):
-        files, _ = await _fetch(run, draw, entry, prefix="late-")
-        kept = len(files)  # visible in the run directory, never reported or counted
-    if kept:
-        run.notes.append(
-            f"Draw {draw} finished after cancellation; {kept} file(s) left unrecorded."
-        )
+    cancelled, active = False, True
+    try:
+        async with asyncio.timeout(RENDER_CANCEL_GRACE_SECONDS):
+            cancelled = await _cancel(run, pid)
+            entry, active = await _settle(run, pid)
+            if entry is not None:
+                await _late(run, draw, await _collect(run, draw, entry))
+    except TimeoutError:
+        run.notes.append(f"Draw {draw} exceeded the cancellation grace period.")
     if active or not cancelled:
         run.notes.append(
             f"Draw {draw} (job {pid}) could not be confirmed cancelled; "
             "ComfyUI may still finish it. Local collection stopped."
         )
     diagnostic = _diag(category, message, prompt_id=pid)
-    await run.report.finished(draw, "failed", {"prompt_id": pid}, [diagnostic])
     return RenderDraw("halted", halt=diagnostic)
 
 
 def _halt_reason(run: RenderRun) -> Diagnostic | None:
     if run.ctx.stop.is_set():
-        return _diag("stop", "Stop requested before all draws were submitted.")
+        return _diag("stop", "Stop requested during execution.")
     if _expired(run.ctx.deadline):
-        return _diag("limit", "The deadline was reached before all draws were submitted.")
+        return _diag("limit", "The execution deadline was reached.")
     return None
 
 
@@ -693,13 +616,55 @@ def _halt_reason(run: RenderRun) -> Diagnostic | None:
 async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -> ExecutionResult:
     try:
         graph = json.loads(assignment.artifact.read_text())
-        if not isinstance(graph, dict):
+        if not _is_graph(graph):
             raise ValueError("the API graph must be a JSON object")
     except (OSError, ValueError) as exc:
         diagnostic = _diag("candidate", f"The artifact is not readable API JSON: {exc}")
         await report.submitted(assignment.first_number, {"artifact": assignment.artifact.name})
         await report.finished(assignment.first_number, "failed", {"submitted": False}, [diagnostic])
         return ExecutionResult()
+
+    if ctx.stop.is_set():
+        return ExecutionResult(diagnostic=_diag("stop", "Stop requested before submission."))
+    base = str(ctx.settings.get("comfyui_url") or RENDER_DEFAULT_URL)
+    try:
+        media = SharedMedia(ctx.project_root, ctx.settings)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", assignment.output_scope):
+            raise ValueError("Invalid managed output scope.")
+        folder = media.output_dir / "Loam" / "managed" / assignment.output_scope
+        if folder.resolve() != folder or (folder.exists() and not folder.is_dir()):
+            raise ValueError("Unsafe managed output directory.")
+        names = await asyncio.to_thread(
+            media.bindings, graph, assignment.controls.get("images", {}), assignment.inputs
+        )
+    except ValueError as exc:
+        return ExecutionResult(diagnostic=_diag("dependency", str(exc)))
+    info, reason = await object_info(base)
+    if info is None:
+        return ExecutionResult(
+            diagnostic=_diag("infrastructure", f"Cannot check writers: {reason}")
+        )
+    if not any(row["class_type"] == "SaveImage" for row in graph.values()):
+        return ExecutionResult(diagnostic=_diag("candidate", "Add a routable SaveImage node."))
+    for node, row in graph.items():
+        kind = row["class_type"]
+        if kind not in info:
+            return ExecutionResult(
+                diagnostic=_diag("dependency", f"Node {node} ({kind}) is not installed.")
+            )
+        if problem := writer_problem(row, info[kind]):
+            return ExecutionResult(diagnostic=_diag("candidate", f"Node {node}: {problem}"))
+        if kind in IMAGE_LOADERS:
+            if node not in names:
+                return ExecutionResult(diagnostic=_diag("candidate", f"Bind {kind} node {node}."))
+            path = JsonPointer.from_parts([node, "inputs", "image"])
+            if (
+                path.path in assignment.controls.get("frozen", [])
+                and path.resolve(graph) != names[node]
+            ):
+                return ExecutionResult(
+                    diagnostic=_diag("candidate", f"Binding conflicts with frozen {path.path}.")
+                )
 
     controls, notes = _plan(assignment.controls)
     draws = list(range(assignment.first_number, assignment.first_number + assignment.count))
@@ -710,11 +675,21 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         )
         draws = draws[:1]
 
-    base = str(ctx.settings.get("comfyui_url") or RENDER_DEFAULT_URL)
     async with httpx.AsyncClient(
         trust_env=False, base_url=base, timeout=httpx.Timeout(30.0)
     ) as client:
-        run = RenderRun(ctx, assignment, report, client, graph, controls, notes=notes)
+        run = RenderRun(
+            ctx,
+            assignment,
+            report,
+            client,
+            graph,
+            controls,
+            media,
+            set(assignment.prior_outputs),
+            names,
+            notes=notes,
+        )
         result = ExecutionResult()
         # One outstanding prompt keeps target queue time and Stop scoped to this assignment.
         index = 0
@@ -725,7 +700,10 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
                 break
             index += 1
             outcome = await _draw(run, draw)
-            if outcome.halt or (outcome.blocking and not completed):
+            if outcome.halt:
+                result.diagnostic = outcome.halt
+                break
+            if outcome.blocking and not completed:
                 break
             if outcome.outcome == "completed":
                 completed = True

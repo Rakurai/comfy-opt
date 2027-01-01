@@ -10,6 +10,11 @@ project's own ComfyUI instance and measures the resulting images. Read the
 - Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).
 - A checkout of Loam in the sibling directory `../loam`. `pyproject.toml` installs it from there.
 - For rendering, a local ComfyUI installation. Trellis starts a separate instance for each project.
+  For independent use configure `comfyui_url`, `input_dir` and `output_dir`.
+  Point ComfyUI and the adapter at the same two existing, disjoint directories
+  under the project. Paths in these two settings may be relative to the project.
+  Preserve originals and reserve `Loam/managed` under the output directory for
+  managed saves. See [storage and routing](docs/architecture.md#shared-storage).
 - For UI conversion and [agent lookups](docs/primer-comfyui-mcp.md), Node.js with
   `comfyui-mcp@1.3.0` in the npm cache. The adapter uses offline npx.
 

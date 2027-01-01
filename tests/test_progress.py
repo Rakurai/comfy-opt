@@ -9,11 +9,12 @@ from pathlib import Path
 
 import httpx
 import pytest
-from loam.adapter import Assignment, Context, ProgressStage
+from loam.adapter import Assignment, ProgressStage
 from PIL import Image
 
 from comfy_opt.render import execute
 
+from .shared import catalog, project, saved
 from .test_cache import Results
 
 
@@ -45,6 +46,7 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
         node: {"class_type": kind, "inputs": {}, "_meta": {"title": "private"}}
         for node, kind in [("1", "CheckpointLoaderSimple"), ("5", "KSampler"), ("6", "KSampler")]
     }
+    graph["8"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "foo"}}
     source.write_text(json.dumps(graph))
     job = Assignment(source, {}, {}, 1, 3, tmp_path / "submitted", tmp_path / "outputs", "scope")
     report = Readings()
@@ -85,19 +87,20 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
     async def reply(
         client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
     ) -> httpx.Response:
+        if req.url.path == "/object_info":
+            return catalog(req)
         if req.url.path == "/prompt":
             assert client_ids == [json.loads(req.content)["client_id"]]
             return httpx.Response(200, json={"prompt_id": "assigned"})
         if req.url.path == "/history/assigned":
             await asyncio.wait_for(report.observed.wait(), 2)
-            outputs = {"8": {"images": [{"filename": "result.png"}]}}
+            outputs = {"8": {"images": [saved(tmp_path, "8", image.getvalue())]}}
             return httpx.Response(200, json={"assigned": {"outputs": outputs}})
-        assert req.url.path == "/view"
-        return httpx.Response(200, content=image.getvalue())
+        raise AssertionError(req.url)
 
     monkeypatch.setattr("comfy_opt.progress.connect", socket)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
-    ctx = Context({}, [], [], {}, None, asyncio.Event())
+    ctx = project(tmp_path)
     asyncio.run(execute(ctx, job, report))
     assert report.completed == ["completed"]
     assert len(report.submissions) == 1
@@ -133,7 +136,9 @@ def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     source = tmp_path / "workflow.json"
-    source.write_text("{}")
+    source.write_text(
+        json.dumps({"1": {"class_type": "SaveImage", "inputs": {"filename_prefix": "foo"}}})
+    )
     job = Assignment(source, {}, {}, 1, 7, tmp_path / "submitted", tmp_path / "outputs", "scope")
     report = Results()  # Every progress callback raises.
     opening = asyncio.Event()
@@ -144,7 +149,8 @@ def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
         # Once the graph file is ready, the POST must start on this turn.
         # A handshake wait, even a bounded one, gives the marker a turn first.
         result = await to_thread(func, *args, **kwargs)
-        asyncio.get_running_loop().call_soon(yielded_after_preparation.set)
+        if getattr(func, "__name__", "") == "write_text":
+            asyncio.get_running_loop().call_soon(yielded_after_preparation.set)
         return result
 
     image = io.BytesIO()
@@ -159,19 +165,20 @@ def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(
     async def reply(
         client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
     ) -> httpx.Response:
+        if req.url.path == "/object_info":
+            return catalog(req)
         if req.url.path == "/prompt":
             assert opening.is_set() and not yielded_after_preparation.is_set()
             return httpx.Response(200, json={"prompt_id": "job"})
         if req.url.path == "/history/job":
-            outputs = {"1": {"images": [{"filename": "result.png"}]}}
+            outputs = {"1": {"images": [saved(tmp_path, "1", image.getvalue())]}}
             return httpx.Response(200, json={"job": {"outputs": outputs}})
-        assert req.url.path == "/view"
-        return httpx.Response(200, content=image.getvalue())
+        raise AssertionError(req.url)
 
     monkeypatch.setattr(asyncio, "to_thread", prepare)
     monkeypatch.setattr("comfy_opt.progress.connect", stalled)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
-    ctx = Context({}, [], [], {}, None, asyncio.Event())
+    ctx = project(tmp_path)
     asyncio.run(asyncio.wait_for(execute(ctx, job, report), 2))
     assert report.completed == ["completed"]
     assert report.files[0].read_bytes() == image.getvalue()

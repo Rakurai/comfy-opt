@@ -1,9 +1,7 @@
 """Capture once for review. The executable always wins over layout."""
 
 import asyncio
-import filecmp
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -16,7 +14,7 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from PIL import Image
 
-from comfy_opt.render import RenderBlocked, bind_images, stage_images
+from comfy_opt.shared import IMAGE_LOADERS, SharedMedia
 from comfy_opt.sources import eligible_sources
 from comfy_opt.validate import links, object_info, resources
 
@@ -84,7 +82,7 @@ class SourceProblem(ValueError):
 
 
 def discover(
-    graph: Object, parent: Object, old: Object, result: Prepared, settings: Object
+    graph: Object, parent: Object, old: Object, result: Prepared, media: SharedMedia
 ) -> None:
     previous = {r["path"]: r for r in old.get("randomness", [])}
     sources: list[Object] = []
@@ -101,29 +99,28 @@ def discover(
         before = parent.get(node_id, {})
         if kind == "SaveImage" and str(inputs.get("filename_prefix", "")).startswith("Trellis/"):
             inputs["filename_prefix"] = before.get("inputs", {}).get("filename_prefix", "ComfyUI")
-        if kind == "LoadImage":
+        if kind in IMAGE_LOADERS:
             binding = old.get("images", {}).get(node_id, node_id)
             images[node_id] = binding
             name = inputs.get("image")
-            if settings.get("input_dir") and isinstance(name, str):
-                image = Path(settings["input_dir"]) / name
-                if image.is_file():
-                    previous_image = result.inputs.get(binding)
-                    if isinstance(previous_image, Path) and not filecmp.cmp(
-                        previous_image, image, shallow=False
-                    ):
-                        raise SourceProblem(
-                            f"LoadImage node {node_id} conflicts with another loader using "
-                            f"binding {binding!r}. Use one photo or separate bindings."
-                        )
-                    if before.get("class_type") == kind and before["inputs"].get("image") != name:
-                        result.warnings.append(
-                            f"LoadImage node {node_id} has a different filename. "
-                            f"Uploads can rename the same photo. Check input {binding!r}."
-                        )
-                    result.inputs[binding] = image
-                    continue
-            issue = f"Assign a file to input {binding!r} for LoadImage node {node_id} ({name!r})."
+            try:
+                image = media.resolve(name) if isinstance(name, str) else None
+            except ValueError:
+                image = None
+            if image is not None:
+                previous_image = result.inputs.get(binding)
+                if previous_image is not None and previous_image != image:
+                    raise SourceProblem(
+                        f"{kind} node {node_id} conflicts with another loader using "
+                        f"binding {binding!r}. Use one photo or separate bindings."
+                    )
+                if before.get("class_type") == kind and before["inputs"].get("image") != name:
+                    result.warnings.append(
+                        f"{kind} node {node_id} changed to {name!r}. Check input {binding!r}."
+                    )
+                result.inputs[binding] = image
+                continue
+            issue = f"Assign a file to input {binding!r} for {kind} node {node_id} ({name!r})."
             result.unresolved.append(dict(field=f"inputs.{binding}", message=issue))
     blockers: list[str] = []
     for path, value in eligible_sources(graph, blockers).items():
@@ -155,16 +152,16 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
     if source.is_dir():
         source = source / "workflow.json"
     try:
+        media = SharedMedia(ctx.project_root, ctx.settings)
         if source.suffix.lower() == ".png":
-            image_path = folder / "reference.png"
-            await asyncio.to_thread(shutil.copyfile, source, image_path)
-            with Image.open(image_path) as image:
+            media.loader(source)
+            with Image.open(source) as image:
                 if not image.info.get("prompt"):
                     raise SourceProblem("Preview lacks the submitted prompt metadata")
                 graph = json.loads(image.info["prompt"])
                 if image.info.get("workflow"):
                     layout = json.loads(image.info["workflow"])
-            result.companions.append(Companion("reference_image", image_path))
+            result.companions.append(Companion("reference_image", source, shared=True))
         else:
             graph = json.loads(source.read_text())
             if isinstance(graph, dict) and isinstance(graph.get("nodes"), list):
@@ -183,7 +180,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
             result.companions.append(Companion("layout", folder / "layout.json"))
         parent = json.loads(basis.artifact.read_text()) if basis else {}
         await asyncio.to_thread(
-            discover, graph, parent, basis.controls if basis else {}, result, ctx.settings
+            discover, graph, parent, basis.controls if basis else {}, result, media
         )
         info, reason = await object_info(ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"))
         bad_links, cycles = links(graph, info)
@@ -197,13 +194,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
             )
         write(folder / "workflow.json", graph)
         result.artifact = folder / "workflow.json"
-    except (
-        SourceProblem,
-        json.JSONDecodeError,
-        UnicodeDecodeError,
-        OSError,
-        TimeoutError,
-    ) as error:
+    except (ValueError, OSError) as error:
         result.unresolved.append(dict(field="source.path", message=str(error)))
     return result
 
@@ -220,22 +211,18 @@ async def editable_copy(
     url = ctx.settings.get("comfyui_url", "http://127.0.0.1:8188")
     warnings: list[str] = []
     async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=15) as client:
-        # Stage the same node- and content-specific names a managed render submits.
-        try:
-            staged = await stage_images(client, controls.get("images") or {}, ctx.inputs)
-            for node, filename in staged.items():
-                path = JsonPointer.from_parts([node, "inputs", "image"])
-                if (
-                    path.path in controls.get("frozen", [])
-                    and path.resolve(graph, None) != filename
-                ):
-                    warnings.append(
-                        f"Frozen {path.path} differs from the uploaded filename. "
-                        "The copy uses the bound photo. Restore the frozen value to publish."
-                    )
-            bind_images(graph, staged)
-        except RenderBlocked as blocked:
-            raise SourceProblem(" ".join(d.message for d in blocked.diagnostics)) from None
+        media = SharedMedia(ctx.project_root, ctx.settings)
+        values = await asyncio.to_thread(
+            media.bindings, graph, controls.get("images", {}), ctx.inputs
+        )
+        for node, filename in values.items():
+            path = JsonPointer.from_parts([node, "inputs", "image"])
+            if path.path in controls.get("frozen", []) and path.resolve(graph) != filename:
+                warnings.append(
+                    f"Frozen {path.path} differs from the bound filename. "
+                    "The copy uses the bound photo. Restore the frozen value to publish."
+                )
+            path.set(graph, filename, inplace=True)
         defs = (await client.get("/object_info")).raise_for_status().json()
     nodes: dict[str, Object] = {}
     links: list[list[Any]] = []

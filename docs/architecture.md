@@ -11,15 +11,16 @@ executing a draw.
 Trellis owns editable workspace paths and previews. The adapter derives the
 SaveImage prefix `Trellis/ID/preview` from the assigned filename `ID.json`.
 Inspection copies never supply a new change automatically.
-Managed outputs are retrieved separately into Loam's assigned run directory.
+Managed saves stay in the project output directory. Loam records their project-relative paths.
 
 ## Review and execution
 
-Preview review copies the selected PNG once. Its stored prompt and layout
-come from that same reference file. Reopening a published capture uses the
+Preview review reads the selected shared PNG in place. The capture snapshots
+its prompt and available layout, and retains the original by reference. Reopening a published capture uses the
 retained executable and controls, independent of later workspace edits.
 Review restores the parent’s SaveImage prefix in place of preview routing.
-A changed LoadImage filename can reflect staging. Check its bound material.
+Review flags changed loader filenames. Two distinct paths conflict when they
+claim the same logical binding, even when their bytes match.
 
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
@@ -46,28 +47,39 @@ Validation also needs to work without a live target and distinguish missing
 resources from graph defects. An unavailable target defers installed-resource
 checks. Invalid graph structure can still be reported offline.
 
-The editable copy stages each bound LoadImage file on ComfyUI before reading
-node definitions, using the node- and content-specific upload names of managed
-renders. Loam supplies construction inputs overlaid with the initial execution
-overrides. Subsequent runs do not replace those defaults. A missing file, unusable
-binding or refused upload fails the copy without writing it. A preview of the copy finds the staged file through the
-configured `input_dir`. A frozen loader filename that differs from the upload
-produces a copy warning. Publication still enforces the frozen value.
+## Shared storage
 
-Loam assigns each change an opaque output scope. SaveImage prefixes use that
-scope across runs. A new scope routes siblings independently and does not imply
-independent randomness. Cached branches supply no new files. A wholly cached
-draw retains submission evidence and a limitation without a completed sample.
-An image output counts only if its pixels fully decode, checked off the event
-loop. A truncated or non-image file is rejected by name and valid siblings,
-including masks, are kept. A draw with no valid output fails.
-The submitted file names the exact graph under the run's `submitted/` directory.
-For graphs with bound uploads, `submitted.save_image_inputs` lists the bindings
-upstream of each SaveImage node by ID. An empty list means no link path from
-a bound loader. Paths describe wiring only. They cannot establish visual
-influence, file delivery or the behavior of custom savers.
-The record carries seed values and routing for display. Custom savers without
-a literal filename prefix may not support scoped routing.
+[SharedMedia](../src/comfy_opt/shared.py) resolves both configured directories
+against the current project root. Both must be present inside the project.
+Trellis checks the running instance. Independent callers must ensure ComfyUI
+sees the same directories. Use additive writes. Old private and external files
+need explicit import before binding. Historical evidence remains readable.
+
+Capture, editable copies and execution use native image loader names. A file
+in the input directory uses its relative name. A result can be reused as
+`Loam/managed/example/8_00001_.png [output]`. Temporary references, escaping
+paths and symlink aliases are rejected. The first path of a list supplies
+the single loader. The editable copy uses the initial execution overrides
+over construction inputs. A conflict with a frozen filename warns on copy
+and blocks submission. The existing `submitted.uploads` map holds exact
+loader values for lock checks. No transfer is involved.
+
+Loam assigns a stable scope per change in a project. SaveImage needs a literal
+prefix. Execution replaces it with `Loam/managed/<scope>/<node token>`.
+Numeric node IDs retain their spelling. Other IDs use a deterministic digest.
+PreviewImage can write temporary results. Other output nodes are unsupported.
+Never direct manual saves to the managed subtree or replace existing files.
+Native counters and cache reuse depend on this convention.
+
+Only the assigned prompt’s history can nominate outputs. Verify the producing
+saver, output type, folder, counter filename, regular file and full pixel decode.
+Exclude previously reported paths, cached branches and duplicates. A wholly
+cached repeat retains submission evidence without a sample. A draw with no
+usable images otherwise fails. Report valid siblings, including masks, together
+with any rejections. Sample facts map each project-relative path to its producer.
+The exact submitted graph stays under the run’s `submitted/` directory.
+`submitted.save_image_inputs` records upstream bindings when present. Wiring
+does not establish visual influence.
 
 ## Authoring
 
@@ -99,7 +111,7 @@ available. Apply changes through the ordinary edit and validation path.
 A sample lock reads the submitted graph with exact integer values. Its
 `overrides` record identifies submitted paths, policies and values for each
 non-frozen randomness control, including fixed controls. Frozen sources are
-resolved from the graph. Loader widgets must agree with the recorded uploads.
+resolved from the graph. Loader widgets must agree with the recorded loader values.
 Missing or contradictory evidence prevents a complete lock. The caller supplies
 the sample's effective input bindings separately. A lock returns new fixed
 controls, leaves the original change untouched and provides no guarantee of
@@ -108,8 +120,8 @@ pixel-identical rendering.
 When every source is fixed, the adapter submits at most one draw. Increment
 uses the change's draw sequence across runs. Random draws can repeat a value.
 Cancel targets the assigned prompt. If cancellation cannot be confirmed, local
-collection stops and the external job may finish. Late files stay outside
-managed evidence.
+collection stops and the external job may finish. Verified paths known during bounded settlement stay visible
+as unrecorded files. No scan discovers further late writes.
 
 ## Live draw activity
 
@@ -125,7 +137,7 @@ loss of detail clears the reading.
 
 HTTP queue checks still account for waiting. A running queue entry or observed
 start establishes execution. The WebSocket can report target completion before
-history becomes available. Only history and file retrieval establish output.
+history becomes available. Only history and file validation establish output.
 If the socket drops, collection continues over HTTP. The next draw opens a new
 connection. Progress callbacks run in-process and must return without blocking.
 Unexpected callback or socket processing failures produce one local warning per

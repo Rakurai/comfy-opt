@@ -11,7 +11,7 @@ To replace a photo, bind its existing loader to the new name. Change only the bi
 Example replacement for loader 12
 {"controls":{"images":{"12":"sky"}},"summary":"Use sky as the input photo."}
 
-Only a bound loader can use a placeholder such as "input.png". The file is uploaded when the workflow runs.
+Only a bound loader can use a placeholder such as "input.png". The adapter supplies the exact shared filename at execution. Ask for an explicit import if a needed photo is outside project inputs and outputs. Use SaveImage with a literal filename prefix for managed results.
 LoadImage output 0 is RGB. Output 1 is inverse alpha for an RGBA file (opaque 0, transparent 1). Without alpha the mask is empty.
 
 Choose the path to SaveImage according to the request.

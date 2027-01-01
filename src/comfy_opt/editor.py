@@ -274,7 +274,7 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
     uploads = submitted.get("uploads", {})
     images = controls.get("images", {})
     if not isinstance(uploads, dict) or uploads.keys() != images.keys():
-        raise _fail("recorded uploads do not match the image bindings")
+        raise _fail("recorded loader names do not match the image bindings")
     for node, name in uploads.items():
         if (
             not isinstance(name, str)
@@ -282,5 +282,5 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
             or not _loads_image(graph, node)
             or graph[node]["inputs"]["image"] != name
         ):
-            raise _fail(f"loader {node} does not match the image uploaded for the sample")
+            raise _fail(f"loader {node} does not match the image submitted for the sample")
     return {**copy.deepcopy(controls), "randomness": rows}

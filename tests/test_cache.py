@@ -7,15 +7,19 @@ from pathlib import Path
 
 import httpx
 import pytest
-from loam.adapter import Assignment, Context, Object, ProgressStage
+from loam.adapter import Assignment, Object, ProgressStage
 from loam.models import Diagnostic
 from PIL import Image
 
 from comfy_opt.render import execute
 
+from .shared import catalog, project, saved
+
 
 class Results:
     def __init__(self) -> None:
+        self.late_files: list[Path] = []
+        self.facts: list[Object] = []
         self.submissions: list[Object] = []
         self.files: list[Path] = []
         self.completed: list[str] = []
@@ -34,12 +38,16 @@ class Results:
     async def submitted(self, draw: int, evidence: Object) -> None:
         self.submissions.append(evidence)
 
+    async def late(self, draw: int, path: Path) -> None:
+        self.late_files.append(path)
+
     async def output(self, draw: int, path: Path, media_type: str) -> None:
         self.files.append(path)
 
     async def finished(
         self, draw: int, outcome: str, facts: Object, diagnostics: list[Diagnostic]
     ) -> None:
+        self.facts.append(facts)
         self.completed.append(outcome)
         self.diagnostics.extend(diagnostics)
 
@@ -67,6 +75,8 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
     async def reply(
         client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
     ) -> httpx.Response:
+        if req.url.path == "/object_info":
+            return catalog(req)
         if req.url.path == "/prompt":
             requests.append(json.loads(req.content)["prompt"])
             return httpx.Response(200, json={"prompt_id": "job"})
@@ -86,14 +96,23 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
                             "messages": [["execution_cached", {"nodes": cached}]],
                         },
                         "outputs": {
-                            k: {"images": [{"filename": k + ".png", "type": "output"}]}
+                            k: {
+                                "images": [
+                                    saved(
+                                        tmp_path,
+                                        k,
+                                        image.getvalue(),
+                                        scope,
+                                        2 if k == "3" and len(requests) == 4 else 1,
+                                    )
+                                ]
+                            }
                             for k in ("2", "3")
                         },
                     }
                 },
             )
-        assert req.url.path == "/view"
-        return httpx.Response(200, content=image.getvalue())
+        raise AssertionError(req.url)
 
     def offline(*args: object, **kwargs: object) -> None:
         raise OSError("No WebSocket")
@@ -106,7 +125,7 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
         job = Assignment(
             source, {"randomness": [policy]}, {}, 1, 1, dest / "submitted", dest / "outputs", scope
         )
-        ctx = Context({}, [], [], {}, None, asyncio.Event())
+        ctx = project(tmp_path)
         results = Results()
         done = asyncio.run(execute(ctx, job, results))
         (evidence,) = results.submissions
@@ -117,7 +136,8 @@ def test_siblings_get_independent_files_and_cached_branches_add_no_evidence(
         if i >= 2:
             assert "cached" in str(done.limitation)
         if i == 3:
-            assert results.files[0].name.endswith("3.png")
+            assert results.files[0].name == "3_00002_.png"
+        assert not job.outputs_dir.exists()
 
 
 def _jpeg_cut_short() -> bytes:
@@ -141,21 +161,21 @@ def _draw_with(
         source.write_text(json.dumps({str(i): save for i in range(2, 2 + len(files))}))
         job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
     outputs = {
-        str(i): {"images": [{"filename": name, "type": "output"}]}
+        str(i): {"images": [saved(tmp_path, str(i), files[name], job.output_scope)]}
         for i, name in enumerate(files, start=2)
     }
 
     async def reply(
         client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
     ) -> httpx.Response:
-        if req.url.path == "/upload/image":
-            return httpx.Response(200, json={"name": "uploaded.png"})
+        if req.url.path == "/object_info":
+            return catalog(req)
         if req.url.path == "/prompt":
             return httpx.Response(200, json={"prompt_id": "job"})
         if req.url.path == "/history/job":
             done = {"status": {"completed": True}, "outputs": outputs}
             return httpx.Response(200, json={"job": done})
-        return httpx.Response(200, content=files[req.url.params["filename"]])
+        raise AssertionError(req.url)
 
     def offline(*args: object, **kwargs: object) -> None:
         raise OSError("No WebSocket")
@@ -163,20 +183,21 @@ def _draw_with(
     monkeypatch.setattr("comfy_opt.progress.connect", offline)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     results = Results()
-    asyncio.run(execute(Context({}, [], [], {}, None, asyncio.Event()), job, results))
+    asyncio.run(execute(project(tmp_path), job, results))
     return results
 
 
 def test_submitted_links_distinguish_direct_copy_from_disconnected_loader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    image = tmp_path / "input.png"
+    image = tmp_path / "output" / "old.png"
+    image.parent.mkdir()
     Image.new("RGB", (2, 2)).save(image)
     source = tmp_path / "workflow.json"
     graph = {
         "1": {"class_type": "LoadImage", "inputs": {"image": "input.png"}},
-        "2": {"class_type": "SaveImage", "inputs": {"images": ["5", 0]}},
-        "3": {"class_type": "SaveImage", "inputs": {"images": ["4", 0]}},
+        "2": {"class_type": "SaveImage", "inputs": {"filename_prefix": "p", "images": ["5", 0]}},
+        "3": {"class_type": "SaveImage", "inputs": {"filename_prefix": "p", "images": ["4", 0]}},
         "4": {"class_type": "EmptyImage", "inputs": {}},
         "5": {"class_type": "ImageScaleBy", "inputs": {"image": ["1", 0], "scale_by": 1}},
     }
@@ -187,6 +208,7 @@ def test_submitted_links_distinguish_direct_copy_from_disconnected_loader(
     outputs = dict.fromkeys(("a.png", "b.png"), image.read_bytes())
     result = _draw_with(tmp_path, monkeypatch, outputs, job)
     assert result.completed == ["completed"]
+    assert result.submissions[0]["uploads"] == {"1": "old.png [output]"}
     assert result.submissions[0]["save_image_inputs"] == {"2": ["art"], "3": []}
 
 
@@ -203,9 +225,114 @@ def test_undecodable_outputs_are_rejected_by_name_and_valid_siblings_kept(
     results = _draw_with(tmp_path / "mixed", monkeypatch, valid | broken)
     assert [p.read_bytes() for p in results.files] == list(valid.values())
     assert results.completed == ["completed"]
-    assert {d.details["file"] for d in results.diagnostics} == set(broken)
+    assert {d.details["file"] for d in results.diagnostics} == {"4_00001_.png", "5_00001_.png"}
 
     results = _draw_with(tmp_path / "broken", monkeypatch, broken)
     assert not results.files
     assert results.completed == ["failed"]
     assert len(results.diagnostics) == 2
+
+
+@pytest.mark.parametrize("stop", ["before_history", "during_history", "no"])
+def test_exact_prompt_batch_and_stop_keep_only_fresh_in_place_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: str
+) -> None:
+    ctx = project(tmp_path)
+    source = tmp_path / "graph.json"
+    source.write_text(
+        json.dumps({"8": {"class_type": "SaveImage", "inputs": {"filename_prefix": "p"}}})
+    )
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(image, format="PNG")
+    old, first, second, manual = [
+        saved(tmp_path, "8", image.getvalue(), counter=i) for i in range(1, 5)
+    ]
+    directory = tmp_path / "output/Loam/managed/scope"
+    expected = [directory / item["filename"] for item in (first, second)]
+    job = Assignment(
+        source,
+        {},
+        {},
+        1,
+        1,
+        tmp_path / "s",
+        tmp_path / "o",
+        "scope",
+        prior_outputs=frozenset({directory / old["filename"]}),
+    )
+    cancelled = []
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        if req.url.path == "/object_info":
+            return catalog(req)
+        if req.url.path == "/prompt":
+            if stop == "before_history":
+                ctx.stop.set()
+            return httpx.Response(200, json={"prompt_id": "mine"})
+        if req.url.path == "/api/jobs/mine/cancel":
+            cancelled.append(req.url.path)
+            return httpx.Response(200)
+        assert req.url.path == "/history/mine"
+        if stop == "during_history":
+            ctx.stop.set()
+        batch = [
+            old,
+            first,
+            first,
+            second,
+            manual | {"type": "temp"},
+            manual | {"subfolder": "Trellis/x"},
+            manual | {"filename": "../bad.png"},
+            {"filename": manual["filename"], "subfolder": manual["subfolder"]},
+        ]
+        return httpx.Response(
+            200, json={"mine": {"outputs": {"8": {"images": batch}, "1": {"images": [manual]}}}}
+        )
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("Offline")
+
+    monkeypatch.setattr("comfy_opt.progress.connect", offline)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    report = Results()
+    result = asyncio.run(execute(ctx, job, report))
+    assert bool(cancelled) == (stop == "before_history")
+    if stop == "no":
+        assert report.files == expected and not report.late_files
+        assert report.completed == ["completed"]
+        assert report.facts[0]["producers"] == {
+            p.relative_to(tmp_path).as_posix(): "8" for p in expected
+        }
+        assert len(report.diagnostics) == 6
+    else:
+        assert report.late_files == expected and not report.files and not report.completed
+        assert result.diagnostic and result.diagnostic.category == "stop"
+    assert not job.outputs_dir.exists()
+
+
+def test_unsafe_writers_block_submission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = project(tmp_path)
+    source = tmp_path / "graph.json"
+    job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        assert req.url.path == "/object_info"
+        return catalog(req)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    saver = {"class_type": "SaveImage", "inputs": {"filename_prefix": "p"}}
+    for extra in (
+        {"class_type": "SaveImage", "inputs": {"filename_prefix": ["3", 0]}},
+        {"class_type": "OtherSaver", "inputs": {}},
+    ):
+        source.write_text(json.dumps({"1": saver, "2": extra}))
+        result = asyncio.run(execute(ctx, job, Results()))
+        assert result.diagnostic and result.diagnostic.category == "candidate"
+    source.write_text(json.dumps({"1": saver}))
+    (tmp_path / "output/Loam").symlink_to(tmp_path / "input")
+    result = asyncio.run(execute(ctx, job, Results()))
+    assert result.diagnostic and result.diagnostic.category == "dependency"

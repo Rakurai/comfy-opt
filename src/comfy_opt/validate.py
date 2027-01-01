@@ -17,6 +17,7 @@ from jsonpointer import EndOfList, JsonPointer, JsonPointerException
 from loam.adapter import Basis, Context, Object, Validation
 from loam.models import Diagnostic
 
+from comfy_opt.shared import IMAGE_LOADERS, SharedMedia
 from comfy_opt.sources import eligible_sources
 
 DEFAULT_URL = "http://127.0.0.1:8188"
@@ -285,11 +286,7 @@ def _patched(doc: Any, edits: list[Object]) -> tuple[Any, list[Diagnostic]]:
 
 def _loads_image(graph: dict[str, Any], node: str) -> bool:
     found = graph.get(node)
-    return (
-        found is not None
-        and found["class_type"].startswith("LoadImage")
-        and "image" in found["inputs"]
-    )
+    return found is not None and found["class_type"] in IMAGE_LOADERS and "image" in found["inputs"]
 
 
 def _fit(doc: Any, controls: Object) -> list[Diagnostic]:
@@ -669,6 +666,18 @@ def _named(instruction: str, value: object) -> bool:
     )
 
 
+def writer_problem(node: Object, definition: Object) -> str | None:
+    kind = node["class_type"]
+    if kind == "SaveImage":
+        if not isinstance(node["inputs"].get("filename_prefix"), str):
+            return "SaveImage needs a literal filename_prefix for managed routing."
+    elif kind != "PreviewImage" and (
+        definition.get("output_node") or "filename_prefix" in node["inputs"]
+    ):
+        return f"{kind} cannot guarantee stable managed outputs. Use SaveImage."
+    return None
+
+
 def resources(
     ctx: Context,
     graph: dict[str, Any],
@@ -696,6 +705,8 @@ def resources(
                 )
             )
             continue
+        if problem := writer_problem(node, info[cls]):
+            out.append(_diag("candidate", f"Node {nid}: {problem}", node=nid))
         for name in sorted(info[cls].get("input", {}).get("required", {})):
             if name not in node["inputs"]:
                 out.append(
@@ -963,7 +974,11 @@ def _controls(
         checked.append("image bindings")
         for loader, binding in sorted(images.items()):
             node = graph.get(str(loader))
-            if node is None or "image" not in node["inputs"]:
+            if (
+                node is None
+                or node["class_type"] not in IMAGE_LOADERS
+                or "image" not in node["inputs"]
+            ):
                 diags.append(
                     _diag(
                         "candidate",
@@ -976,16 +991,20 @@ def _controls(
             if bound is None:
                 deferred.append(f"image binding {binding}: no input supplied for node {loader}")
                 continue
-            for p in bound if isinstance(bound, list) else [bound]:
-                if not Path(p).is_file():
-                    diags.append(
-                        _diag(
-                            "dependency",
-                            f"Input image for binding {binding} is missing: {p}",
-                            node=loader,
-                            path=str(p),
-                        )
-                    )
+            try:
+                media = SharedMedia(ctx.project_root, ctx.settings)
+                value = media.bindings(graph, {loader: binding}, ctx.inputs)[loader]
+            except ValueError as exc:
+                diags.append(_diag("dependency", str(exc), node=loader))
+                continue
+            ptr = JsonPointer.from_parts([loader, "inputs", "image"])
+            if ptr.path in controls.get("frozen", []) and ptr.resolve(graph) != value:
+                diags.append(
+                    _diag("candidate", f"Binding conflicts with frozen {ptr.path}", node=loader)
+                )
+    for key, row in graph.items():
+        if row["class_type"] in IMAGE_LOADERS and key not in images:
+            diags.append(_diag("candidate", f"Bind LoadImage node {key} to an input.", node=key))
     return diags, checked, deferred
 
 
