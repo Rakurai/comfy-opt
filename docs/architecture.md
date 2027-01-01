@@ -109,10 +109,11 @@ availability even for generated frames and fully decode movie inputs.
 Verify saved movies by decoding through the final frame. Constant rate is
 judged on the decoded timestamps. Each must lie within the tolerance of
 the line through the first and last frame, and the final frame plus one period
-must end within the same tolerance of the stream duration. The tolerance is
+must end within two such quanta of the stream duration, because the duration
+also rounds the last packet. The tolerance is
 timestamp quantization: about 1 ms or one stream tick, whichever is larger,
 capped at 5% of a frame period so it stays small against gross jitter at high
-rates. It is never a fraction of the period alone, which would accept tens of
+rates. The end allowance has the same cap. It is never a fraction of the period alone, which would accept tens of
 milliseconds at low rates. A 16 fps clip at 16,000 ticks per second can
 alternate 1,008 and 992 tick steps. A dropped or repeated frame, a gradual rate change and true variable
 rate exceed the tolerance. Declared average rates are not used, because they

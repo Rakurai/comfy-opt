@@ -248,13 +248,16 @@ def _movie(
             period = 1 / rate
             if full and len(stamps) > 1:
                 period = (stamps[-1] - stamps[0]) / (len(stamps) - 1)
-            tolerance = min(_CEILING * period, max(_QUANTUM, base)) + 1e-6
+            quantum = max(_QUANTUM, base)
+            tolerance = min(_CEILING * period, quantum) + 1e-6
+            # The stream duration also rounds the last packet, so the end gets two quanta.
+            end_tolerance = min(_CEILING * period, 2 * quantum) + 1e-6
             if full and (
                 abs(stamps[0]) > tolerance
                 or any(abs(t - stamps[0] - i * period) > tolerance for i, t in enumerate(stamps))
             ):
                 return replace(facts, issue="unsupported", reason="Expected constant frame rate.")
-            if abs(previous_time + period - duration) > tolerance:
+            if abs(previous_time + period - duration) > end_tolerance:
                 raise InvalidMovie("Incomplete movie or inconsistent duration.")
             if requested is not None:
                 return _sample(previous, origin, base, str(stream.time_base))

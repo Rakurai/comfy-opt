@@ -530,8 +530,8 @@ def test_unavailable_decoder_stops_further_movie_draws(
     )
 
 
-def _stamped(path: Path, steps: list[int]) -> Path:
-    """A 16 fps clip whose presentation steps are given in 1/16000 ticks."""
+def _stamped(path: Path, steps: list[int], last: int | None = None) -> Path:
+    """A 16 fps clip with presentation steps in 1/16000 ticks and an optional last duration."""
     from fractions import Fraction
 
     av = pytest.importorskip("av")
@@ -542,13 +542,17 @@ def _stamped(path: Path, steps: list[int]) -> Path:
         stream.codec_context.time_base = Fraction(1, 16000)
         stream.time_base = Fraction(1, 16000)
         pts = 0
+        packets = []
         for i, step in enumerate([0, *steps]):
             pts += step
             frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), (i * 7 % 256, 50, 100)))
             frame.pts = pts
             frame.time_base = Fraction(1, 16000)
-            out.mux(stream.encode(frame))
-        out.mux(stream.encode())
+            packets += stream.encode(frame)
+        packets += stream.encode()
+        if last is not None:
+            packets[-1].duration = last
+        out.mux(packets)
     return path
 
 
@@ -572,6 +576,25 @@ def test_constant_rate_tolerates_timestamp_quantization_only(
     if issue is None:
         assert asyncio.run(inspect_media(path)).issue is None
         assert asyncio.run(media_frame(path, 1.0)).time_seconds == pytest.approx(1.0, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("last", "issue"),
+    [
+        (976, None),  # stream duration 1.5 ms short of the last frame plus a period
+        (1000, None),
+        (1100, "corrupt"),  # a last frame held far longer than a period
+    ],
+)
+def test_stream_duration_rounding_is_bounded_at_the_end(
+    tmp_path: Path, last: int, issue: str | None
+) -> None:
+    path = _stamped(tmp_path / "clip.mp4", [1008, 992] * 16, last)
+    facts = asyncio.run(validate_movie(path, asyncio.Event()))
+    assert facts.issue == issue
+    if issue is None:
+        assert asyncio.run(inspect_media(path)).issue is None
+        assert asyncio.run(media_frame(path, 2.0)).time_seconds == pytest.approx(2.0, abs=0.001)
 
 
 def test_quantized_movie_is_still_checked_for_corruption(tmp_path: Path) -> None:
