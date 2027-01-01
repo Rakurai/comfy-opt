@@ -155,9 +155,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
     layout = None
     try:
         if source.is_dir():
-            # The selected directory may also be an explicitly granted external source.
-            root = ctx.project_root if source.is_relative_to(ctx.project_root) else source
-            source = project_path(root, (source / "workflow.json").relative_to(root).as_posix())
+            source = project_path(source, "workflow.json")
         media = SharedMedia(ctx.project_root, ctx.settings)
         if source.suffix.lower() == ".png":
             media.loader(source)

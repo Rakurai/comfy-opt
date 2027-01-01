@@ -15,9 +15,7 @@ from comfy_opt.adapter import ComfyOpt
 from .shared import project
 
 
-def test_review_uses_the_retained_preview_and_keeps_original_policy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_review_uses_the_retained_preview_and_keeps_original_policy(tmp_path: Path) -> None:
     graph = {"3": {"class_type": "KSampler", "inputs": {"seed": 22}}}
     parent = tmp_path / "workflow.json"
     parent.write_text(json.dumps(graph))
@@ -73,7 +71,8 @@ def test_unknown_seed_blocks_review_and_image_loader_needs_binding(tmp_path: Pat
     assert "portrait" in issue["message"] and "source.png" in issue["message"]
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+@pytest.fixture(autouse=True)
+def catalog_requests(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
 
     async def reply(
@@ -110,19 +109,18 @@ def _copy(tmp_path: Path, inputs: dict[str, Path], dest: Path) -> list[str]:
 
 
 def test_editable_copy_and_publication_reuse_annotated_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, catalog_requests: list[str]
 ) -> None:
     folders = {"front": tmp_path / "output/old", "side": tmp_path / "input"}
     for folder in folders.values():
         folder.mkdir(parents=True)
         Image.new("RGB", (4, 4), "red").save(folder / "photo.png")
     inputs = {label: folder / "photo.png" for label, folder in folders.items()}
-    calls = _serve(monkeypatch)
     dest = tmp_path / "Trellis" / "copy.json"
     limitations = _copy(tmp_path, inputs, dest)
     assert any("/1/inputs/image" in issue for issue in limitations)
 
-    assert calls == ["/object_info"]
+    assert catalog_requests == ["/object_info"]
     nodes = {n["id"]: n for n in json.loads(dest.read_text())["nodes"]}
     names = [nodes[1]["widgets_values"][0], nodes[2]["widgets_values"][0]]
     assert names == ["old/photo.png [output]", "photo.png"]
@@ -148,14 +146,11 @@ def test_editable_copy_and_publication_reuse_annotated_output(
     assert any("front" in item["message"] for item in conflict.unresolved)
 
 
-def test_editable_copy_reports_missing_or_refused_photos_without_writing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_editable_copy_reports_missing_or_refused_photos_without_writing(tmp_path: Path) -> None:
     project(tmp_path)
     present = tmp_path / "input/photo.png"
     present.write_bytes(b"x")
     dest = tmp_path / "Trellis" / "copy.json"
-    _serve(monkeypatch)
     with pytest.raises(ValueError, match="side.*gone.png.*Missing"):
         _copy(tmp_path, {"front": present, "side": tmp_path / "input/gone.png"}, dest)
     with pytest.raises(ValueError, match="side"):
@@ -257,11 +252,14 @@ def test_shared_binding_cannot_approve_a_substitute_for_a_missing_photo(
     )
 
 
-def test_directory_capture_cannot_follow_workflow_out_of_the_project(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sibling", [True, False])
+def test_directory_capture_cannot_follow_workflow_out_of_the_selected_folder(
+    tmp_path: Path, sibling: bool
+) -> None:
     root = tmp_path / "project"
     folder = root / "saved"
     folder.mkdir(parents=True)
-    external = tmp_path / "outside.json"
+    external = (root if sibling else tmp_path) / "outside.json"
     external.write_text(json.dumps({"1": {"class_type": "EmptyImage", "inputs": {}}}))
     workflow = folder / "workflow.json"
     workflow.symlink_to(external)

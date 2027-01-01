@@ -402,3 +402,83 @@ def test_stop_does_not_wait_for_a_stalled_sibling_or_lose_the_verified_original(
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     monkeypatch.setattr("comfy_opt.render.RENDER_CANCEL_GRACE_SECONDS", 0.1)
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("scenario", ["queued", "no_reply", "prompt_id"])
+def test_waiting_for_prompt_respects_stop_and_queue_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    ctx = project(tmp_path)
+    source = tmp_path / "graph.json"
+    source.write_text(
+        json.dumps({"8": {"class_type": "SaveImage", "inputs": {"filename_prefix": "p"}}})
+    )
+    job = Assignment(source, {}, {}, 1, 1, tmp_path / "s", tmp_path / "o", "scope")
+    report = Results()
+    requests: list[str] = []
+    queue: list[bool] = []
+    release = asyncio.Event()
+
+    def queued(pending: bool) -> None:
+        queue.append(pending)
+        ctx.deadline = None if pending else datetime.now(UTC) + timedelta(seconds=2)
+        if pending:
+            asyncio.get_running_loop().call_later(0.15, release.set)
+
+    ctx.queued = queued
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        route = req.url.path
+        requests.append(route)
+        if route == "/object_info":
+            return catalog(req)
+        if route == "/prompt":
+            if scenario == "queued":
+                ctx.deadline = datetime.now(UTC) + timedelta(seconds=0.05)
+            else:
+                ctx.stop.set()
+                if scenario == "no_reply":
+                    await release.wait()
+                await asyncio.sleep(0)
+            return httpx.Response(200, json={"prompt_id": "mine"})
+        if route == "/api/jobs/mine/cancel":
+            return httpx.Response(200)
+        if route == "/queue":
+            return httpx.Response(200, json={"queue_pending": [[1, "mine"]]})
+        assert route == "/history/mine"
+        if scenario == "queued":
+            if not queue:
+                return httpx.Response(200, json={})
+            await release.wait()
+            data = io.BytesIO()
+            Image.new("RGB", (1, 1)).save(data, format="PNG")
+            return httpx.Response(
+                200,
+                json={
+                    "mine": {"outputs": {"8": {"images": [saved(tmp_path, "8", data.getvalue())]}}}
+                },
+            )
+        return httpx.Response(200, json={"mine": {"outputs": {}}})
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("Offline")
+
+    monkeypatch.setattr("comfy_opt.progress.connect", offline)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    monkeypatch.setattr("comfy_opt.render.RENDER_CANCEL_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr("comfy_opt.render.RENDER_POLL_SECONDS", 0)
+    result = asyncio.run(asyncio.wait_for(execute(ctx, job, report), 1))
+    assert requests.count("/prompt") == 1
+    assert requests.count("/api/jobs/mine/cancel") == int(scenario == "prompt_id")
+    if scenario == "queued":
+        assert queue == [True, False] and report.completed == ["completed"]
+    else:
+        assert result.diagnostic and result.diagnostic.category == "stop"
+        assert not report.files and not report.completed
+        if scenario == "no_reply":
+            assert report.submissions[0]["status"] == "unconfirmed"
+            assert "unconfirmed" in result.diagnostic.message

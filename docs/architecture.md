@@ -22,8 +22,8 @@ Review restores the parent’s SaveImage prefix in place of preview routing.
 Review flags changed loader filenames. Two distinct paths conflict when they
 claim the same logical binding, even when their bytes match. Capture also
 blocks a missing file paired with a resolved file under one binding. A directory
-import checks the resolved workflow.json against the project or the explicitly
-selected external directory before reading it.
+import requires the resolved `workflow.json` to stay inside the selected directory,
+including when the directory is inside the project.
 
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
@@ -122,7 +122,11 @@ pixel-identical rendering.
 
 When every source is fixed, the adapter submits at most one draw. Increment
 uses the change's draw sequence across runs. Random draws can repeat a value.
-Stop interrupts pending history and queue reads. Cancellation targets only
+Pending queue time suspends the active deadline. Each poll uses the deadline
+Loam supplies after the last queue transition. Stop interrupts pending history
+and queue reads. A pending submission gets the same grace period as cancellation.
+If no prompt ID arrives, the attempt remains unconfirmed and is never resubmitted.
+Cancellation targets only
 the assigned prompt. If cancellation cannot be confirmed, the external job
 may finish. Local verification has a bounded grace period. Already verified
 paths stay visible as unrecorded files even if a sibling exceeds the limit.

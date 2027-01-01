@@ -80,6 +80,13 @@ class RenderRun:
     client_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     rejected: list[Diagnostic] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    cancel_by: float | None = None
+
+    def cancellation_deadline(self) -> float:
+        """A pending submission, targeted cancellation and verification share one budget."""
+        if self.cancel_by is None:
+            self.cancel_by = asyncio.get_running_loop().time() + RENDER_CANCEL_GRACE_SECONDS
+        return self.cancel_by
 
 
 @dataclass
@@ -281,9 +288,9 @@ async def _queue_state(run: RenderRun, pid: str) -> str | None:
 
 
 async def _until_stop[T](
-    ctx: Context, operation: Coroutine[Any, Any, T], *, grace: float = 0
+    ctx: Context, operation: Coroutine[Any, Any, T], *, grace: RenderRun | None = None
 ) -> T | None:
-    """Interrupt pending I/O on Stop or deadline. Only local verification gets grace."""
+    """Interrupt pending I/O on Stop or deadline, optionally sharing the run’s grace period."""
     deadline = ctx.deadline
     remaining = (deadline - datetime.now(deadline.tzinfo)).total_seconds() if deadline else None
     work = asyncio.create_task(operation)
@@ -291,7 +298,8 @@ async def _until_stop[T](
     try:
         await asyncio.wait((work, stop), timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
         if not work.done() and grace:
-            await asyncio.wait((work,), timeout=grace)
+            budget = grace.cancellation_deadline() - asyncio.get_running_loop().time()
+            await asyncio.wait((work,), timeout=budget)
         return work.result() if work.done() else None
     finally:
         work.cancel()
@@ -299,14 +307,28 @@ async def _until_stop[T](
         await asyncio.gather(work, stop, return_exceptions=True)
 
 
-async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> Object:
+async def _poll(run: RenderRun, pid: str, delay: bool) -> tuple[Object | None, str | None]:
+    if delay:
+        await asyncio.sleep(RENDER_POLL_SECONDS)
+    entry = await _history(run, pid)
+    if entry is not None and _finished(entry):
+        return entry, None
+    return entry, await _queue_state(run, pid)
+
+
+async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> Object | None:
     missing = 0
     flag: bool | None = None
     while True:
-        entry = await _history(run, pid)
+        # queued() suspends or renews ctx.deadline. Scope the timer to one poll.
+        if _halt_reason(run):
+            return None
+        poll = await _until_stop(run.ctx, _poll(run, pid, flag is not None))
+        if poll is None:
+            return None
+        entry, state = poll
         if entry is not None and _finished(entry):
             return entry
-        state = await _queue_state(run, pid)
         if state is None and entry is None:
             missing += 1
             if missing >= RENDER_VANISHED_POLLS:
@@ -326,7 +348,6 @@ async def _wait(run: RenderRun, pid: str, progress: DrawProgress) -> Object:
             flag = waiting
             run.ctx.queued(waiting)
         await progress.queue(state)
-        await asyncio.sleep(RENDER_POLL_SECONDS)
 
 
 async def _cancel(run: RenderRun, pid: str) -> bool:
@@ -509,12 +530,26 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
         name = f"draw-{draw:04d}.json"
         await asyncio.to_thread((run.assignment.submitted_dir / name).write_text, _json(graph))
         evidence["file"] = name
+        await progress.send("submitting")
         if reason := _halt_reason(run):
             return RenderDraw("halted", halt=reason)
-        await progress.send("submitting")
-        response = await _request(
+        submission = _request(
             run.client, "POST", "/prompt", json={"prompt": graph, "client_id": run.client_id}
         )
+        try:
+            response = await _until_stop(run.ctx, submission, grace=run)
+        except RenderBlocked:
+            if _halt_reason(run) is None:
+                raise
+            response = None
+        if response is None:
+            evidence["status"] = "unconfirmed"
+            await run.report.submitted(draw, evidence)
+            diagnostic = _diag(
+                "stop" if run.ctx.stop.is_set() else "limit",
+                "Submission unconfirmed. No prompt ID received. ComfyUI may still finish.",
+            )
+            return RenderDraw("halted", halt=diagnostic)
         body = _json_body(response)
         if response.status_code == 200 and isinstance(body, dict) and body.get("prompt_id"):
             if body.get("node_errors"):
@@ -553,9 +588,7 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
             return pid
         await progress.accept(pid)
         try:
-            entry = (
-                None if _halt_reason(run) else await _until_stop(run.ctx, _wait(run, pid, progress))
-            )
+            entry = await _wait(run, pid, progress)
         except RenderBlocked as blocked:
             run.ctx.queued(False)
             await run.report.finished(draw, "failed", {"prompt_id": pid}, blocked.diagnostics)
@@ -567,9 +600,7 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
     diagnostics = run.rejected + _runtime_diagnostics(entry)
     await progress.send("retrieving")
     collected = Collection()
-    await _until_stop(
-        run.ctx, _collect(run, draw, entry, collected), grace=RENDER_CANCEL_GRACE_SECONDS
-    )
+    await _until_stop(run.ctx, _collect(run, draw, entry, collected), grace=run)
     diagnostics.extend(collected.rejected)
     facts = {
         "prompt_id": pid,
@@ -599,7 +630,7 @@ async def _halt(run: RenderRun, draw: int, pid: str) -> RenderDraw:
     collected = Collection()
     cancelled, active = False, True
     try:
-        async with asyncio.timeout(RENDER_CANCEL_GRACE_SECONDS):
+        async with asyncio.timeout_at(run.cancellation_deadline()):
             cancelled = await _cancel(run, pid)
             entry, active = await _settle(run, pid)
             if entry is not None:
@@ -617,10 +648,10 @@ async def _halt(run: RenderRun, draw: int, pid: str) -> RenderDraw:
 
 
 def _halt_reason(run: RenderRun) -> Diagnostic | None:
-    if run.ctx.stop.is_set():
-        return _diag("stop", "Stop requested during execution.")
     if _expired(run.ctx.deadline):
         return _diag("limit", "The execution deadline was reached.")
+    if run.ctx.stop.is_set():
+        return _diag("stop", "Stop requested during execution.")
     return None
 
 
