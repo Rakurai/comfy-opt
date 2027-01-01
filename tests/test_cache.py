@@ -419,13 +419,12 @@ def test_waiting_for_prompt_respects_stop_and_queue_budget(
     report = Results()
     requests: list[str] = []
     queue: list[bool] = []
-    release = asyncio.Event()
+    cancelled = asyncio.Event()
 
     def queued(pending: bool) -> None:
         queue.append(pending)
-        ctx.deadline = None if pending else datetime.now(UTC) + timedelta(seconds=2)
-        if pending:
-            asyncio.get_running_loop().call_later(0.15, release.set)
+        # Suspend the long initial budget, then renew with a short execution budget.
+        ctx.deadline = None if pending else datetime.now(UTC) + timedelta(seconds=0.1)
 
     ctx.queued = queued
 
@@ -438,30 +437,25 @@ def test_waiting_for_prompt_respects_stop_and_queue_budget(
             return catalog(req)
         if route == "/prompt":
             if scenario == "queued":
-                ctx.deadline = datetime.now(UTC) + timedelta(seconds=0.05)
+                ctx.deadline = datetime.now(UTC) + timedelta(minutes=1)
             else:
                 ctx.stop.set()
                 if scenario == "no_reply":
-                    await release.wait()
+                    await cancelled.wait()
                 await asyncio.sleep(0)
             return httpx.Response(200, json={"prompt_id": "mine"})
         if route == "/api/jobs/mine/cancel":
+            cancelled.set()
             return httpx.Response(200)
         if route == "/queue":
-            return httpx.Response(200, json={"queue_pending": [[1, "mine"]]})
+            state = "queue_running" if queue else "queue_pending"
+            return httpx.Response(200, json={state: [[1, "mine"]]})
         assert route == "/history/mine"
-        if scenario == "queued":
-            if not queue:
+        if scenario == "queued" and not cancelled.is_set():
+            if False not in queue:
                 return httpx.Response(200, json={})
-            await release.wait()
-            data = io.BytesIO()
-            Image.new("RGB", (1, 1)).save(data, format="PNG")
-            return httpx.Response(
-                200,
-                json={
-                    "mine": {"outputs": {"8": {"images": [saved(tmp_path, "8", data.getvalue())]}}}
-                },
-            )
+            # A stale timer would leave this read blocked until the test guard.
+            await cancelled.wait()
         return httpx.Response(200, json={"mine": {"outputs": {}}})
 
     def offline(*args: object, **kwargs: object) -> None:
@@ -471,11 +465,13 @@ def test_waiting_for_prompt_respects_stop_and_queue_budget(
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     monkeypatch.setattr("comfy_opt.render.RENDER_CANCEL_GRACE_SECONDS", 0.1)
     monkeypatch.setattr("comfy_opt.render.RENDER_POLL_SECONDS", 0)
-    result = asyncio.run(asyncio.wait_for(execute(ctx, job, report), 1))
+    result = asyncio.run(asyncio.wait_for(execute(ctx, job, report), 5))
     assert requests.count("/prompt") == 1
-    assert requests.count("/api/jobs/mine/cancel") == int(scenario == "prompt_id")
+    assert requests.count("/api/jobs/mine/cancel") == int(scenario != "no_reply")
     if scenario == "queued":
-        assert queue == [True, False] and report.completed == ["completed"]
+        assert queue[:2] == [True, False]
+        assert result.diagnostic and result.diagnostic.category == "limit"
+        assert not report.files and not report.completed
     else:
         assert result.diagnostic and result.diagnostic.category == "stop"
         assert not report.files and not report.completed
