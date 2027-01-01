@@ -113,7 +113,12 @@ def _check_movie_conversion(layout: Object, graph: Object) -> None:
                 if len(widgets) <= index or args.get(key) != widgets[index]:
                     raise SourceProblem(message)
         if kind == "SaveVideo":
-            if widgets[1:] not in (["mp4", "h264"], ["mp4", "h264", "auto"]):
+            # Installed ComfyUI also appends the fifth legacy codec widget.
+            if widgets[1:] not in (
+                ["mp4", "h264"],
+                ["mp4", "h264", "auto"],
+                ["mp4", "h264", "auto", "auto"],
+            ):
                 raise SourceProblem(message)
             # Artokun emits the hidden legacy default beside explicit dynamic widgets.
             if args.pop("codec", "auto") != "auto":

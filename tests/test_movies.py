@@ -170,6 +170,51 @@ def test_annotated_copy_and_hidden_default_preserve_review(
 
 
 @pytest.mark.parametrize(
+    ("legacy", "prompt_codec", "accepted"),
+    [("auto", "auto", True), ("auto", "av1", False), ("av1", "auto", False)],
+)
+def test_installed_resave_with_legacy_codec_widget_prepares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: str, prompt_codec: str, accepted: bool
+) -> None:
+    ctx = project(tmp_path, tmp_path / "capture")
+    _movie(tmp_path / "output/clip.mp4")
+    layout = {
+        "nodes": [
+            {"id": 1, "type": "LoadVideo", "widgets_values": ["clip.mp4 [output]", "image"]},
+            {"id": 2, "type": "Video Slice", "widgets_values": [1.25, 0.5, True]},
+            {
+                "id": 3,
+                "type": "SaveVideo",
+                "widgets_values": ["movie", "mp4", "h264", "auto", legacy],
+            },
+        ],
+        "links": [[1, 1, 0, 2, 0, "VIDEO"], [2, 2, 0, 3, 0, "VIDEO"]],
+    }
+    source = tmp_path / "graph.json"
+    source.write_text(json.dumps(layout))
+
+    async def convert(ui: Object, url: str, warnings: list[str]) -> Object:
+        converted = _graph()
+        converted["3"]["inputs"]["codec"] = prompt_codec
+        return converted
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        return httpx.Response(200, request=req, json=_schema())
+
+    monkeypatch.setattr("comfy_opt.prepare.convert", convert)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    review = asyncio.run(ComfyOpt().prepare(ctx, source))
+    assert bool(review.artifact) is accepted
+    if accepted:
+        assert review.artifact and not review.unresolved
+        assert json.loads(review.artifact.read_text()) == _graph()
+    else:
+        assert "lost settings" in review.unresolved[0]["message"]
+
+
+@pytest.mark.parametrize(
     "scenario", ["mixed", "bad", "cached", "partial", "ambiguous", "poster", "stop"]
 )
 def test_only_managed_originals_satisfy_savers(
