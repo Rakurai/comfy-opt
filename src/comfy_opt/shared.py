@@ -1,16 +1,129 @@
 """ComfyUI's loader syntax at the project filesystem boundary."""
 
+import asyncio
+from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
 from jsonpointer import JsonPointer
-from loam.adapter import Bindings, Object
+from loam.adapter import Bindings, MediaSaver, MediaSlot, Object
+from pydantic import TypeAdapter
 
 IMAGE_LOADERS = frozenset({"LoadImage", "LoadImageMask", "LoadImageOutput"})
 
 
+LOADER_WIDGETS = {**dict.fromkeys(IMAGE_LOADERS, "image"), "LoadVideo": "file"}
+SAVER_KINDS: dict[str, Literal["image", "video"]] = {"SaveImage": "image", "SaveVideo": "video"}
+_SLOTS = TypeAdapter(list[MediaSlot])
+_SAVERS = TypeAdapter(list[MediaSaver])
+
+
+def binding_map(controls: Object) -> dict[str, str]:
+    if "slots" not in controls and "savers" not in controls:
+        images = controls.get("images", {})
+        if not isinstance(images, dict) or any(
+            not isinstance(v, str) or not v for v in images.values()
+        ):
+            raise ValueError("Invalid image bindings.")
+        return dict(images)
+    if "images" in controls:
+        raise ValueError("Use slots and savers without an images map.")
+    slots = _SLOTS.validate_python(controls.get("slots"))
+    savers = _SAVERS.validate_python(controls.get("savers"))
+    if (
+        controls["slots"] != [asdict(x) for x in slots]
+        or controls["savers"] != [asdict(x) for x in savers]
+        or any(type(x["minimum"]) is not int or x["minimum"] != 1 for x in controls["savers"])
+    ):
+        raise ValueError("Expected exact native slot and saver declarations.")
+    nodes = [x.node for x in slots] + [s.node for s in savers]
+    if not all(nodes) or len(set(nodes)) != len(nodes):
+        raise ValueError("Each loader and saver needs a distinct node ID.")
+    kinds: dict[str, str] = {}
+    for slot in slots:
+        if not slot.binding or slot.widget != ("file" if slot.kind == "video" else "image"):
+            raise ValueError(f"Check the binding and widget for node {slot.node}.")
+        if kinds.setdefault(slot.binding, slot.kind) != slot.kind:
+            raise ValueError(f"Binding {slot.binding!r} cannot supply two different media kinds.")
+    return {slot.node: slot.binding for slot in slots}
+
+
+def media_controls(graph: Object, bindings: dict[str, str]) -> Object:
+    if not any(n["class_type"] in {"LoadVideo", "SaveVideo"} for n in graph.values()):
+        return {"images": bindings}
+    slots: list[MediaSlot] = []
+    savers: list[MediaSaver] = []
+    for node in sorted(graph):
+        kind = graph[node]["class_type"]
+        if kind in LOADER_WIDGETS:
+            if node not in bindings:
+                raise ValueError(f"Bind {kind} node {node}.")
+            slots.append(
+                MediaSlot(
+                    node,
+                    LOADER_WIDGETS[kind],
+                    "video" if kind == "LoadVideo" else "image",
+                    bindings[node],
+                )
+            )
+        if kind in SAVER_KINDS:
+            savers.append(MediaSaver(node, SAVER_KINDS[kind]))
+    result = {"slots": [asdict(x) for x in slots], "savers": [asdict(y) for y in savers]}
+    if binding_map(result) != bindings:
+        raise ValueError("Remove obsolete media bindings.")
+    return result
+
+
+def check_declarations(graph: Object, controls: Object) -> None:
+    bindings = binding_map(controls)
+    expected = media_controls(graph, bindings)
+    for section in ("slots", "savers"):
+        rows = controls.get(section, [])
+        if (section in controls) != (section in expected) or sorted(
+            rows, key=lambda x: x["node"]
+        ) != expected.get(section, []):
+            raise ValueError(
+                f"Reviewed {section} do not match the workflow. Review the graph again."
+            )
+
+
+async def verify_bindings(
+    graph: Object, controls: Object, inputs: Bindings, stop: asyncio.Event, *, full: bool = True
+) -> None:
+    from .movies import DecodeBudget, decoder, inspect_media, validate_movie
+
+    check_declarations(graph, controls)
+    if any(s["kind"] == "video" for s in controls.get("savers", [])):
+        try:
+            await asyncio.to_thread(decoder)
+        except ImportError as exc:
+            raise ValueError(str(exc)) from exc
+    checked: set[str] = set()
+    budget = DecodeBudget()
+    for node, binding in binding_map(controls).items():
+        if binding in checked:
+            continue
+        checked.add(binding)
+        path = inputs.get(binding)
+        if "slots" not in controls and isinstance(path, list) and path:
+            path = path[0]
+        if not isinstance(path, Path):
+            raise ValueError(f"inputs.{binding}: assign one shared original.")
+        if graph[node]["class_type"] == "LoadVideo":
+            facts = await validate_movie(path, stop, budget) if full else await inspect_media(path)
+            if facts.kind != "video" or facts.issue or facts.has_audio:
+                raise ValueError(
+                    f"inputs.{binding}: {facts.reason or 'Expected a silent H.264 MP4.'}"
+                )
+        else:
+            facts = await inspect_media(path)
+            if facts.kind != "image" or facts.issue:
+                raise ValueError(f"inputs.{binding}: expected an image.")
+
+
 def frozen_loader_conflict(graph: Object, controls: Object, node: str, filename: str) -> str | None:
     """Return the frozen widget path if binding this original would change it."""
-    widget = JsonPointer.from_parts([node, "inputs", "image"])
+    widget = JsonPointer.from_parts([node, "inputs", LOADER_WIDGETS[graph[node]["class_type"]]])
     if widget.path in controls.get("frozen", []) and widget.resolve(graph) != filename:
         return widget.path
     return None
@@ -77,9 +190,10 @@ class SharedMedia:
         values: dict[str, str] = {}
         for node, binding in images.items():
             row = graph.get(node, {})
-            original = row.get("inputs", {}).get("image")
-            if row.get("class_type") not in IMAGE_LOADERS or not isinstance(original, str):
-                raise ValueError(f"Expected a native image loader with a filename at node {node}.")
+            key = LOADER_WIDGETS.get(row.get("class_type", ""), "")
+            original = row.get("inputs", {}).get(key)
+            if not key or not isinstance(original, str):
+                raise ValueError(f"Expected a native file loader with a filename at node {node}.")
             bound = inputs.get(binding)
             path = bound[0] if isinstance(bound, list) and bound else bound
             if not isinstance(path, Path):

@@ -1,7 +1,7 @@
 # comfy-opt
 
 The ComfyUI adapter for Loam. It prepares and validates workflows, renders them on a
-project's own ComfyUI instance and measures the resulting images. Read the
+project's own ComfyUI instance and verifies still and movie originals. Read the
 [requirements](docs/PRD.md) for intended behavior and the
 [architecture](docs/architecture.md) for design and known limits.
 
@@ -33,6 +33,12 @@ uv sync
 ```
 
 `make setup` runs the same sync and also points git hooks at `.githooks`.
+
+For [native movie support](docs/architecture.md#movies), use `uv sync --extra video`
+and install `comfy-opt[video]` in the environment running Loam. Still workflows
+remain available without PyAV. Movie workflows require compatible native
+ComfyUI nodes and an H.264 decoder.
+
 Loam discovers `comfy-opt` through the `loam.adapters` entry point in the
 environment running the service. A checkout-local sync only installs into
 this project's environment.

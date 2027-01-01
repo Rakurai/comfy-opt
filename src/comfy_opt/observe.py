@@ -386,6 +386,15 @@ async def observe(
             return
         kind = evidence.subject.kind
         applicable = [q for q in questions if q.scope == kind]
+        if str(evidence.facts.get("media_type", "")).startswith("video/"):
+            for q in applicable:
+                await report.answer(
+                    evidence.subject,
+                    q.id,
+                    {"unavailable": "Still-image methods cannot evaluate a movie."},
+                    _method(q),
+                )
+            continue
         measured = [q for q in applicable if q.method == "measure"]
         judged = [q for q in applicable if q.method == "judge"]
         if measured:

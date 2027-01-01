@@ -6,7 +6,7 @@ The [architecture](architecture.md) describes how the adapter meets these requir
 
 ## Requirements
 
-**C1 · Supply domain expertise independently.** Installing and configuring an adapter authorizes its declared tools. Enable Loam to support ComfyUI image workflows without installing Optimus. Describe the editable artifact, inputs, configuration, available controls, sampling capabilities, measurements and question templates. Explain bounds, defaults and incompatible choices. Make current installed models and node definitions discoverable with useful reasons when unavailable. A configured starting checkpoint can guide a compatible new text-to-image request. Confirm availability on the project server and respect requested and inherited choices.
+**C1 · Supply domain expertise independently.** Installing and configuring an adapter authorizes its declared tools. Enable Loam to support ComfyUI image and short movie workflows without installing Optimus. Describe the editable artifact, inputs, configuration, available controls, sampling capabilities, measurements and question templates. Explain bounds, defaults and incompatible choices. Make current installed models and node definitions discoverable with useful reasons when unavailable. A configured starting checkpoint can guide a compatible new text-to-image request. Confirm availability on the project server and respect requested and inherited choices.
 
 Provide focused authoring tools and domain guidance. Studio may use node discovery and Optimus may use advice on interventions, model dependencies, sources of variation and interpretation. Ordinary execution needs neither. Loam records evidence, Trellis manages navigation and Optimus owns experimental decisions.
 
@@ -46,6 +46,12 @@ Return one independent typed answer or specific unavailable reason for each requ
 
 The same capabilities apply to retained subjects selected later. The adapter neither chooses experimental objectives nor determines which change the operator should keep. Keep credentials out of records, reports and logs.
 
+## Native movie editing
+
+Allow a saved workflow with native LoadVideo, Video Slice and SaveVideo, exact scalar edits and original reuse. Preserve loaded file identity, seconds, strict duration and explicit MP4/H.264 choices through review, editable copy and submission. Accept short silent constant-rate H.264 MP4 up to 64 MiB, 30 seconds, 1080p and 30 fps. Native trimming may re-encode. Report unavailable decoding and unsupported profiles before execution. A soundtrack remains part of its original and blocks managed processing until preservation is supported.
+
+For movie workflows require a fresh validated result per managed saver. Each SaveVideo needs one unambiguous movie. Keep genuine still siblings on failure, including batches. An ancillary poster never counts. Still-only completion remains unchanged. Allow bounded inspection of authorized files and one requested timestamped frame. Preserve actual presentation timestamps and keep derivatives outside managed evidence. Return explicit unavailable reasons for still methods on movies.
+
 ## Acceptance examples
 
 - Import a saved workflow with bypassed nodes, reroutes and primitives. Preserve the intended connections and values or identify the unresolved node and input before publication.
@@ -62,4 +68,4 @@ The same capabilities apply to retained subjects selected later. The adapter nei
 
 ## Scope
 
-The operator installs and maintains ComfyUI, and each project's instance runs from that installation. Managing models across instances, downloading models, training, video workflows and arbitrary custom-node coverage are outside this PRD.
+The operator installs and maintains ComfyUI, and each project's instance runs from that installation. Managing models across instances, downloading models, training, standalone audio, temporal scoring, movie metadata publication and arbitrary custom-node coverage are outside this PRD.

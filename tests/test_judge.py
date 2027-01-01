@@ -195,3 +195,24 @@ def test_decoding_is_off_the_loop_once_per_subject_and_stops_between_subjects(
     report = asyncio.run(scenario())
     assert decoded == ["a.png"]
     assert list(report.results) == ["width", "height", "mean_luminance"]
+
+
+def test_movie_skips_still_measurement_and_judge_even_with_a_poster(tmp_path: Path) -> None:
+    facility = FakeFacility({})
+    ctx = Context({}, [], [], {}, None, asyncio.Event(), project_root=tmp_path, agents=facility)
+    subject = Evidence(
+        Subject(kind="output", id="movie"),
+        {"media_type": "video/mp4"},
+        [_png(tmp_path / "poster.png")],
+    )
+    questions = [
+        Question(id="ask", scope="output", type="boolean", method="judge"),
+        Question(
+            id="read", scope="output", type="boolean", method="measure", measurement="decodable"
+        ),
+    ]
+    report = Recorder()
+    asyncio.run(observe(ctx, questions, [subject], report))
+    assert not facility.assignments and all(
+        "unavailable" in report.results[q.id] for q in questions
+    )

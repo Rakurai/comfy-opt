@@ -9,6 +9,7 @@ from jsonpointer import JsonPointer
 from loam.adapter import Object
 
 from comfy_opt.render import RENDER_RESOURCE_INPUTS
+from comfy_opt.shared import LOADER_WIDGETS, SAVER_KINDS, binding_map, check_declarations
 from comfy_opt.sources import _SEEDS, eligible_sources
 from comfy_opt.validate import (
     _MISSING,
@@ -19,7 +20,7 @@ from comfy_opt.validate import (
     _is_graph,
     _is_int,
     _is_link,
-    _loads_image,
+    _loads_media,
     _pointer_list,
     _resolve,
     object_info,
@@ -38,7 +39,7 @@ async def inspect_workflow(
     """Describe effective inputs and literal resource choices without validating a request."""
     if not _is_graph(graph):
         return "Unknown workflow structure. Bindings and resources unavailable."
-    images = controls.get("images", {})
+    images = binding_map(controls)
     if not isinstance(images, dict) or not all(isinstance(v, str) for v in images.values()):
         return "Invalid image bindings. Workflow inspection incomplete."
 
@@ -52,7 +53,7 @@ async def inspect_workflow(
         except TimeoutError:
             pass
 
-    loaders: dict[str, list[str]] = {nid: [] for nid in graph if _loads_image(graph, nid)}
+    loaders: dict[str, list[str]] = {nid: [] for nid in graph if _loads_media(graph, nid)}
     resources: list[str] = []
     conditioning: list[str] = []
     for nid, node in graph.items():
@@ -67,7 +68,7 @@ async def inspect_workflow(
         for name, value in node["inputs"].items():
             if _is_link(value) and str(value[0]) in loaders:
                 loaders[str(value[0])].append(f"out{value[1]} → {nid} {cls}.{name}")
-            if not isinstance(value, str) or (nid in images and name == "image"):
+            if not isinstance(value, str) or (nid in images and name == LOADER_WIDGETS.get(cls)):
                 continue
             if name not in RENDER_RESOURCE_INPUTS and not (
                 "load" in cls.lower() and value.lower().endswith(MODEL_EXTENSIONS)
@@ -95,7 +96,7 @@ async def inspect_workflow(
 def _image_bindings(
     images: Object, loaders: dict[str, list[str]], inputs: dict[str, str | list[str]]
 ) -> list[str]:
-    lines = ["Effective image bindings (file labels only)"] if loaders or inputs or images else []
+    lines = ["Effective file bindings (file labels only)"] if loaders or inputs or images else []
     used: set[str] = set()
     for nid, consumers in loaders.items():
         binding = images.get(nid)
@@ -177,8 +178,8 @@ async def scalar_fields(
                 or _is_link(value)
                 or path in hidden
                 or any(path == ptr or path.startswith(ptr + "/") for ptr in frozen)
-                or (name == "image" and _loads_image(graph, node_id))
-                or (node["class_type"] == "SaveImage" and name == "filename_prefix")
+                or (name == LOADER_WIDGETS.get(node["class_type"]))
+                or (node["class_type"] in SAVER_KINDS and name == "filename_prefix")
             ):
                 continue
             found = _field(spec, value)
@@ -271,16 +272,17 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
         if not 0 <= row["start"] < 2**64:
             raise _fail(f"{row['path']} is outside the unsigned 64-bit range")
 
+    check_declarations(graph, controls)
     uploads = submitted.get("uploads", {})
-    images = controls.get("images", {})
+    images = binding_map(controls)
     if not isinstance(uploads, dict) or uploads.keys() != images.keys():
         raise _fail("recorded loader names do not match the image bindings")
     for node, name in uploads.items():
         if (
             not isinstance(name, str)
             or not name
-            or not _loads_image(graph, node)
-            or graph[node]["inputs"]["image"] != name
+            or not _loads_media(graph, node)
+            or graph[node]["inputs"][LOADER_WIDGETS[graph[node]["class_type"]]] != name
         ):
             raise _fail(f"loader {node} does not match the image submitted for the sample")
     return {**copy.deepcopy(controls), "randomness": rows}

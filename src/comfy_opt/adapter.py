@@ -9,6 +9,7 @@ from loam.adapter import Object
 
 from comfy_opt import __version__
 from comfy_opt.editor import inspect_workflow, lock_controls, scalar_fields
+from comfy_opt.movies import inspect_media, media_frame
 from comfy_opt.observe import MEASUREMENTS, METHODS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
@@ -49,6 +50,8 @@ def _changes_schema() -> Object:
 
 
 class ComfyOpt:
+    inspect_media = staticmethod(inspect_media)
+    media_frame = staticmethod(media_frame)
     prepare = staticmethod(prepare)
     editable_copy = staticmethod(editable_copy)
     execute = staticmethod(execute)

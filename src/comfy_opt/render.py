@@ -14,19 +14,27 @@ import re
 import secrets
 import uuid
 from collections.abc import Coroutine, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 from jsonpointer import JsonPointer
-from loam.adapter import Assignment, Context, ExecuteReport, ExecutionResult
+from loam.adapter import Assignment, Context, ExecuteReport, ExecutionResult, MediaFacts
 from loam.models import Diagnostic
 from PIL import Image
 
+from .movies import DecodeBudget, validate_movie
 from .progress import DrawProgress, watch
-from .shared import IMAGE_LOADERS, SharedMedia, frozen_loader_conflict
+from .shared import (
+    LOADER_WIDGETS,
+    SAVER_KINDS,
+    SharedMedia,
+    binding_map,
+    frozen_loader_conflict,
+    verify_bindings,
+)
 from .validate import _is_graph, _is_link, object_info, writer_problem
 
 type Object = dict[str, Any]
@@ -421,28 +429,35 @@ def _prefix(scope: str, node: str) -> str:
 
 
 def _result_path(run: RenderRun, node: str, item: Object) -> Path:
-    if run.graph.get(node, {}).get("class_type") != "SaveImage":
+    kind = SAVER_KINDS.get(run.graph.get(node, {}).get("class_type", ""))
+    if not kind:
         raise ValueError("Unexpected producer")
+    suffix = "mp4" if kind == "video" else "png"
     prefix = Path(_prefix(run.assignment.output_scope, node))
     name = item["filename"]
     if (
         item.get("type") != "output"
         or item.get("subfolder") != prefix.parent.as_posix()
         or not isinstance(name, str)
-        or not re.fullmatch(rf"{prefix.name}_[0-9]{{5,}}_\.png", name)
+        or not re.fullmatch(rf"{prefix.name}_[0-9]{{5,}}_\.{suffix}", name)
     ):
         raise ValueError("Wrong file type, scope or saver name")
     path = run.media.resolve(f"{prefix.parent}/{name} [output]")
-    if path in run.seen:
-        raise ValueError("Previously reported output")
     return path
 
 
-def _verified_output(run: RenderRun, node: str, item: Object) -> tuple[Path, str]:
+def _verified_output(run: RenderRun, node: str, item: Object) -> tuple[Path, MediaFacts]:
     path = _result_path(run, node, item)
+    if path in run.seen:
+        raise ValueError("Previously reported output")
     with Image.open(path) as image:
         image.load()
-        return path, image.get_format_mimetype() or "application/octet-stream"
+        return path, MediaFacts(
+            "image",
+            image.get_format_mimetype() or "application/octet-stream",
+            image.width,
+            image.height,
+        )
 
 
 @dataclass
@@ -451,19 +466,48 @@ class Collection:
     producers: dict[str, str] = field(default_factory=dict)
     rejected: list[Diagnostic] = field(default_factory=list)
     cached: bool = False
+    media: Object = field(default_factory=dict)
 
 
 async def _collect(run: RenderRun, draw: int, entry: Object, result: Collection) -> None:
     cached = _cached_nodes(entry)
+    candidates: dict[str, set[Path]] = {}
+    for node, item in _iter_outputs(entry):
+        if node not in cached and run.graph.get(node, {}).get("class_type") == "SaveVideo":
+            try:
+                candidate = _result_path(run, node, item)
+            except ValueError:
+                continue
+            if candidate not in run.seen:
+                candidates.setdefault(node, set()).add(candidate)
+    budget = DecodeBudget()
+    inspected: set[Path] = set()
     for node, item in _iter_outputs(entry):
         if item.get("type") in ("input", "temp"):
             continue
-        if node in cached and run.graph.get(node, {}).get("class_type") == "SaveImage":
+        if node in cached and run.graph.get(node, {}).get("class_type") in SAVER_KINDS:
             run.notes.append(f"Draw {draw} omitted cached output from node {node}.")
             result.cached = True
             continue
         try:
-            path, media = await asyncio.to_thread(_verified_output, run, node, item)
+            if run.graph.get(node, {}).get("class_type") == "SaveVideo":
+                if isinstance(item["filename"], str) and item["filename"].endswith(".png"):
+                    continue
+                path = _result_path(run, node, item)
+                if path in inspected:
+                    continue
+                if path in run.seen:
+                    raise ValueError("Previously reported output")
+                if len(candidates.get(node, set())) != 1:
+                    raise ValueError("Ambiguous movie delivery")
+                inspected.add(path)
+                facts = await validate_movie(path, run.ctx.stop, budget)
+                if facts.issue or facts.kind != "video":
+                    raise ValueError(facts.reason or "Expected a movie")
+            else:
+                path, facts = await asyncio.to_thread(_verified_output, run, node, item)
+            media = facts.media_type
+            result.media[path.relative_to(run.media.root).as_posix()] = asdict(facts)
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
             name = str(item["filename"])
             problem = str(exc) if isinstance(exc, ValueError) else "cannot decode image"
@@ -490,7 +534,7 @@ def _save_image_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, lis
     """Trace submitted links only. A path does not establish visual influence."""
     result: dict[str, list[str]] = {}
     for node, definition in graph.items():
-        if definition["class_type"] != "SaveImage":
+        if definition["class_type"] not in SAVER_KINDS:
             continue
         seen: set[str] = set()
         pending = [node]
@@ -512,17 +556,22 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
     overrides = _overrides(run, graph, draw)
     # Stable operational routing preserves ComfyUI's cache for identical prompts.
     for key, node in graph.items():
-        if node["class_type"] == "SaveImage":
+        if node["class_type"] in SAVER_KINDS:
             node["inputs"]["filename_prefix"] = _prefix(run.assignment.output_scope, key)
     evidence: Object = {"draw": draw, "overrides": overrides}
     try:
         values = run.names
         for node, name in values.items():
-            graph[node]["inputs"]["image"] = name
+            graph[node]["inputs"][LOADER_WIDGETS[graph[node]["class_type"]]] = name
         evidence["uploads"] = values
+        if "savers" in run.assignment.controls:
+            evidence["savers"] = [
+                row | {"prefix": _prefix(run.assignment.output_scope, row["node"])}
+                for row in run.assignment.controls["savers"]
+            ]
         if values:
             evidence["save_image_inputs"] = _save_image_inputs(
-                graph, run.assignment.controls["images"]
+                graph, binding_map(run.assignment.controls)
             )
         evidence["seeds"] = {item["path"]: item["value"] for item in overrides}
         evidence["output_scope"] = run.assignment.output_scope
@@ -607,19 +656,33 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
         "files": len(collected.files),
         "rejected": len(collected.rejected),
         "producers": collected.producers,
+        "media": collected.media,
     }
     if reason := _halt_reason(run):
         await _late(run, draw, collected)
         reason.details["prompt_id"] = pid
         return RenderDraw("halted", halt=reason)
     if not collected.files and not diagnostics:
-        if collected.cached:
+        if (collected.cached or run.assignment.controls.get("savers")) and all(
+            s["node"] in _cached_nodes(entry) for s in run.assignment.controls.get("savers", [])
+        ):
             run.notes.append(f"Draw {draw} was a cached repeat and produced no new sample.")
             return RenderDraw("cached")
         diagnostics.append(_diag("candidate", "The graph produced no saved output for this draw."))
+    missing = [
+        s["node"]
+        for s in run.assignment.controls.get("savers", [])
+        if s["node"] not in collected.producers.values()
+    ]
+    if missing:
+        facts["missing_savers"] = missing
+        diagnostics.extend(
+            _diag("other", f"Saver {node} produced no fresh usable result.", node, node=node)
+            for node in missing
+        )
     for path, media in collected.files.items():
         await run.report.output(draw, path, media)
-    outcome = "completed" if collected.files else "failed"
+    outcome = "completed" if collected.files and not missing else "failed"
     await run.report.finished(draw, outcome, facts, diagnostics)
     return RenderDraw(outcome, outcome == "failed" and _blocks(diagnostics))
 
@@ -680,10 +743,20 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         if folder.resolve() != folder or (folder.exists() and not folder.is_dir()):
             raise ValueError("Unsafe managed output directory.")
         names = await asyncio.to_thread(
-            media.bindings, graph, assignment.controls.get("images", {}), assignment.inputs
+            media.bindings, graph, binding_map(assignment.controls), assignment.inputs
         )
     except ValueError as exc:
         return ExecutionResult(diagnostic=_diag("dependency", str(exc)))
+    try:
+        await _until_stop(
+            ctx, verify_bindings(graph, assignment.controls, assignment.inputs, ctx.stop)
+        )
+    except ValueError as exc:
+        return ExecutionResult(diagnostic=_diag("dependency", str(exc)))
+    if ctx.stop.is_set() or _expired(ctx.deadline):
+        return ExecutionResult(
+            diagnostic=_diag("stop" if ctx.stop.is_set() else "limit", "Stopped validating inputs.")
+        )
     catalog = await _until_stop(ctx, object_info(base))
     if catalog is None:
         return ExecutionResult(
@@ -696,8 +769,8 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         return ExecutionResult(
             diagnostic=_diag("infrastructure", f"Cannot check writers: {reason}")
         )
-    if not any(row["class_type"] == "SaveImage" for row in graph.values()):
-        return ExecutionResult(diagnostic=_diag("candidate", "Add a routable SaveImage node."))
+    if not any(row["class_type"] in SAVER_KINDS for row in graph.values()):
+        return ExecutionResult(diagnostic=_diag("candidate", "Add a routable managed saver."))
     for node, row in graph.items():
         kind = row["class_type"]
         if kind not in info:
@@ -706,7 +779,7 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
             )
         if problem := writer_problem(row, info[kind]):
             return ExecutionResult(diagnostic=_diag("candidate", f"Node {node}: {problem}"))
-        if kind in IMAGE_LOADERS:
+        if kind in LOADER_WIDGETS:
             if node not in names:
                 return ExecutionResult(diagnostic=_diag("candidate", f"Bind {kind} node {node}."))
             if path := frozen_loader_conflict(graph, assignment.controls, node, names[node]):

@@ -15,9 +15,17 @@ from mcp.client.stdio import stdio_client
 from mcp.types import TextContent
 from PIL import Image
 
-from comfy_opt.shared import IMAGE_LOADERS, SharedMedia, frozen_loader_conflict
+from comfy_opt.shared import (
+    LOADER_WIDGETS,
+    SAVER_KINDS,
+    SharedMedia,
+    binding_map,
+    frozen_loader_conflict,
+    media_controls,
+    verify_bindings,
+)
 from comfy_opt.sources import eligible_sources
-from comfy_opt.validate import links, object_info, resources
+from comfy_opt.validate import links, object_info, resources, writer_problem
 
 
 def write(path: Path, data: Object) -> None:
@@ -75,7 +83,57 @@ async def _convert_saved(layout: Object, url: str, warnings: list[str]) -> Objec
     graph = await convert(protect(layout), url, warnings)
     if integers:
         graph = restore(graph)
+    _check_movie_conversion(layout, graph)
     return graph
+
+
+def _check_movie_conversion(layout: Object, graph: Object) -> None:
+    """Require actual saved choices and links to survive native UI conversion."""
+    for row in layout["nodes"]:
+        kind = row.get("type")
+        if kind not in ("LoadVideo", "Video Slice", "SaveVideo"):
+            continue
+        node = str(row["id"])
+        target = graph.get(node, {})
+        args = target.get("inputs", {})
+        widgets = row.get("widgets_values", [])
+        message = f"Node {node} ({kind}) lost settings during conversion. Review the API graph."
+        if target.get("class_type") != kind or not isinstance(widgets, list):
+            raise SourceProblem(message)
+        if kind == "LoadVideo":
+            if not widgets or not isinstance(widgets[0], str):
+                raise SourceProblem(message)
+            # Conversion can replace picker entries absent from a stale server list.
+            args["file"] = widgets[0]
+        if kind == "Video Slice":
+            for index, key in enumerate(("start_time", "duration", "strict_duration")):
+                if len(widgets) <= index or args.get(key) != widgets[index]:
+                    raise SourceProblem(message)
+        if kind == "SaveVideo":
+            if widgets[1:] not in (["mp4", "h264"], ["mp4", "h264", "auto"]):
+                raise SourceProblem(message)
+            # Artokun emits the hidden legacy default beside explicit dynamic widgets.
+            if args.pop("codec", "auto") != "auto":
+                raise SourceProblem(message)
+            for key, val in zip(
+                ("filename_prefix", "format", "format.codec", "format.codec.encoding"),
+                widgets,
+                strict=False,
+            ):
+                if key in args and args[key] != val:
+                    raise SourceProblem(message)
+                args[key] = val
+        if kind != "LoadVideo":
+            links = [
+                link
+                for link in layout.get("links", [])
+                if isinstance(link, list)
+                and len(link) >= 5
+                and str(link[3]) == node
+                and link[4] == 0
+            ]
+            if len(links) != 1 or args.get("video") != [str(links[0][1]), links[0][2]]:
+                raise SourceProblem(message)
 
 
 class SourceProblem(ValueError):
@@ -85,6 +143,7 @@ class SourceProblem(ValueError):
 def discover(
     graph: Object, parent: Object, old: Object, result: Prepared, media: SharedMedia
 ) -> None:
+    prior_bindings = binding_map(old)
     previous = {r["path"]: r for r in old.get("randomness", [])}
     sources: list[Object] = []
     images: dict[str, str] = {}
@@ -99,12 +158,17 @@ def discover(
         kind = node["class_type"]
         inputs = node["inputs"]
         before = parent.get(node_id, {})
-        if kind == "SaveImage" and str(inputs.get("filename_prefix", "")).startswith("Trellis/"):
+        if kind in SAVER_KINDS and str(inputs.get("filename_prefix", "")).startswith("Trellis/"):
             inputs["filename_prefix"] = before.get("inputs", {}).get("filename_prefix", "ComfyUI")
-        if kind in IMAGE_LOADERS:
-            binding = old.get("images", {}).get(node_id, node_id)
+        if kind in LOADER_WIDGETS:
+            widget = LOADER_WIDGETS[kind]
+            binding = (
+                prior_bindings.get(node_id, node_id)
+                if LOADER_WIDGETS.get(before.get("class_type")) == widget
+                else node_id
+            )
             images[node_id] = binding
-            name = inputs.get("image")
+            name = inputs.get(widget)
             try:
                 image = media.resolve(name) if isinstance(name, str) else None
             except ValueError:
@@ -118,7 +182,7 @@ def discover(
                     f"conflict on binding {binding!r}. Use one photo or separate bindings."
                 )
             if image is not None:
-                if before.get("class_type") == kind and before["inputs"].get("image") != name:
+                if before.get("class_type") == kind and before["inputs"].get(widget) != name:
                     result.warnings.append(
                         f"{kind} node {node_id} changed to {name!r}. Check input {binding!r}."
                     )
@@ -145,7 +209,9 @@ def discover(
         )
     if blockers:
         raise SourceProblem(". ".join(blockers))
-    result.controls = dict(randomness=sources, frozen=old.get("frozen", []), images=images)
+    result.controls = dict(
+        randomness=sources, frozen=old.get("frozen", []), **media_controls(graph, images)
+    )
 
 
 async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Prepared:
@@ -194,7 +260,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
         else:
             result.warnings.extend(
                 d.message
-                for d in resources(ctx, graph, info, parent, set(result.controls["images"]))
+                for d in resources(ctx, graph, info, parent, set(binding_map(result.controls)))
             )
         write(folder / "workflow.json", graph)
         result.artifact = folder / "workflow.json"
@@ -216,16 +282,16 @@ async def editable_copy(
     warnings: list[str] = []
     async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=15) as client:
         media = SharedMedia(ctx.project_root, ctx.settings)
-        values = await asyncio.to_thread(
-            media.bindings, graph, controls.get("images", {}), ctx.inputs
-        )
+        values = await asyncio.to_thread(media.bindings, graph, binding_map(controls), ctx.inputs)
+        if "slots" in controls:
+            await verify_bindings(graph, controls, ctx.inputs, ctx.stop, full=False)
         for node, filename in values.items():
             if path := frozen_loader_conflict(graph, controls, node, filename):
                 warnings.append(
                     f"Frozen {path} differs from the bound filename. "
                     "The copy uses the bound photo. Restore the frozen value to publish."
                 )
-            graph[node]["inputs"]["image"] = filename
+            graph[node]["inputs"][LOADER_WIDGETS[graph[node]["class_type"]]] = filename
         defs = (await client.get("/object_info")).raise_for_status().json()
     nodes: dict[str, Object] = {}
     links: list[list[Any]] = []
@@ -246,7 +312,9 @@ async def editable_copy(
             raise SourceProblem(f"Node {key}: {kind} is not installed")
         definition = defs[kind]
         inputs = row["inputs"]
-        if kind == "SaveImage" and not isinstance(inputs.get("filename_prefix"), list):
+        if kind == "SaveVideo" and (issue := writer_problem(row, definition)):
+            raise SourceProblem(f"Node {key}: {issue}")
+        if kind in SAVER_KINDS and not isinstance(inputs.get("filename_prefix"), list):
             inputs["filename_prefix"] = f"Trellis/{dest.stem}/preview"
             routed = True
         elif definition.get("output_node"):
@@ -258,6 +326,17 @@ async def editable_copy(
             **definition["input"].get("required", {}),
             **definition["input"].get("optional", {}),
         }.items():
+            if kind == "SaveVideo" and name == "format":
+                widgets.extend(
+                    [
+                        inputs["format"],
+                        inputs["format.codec"],
+                        inputs.get("format.codec.encoding", "auto"),
+                    ]
+                )
+                continue
+            if kind == "SaveVideo" and name == "codec":
+                continue  # Legacy hidden control.
             typ = spec[0]
             opts = spec[1] if len(spec) > 1 else {}
             val = inputs.get(name, opts.get("default"))

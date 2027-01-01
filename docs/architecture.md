@@ -9,7 +9,7 @@ Loam assigns work and records evidence. Trellis manages the per-project
 ComfyUI process. Optimus can request work through Loam but has no role in
 executing a draw.
 Trellis owns editable workspace paths and previews. The adapter derives the
-SaveImage prefix `Trellis/ID/preview` from the assigned filename `ID.json`.
+SaveImage or SaveVideo prefix `Trellis/ID/preview` from the assigned filename `ID.json`.
 Inspection copies never supply a new change automatically.
 Managed saves stay in the project output directory. Loam records their project-relative paths.
 
@@ -18,7 +18,7 @@ Managed saves stay in the project output directory. Loam records their project-r
 Preview review reads the selected shared PNG in place. The capture snapshots
 its prompt and available layout, and retains the original by reference. Reopening a published capture uses the
 retained executable and controls, independent of later workspace edits.
-Review restores the parent’s SaveImage prefix in place of preview routing.
+Review restores the parent’s SaveImage or SaveVideo prefix in place of preview routing.
 Review flags changed loader filenames. Two distinct paths conflict when they
 claim the same logical binding, even when their bytes match. Capture also
 blocks a missing file paired with a resolved file under one binding. A directory
@@ -27,7 +27,7 @@ including when the directory is inside the project.
 
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
-seed inputs. An ambiguous link blocks preparation. Each LoadImage needs a
+seed inputs. An ambiguous link blocks preparation. Each LoadImage or LoadVideo needs a
 stable input binding. Review uses the prior binding for a retained loader and
 its node ID otherwise. A missing input identifies that binding separately from
 the filename in the example.
@@ -58,7 +58,7 @@ Trellis checks the running instance. Independent callers must ensure ComfyUI
 sees the same directories. Use additive writes. Old private and external files
 need explicit import before binding. Historical evidence remains readable.
 
-Capture, editable copies and execution use native image loader names. A file
+Capture, editable copies and execution use native loader names. A file
 in the input directory uses its relative name. A result can be reused as
 `Loam/managed/example/8_00001_.png [output]`. Temporary references, escaping
 paths and symlink aliases are rejected. The first path of a list supplies
@@ -67,7 +67,7 @@ over construction inputs. A conflict with a frozen filename warns on copy
 and blocks submission. The existing `submitted.uploads` map holds exact
 loader values for lock checks. No transfer is involved.
 
-Loam assigns a stable scope per change in a project. SaveImage needs a literal
+Loam assigns a stable scope per change in a project. Each SaveImage or SaveVideo needs a literal
 prefix. Execution replaces it with `Loam/managed/<scope>/<node token>`.
 Numeric node IDs retain their spelling. Other IDs use a deterministic digest.
 PreviewImage can write temporary results. Other output nodes are unsupported.
@@ -78,11 +78,36 @@ Only the assigned prompt’s history can nominate outputs. Verify the producing
 saver, output type, folder, counter filename, regular file and full pixel decode.
 Exclude previously reported paths, cached branches and duplicates. A wholly
 cached repeat retains submission evidence without a sample. A draw with no
-usable images otherwise fails. Report valid siblings, including masks, together
+usable originals otherwise fails. Report valid siblings, including masks, together
 with any rejections. Sample facts map each project-relative path to its producer.
 The exact submitted graph stays under the run’s `submitted/` directory.
 `submitted.save_image_inputs` records upstream bindings when present. Wiring
 does not establish visual influence.
+
+## Movies
+
+Typed slots map a loader node and widget to a binding and media kind. Savers
+declare the expected kind and minimum count per node. A shared binding must
+have one kind. Legacy image controls remain readable. LoadVideo takes the
+original file and retains its literal slice settings. SaveVideo requires
+explicit MP4 and H.264 selections. The adapter checks nested options against
+the installed schema and reconciles UI widget values with Artokun conversion.
+An extra legacy codec default of `auto` can be discarded during conversion.
+Contradictory selections block review.
+
+[Movie inspection](../src/comfy_opt/movies.py) opens originals locally with
+PyAV. Metadata inspection and in-memory JPEG frame extraction can handle
+clips with audio. Frame results include the decoded presentation timestamp
+and time base. Processing requires a silent constant-rate H.264 MP4 up to
+64 MiB, 30 seconds, 1080p and 30 fps. Before submission, check decoder
+availability even for generated frames and fully decode movie inputs.
+Verify saved movies by decoding through the final frame. Two inspections
+can run concurrently. Each gets 15 seconds with cooperative cancellation.
+A group shares 30 seconds, 128 MiB and 1,800 frames at 1080p.
+
+A missing saver or rejected file leaves verified siblings available as
+partial evidence. Sample facts include media details by project-relative
+path. Still measurements and image judging are unavailable for movie samples.
 
 ## Authoring
 

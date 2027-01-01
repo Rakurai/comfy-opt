@@ -14,6 +14,9 @@ dependencies = [
     "websockets>=15",
 ]
 
+[project.optional-dependencies]
+video = ["av>=19.2,<20"]
+
 [project.entry-points."loam.adapters"]
 comfy-opt = "comfy_opt.adapter:ComfyOpt"
 

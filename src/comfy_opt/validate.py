@@ -17,12 +17,21 @@ from jsonpointer import EndOfList, JsonPointer, JsonPointerException
 from loam.adapter import Basis, Context, Object, Validation
 from loam.models import Diagnostic
 
-from comfy_opt.shared import IMAGE_LOADERS, SharedMedia, frozen_loader_conflict
+from comfy_opt.shared import (
+    LOADER_WIDGETS,
+    SAVER_KINDS,
+    SharedMedia,
+    binding_map,
+    check_declarations,
+    frozen_loader_conflict,
+    media_controls,
+    verify_bindings,
+)
 from comfy_opt.sources import eligible_sources
 
 DEFAULT_URL = "http://127.0.0.1:8188"
 POLICIES = ("fixed", "increment", "random")
-_UNKNOWN_SECTION = "Unknown control section. Use only randomness, frozen and images."
+_UNKNOWN_SECTION = "Use randomness, frozen and images, or slots with savers for movies."
 PATCH_OPS = ("add", "remove", "replace", "move", "copy", "test")
 OBJECT_INFO_TIMEOUT = 20.0
 MODEL_EXTENSIONS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf")
@@ -92,7 +101,7 @@ def _controls_shape(controls: Any, prefix: str = "controls") -> list[Object]:
     if not isinstance(controls, dict):
         return [{"field": prefix, "message": "controls must be an object"}]
     for key in controls:
-        if key not in ("randomness", "frozen", "images"):
+        if key not in ("randomness", "frozen", "images", "slots", "savers"):
             bad(f".{key}", _UNKNOWN_SECTION)
     rand = controls.get("randomness", [])
     if not isinstance(rand, list):
@@ -122,6 +131,11 @@ def _controls_shape(controls: Any, prefix: str = "controls") -> list[Object]:
         for i, ptr in enumerate(frozen):
             if not _pointer_ok(ptr) or not ptr:
                 bad(f".frozen.{i}", "must be a JSON pointer")
+    if "slots" in controls or "savers" in controls:
+        try:
+            binding_map(controls)
+        except ValueError as exc:
+            bad(".slots", str(exc))
     images = controls.get("images", {})
     if not isinstance(images, dict):
         bad(".images", "must map loader node IDs to binding names")
@@ -219,11 +233,16 @@ def check_review(review: Object, request: Object) -> list[Object]:
         )
     if set(review.get("frozen", [])) - set(current.get("frozen", [])):
         out.append({"field": "controls.frozen", "message": "Keep inherited frozen inputs"})
-    images = review.get("images")
+    for section in ("slots", "savers"):
+        if review.get(section) != current.get(section):
+            out.append(
+                {"field": f"controls.{section}", "message": "Keep reviewed media declarations."}
+            )
+    images = binding_map(review) if "slots" in review else review.get("images")
     supplied = request.get("inputs")
     supplied = supplied if isinstance(supplied, dict) else {}
     if isinstance(images, dict):
-        if current.get("images", {}) != images:
+        if binding_map(current) != images:
             out.append(
                 {"field": "controls.images", "message": "Keep the reviewed image associations"}
             )
@@ -232,7 +251,7 @@ def check_review(review: Object, request: Object) -> list[Object]:
                 out.append(
                     {
                         "field": f"inputs.{binding}",
-                        "message": f"Supply the image for reviewed binding {binding}",
+                        "message": f"Supply a file for reviewed binding {binding}",
                     }
                 )
     return out
@@ -284,9 +303,9 @@ def _patched(doc: Any, edits: list[Object]) -> tuple[Any, list[Diagnostic]]:
     return doc, []
 
 
-def _loads_image(graph: dict[str, Any], node: str) -> bool:
+def _loads_media(graph: dict[str, Any], node: str) -> bool:
     found = graph.get(node)
-    return found is not None and found["class_type"] in IMAGE_LOADERS and "image" in found["inputs"]
+    return found is not None and LOADER_WIDGETS.get(found["class_type"]) in found["inputs"]
 
 
 def _fit(doc: Any, controls: Object) -> list[Diagnostic]:
@@ -299,7 +318,7 @@ def _fit(doc: Any, controls: Object) -> list[Diagnostic]:
         if _resolve(doc, ptr) is _MISSING:
             message = f"Control {ptr} does not exist after the edits"
             out.append(_diag("candidate", message, path=ptr))
-    for loader in controls.get("images", {}):
+    for loader in binding_map(controls):
         if not isinstance(doc, dict) or str(loader) not in doc:
             out.append(_diag("candidate", f"Image loader {loader} does not exist", node=loader))
     return out
@@ -445,12 +464,12 @@ def _reconcile(
 
     images: dict[str, str] = {
         str(node): name
-        for node, name in controls.get("images", {}).items()
-        if _loads_image(after, str(node))
+        for node, name in binding_map(controls).items()
+        if _loads_media(after, str(node))
     }
     for node, name in changes.get("images", {}).items():
         node = str(node)
-        if not _loads_image(after, node):
+        if not _loads_media(after, node):
             diags.append(
                 _diag("candidate", f"Image loader {node} is not a LoadImage node", node=node)
             )
@@ -468,7 +487,10 @@ def _reconcile(
     if diags:
         return controls, diags
 
-    result: Object = {"randomness": rows, "frozen": frozen, "images": images}
+    try:
+        result: Object = {"randomness": rows, "frozen": frozen, **media_controls(after, images)}
+    except ValueError as exc:
+        return controls, [_diag("candidate", str(exc))]
     checked, _, _ = _controls(after, prior, result, ctx, controls, applying=True)
     found = [d for d in checked if d.category == "candidate"]
     return (controls, found) if found else (result, [])
@@ -668,9 +690,40 @@ def _named(instruction: str, value: object) -> bool:
 
 def writer_problem(node: Object, definition: Object) -> str | None:
     kind = node["class_type"]
-    if kind == "SaveImage":
+    if kind in SAVER_KINDS:
         if not isinstance(node["inputs"].get("filename_prefix"), str):
-            return "SaveImage needs a literal filename_prefix for managed routing."
+            return f"{kind} needs a literal filename_prefix for managed routing."
+        if kind == "SaveVideo":
+            inputs = node["inputs"]
+            schema = definition.get("input", {}).get("required", {})
+            for key, expected in (("format", "mp4"), ("codec", "h264"), ("encoding", "auto")):
+                widget = {
+                    "format": "format",
+                    "codec": "format.codec",
+                    "encoding": "format.codec.encoding",
+                }[key]
+                if key == "encoding" and widget not in inputs:
+                    break
+                if inputs.get(widget) != expected:
+                    return f"Set SaveVideo {widget} to {expected}."
+                spec = schema.get(key, [])
+                if not spec or spec[0] != "COMFY_DYNAMICCOMBO_V3" or len(spec) < 2:
+                    return f"Cannot verify installed SaveVideo {widget}."
+                option = next(
+                    (x for x in spec[1].get("options", []) if x.get("key") == expected), None
+                )
+                if not option:
+                    return f"Installed SaveVideo does not offer {expected}."
+                children = option.get("inputs", {})
+                schema = children.get("required", {}) | children.get("optional", {})
+            if inputs.keys() - {
+                "format",
+                "format.codec",
+                "format.codec.encoding",
+                "filename_prefix",
+                "video",
+            }:
+                return "Unsupported additional SaveVideo fields."
     elif kind != "PreviewImage" and (
         definition.get("output_node") or "filename_prefix" in node["inputs"]
     ):
@@ -723,7 +776,7 @@ def resources(
                 continue
             options = _combo_options(spec_)
             if options is not None:
-                if value in options or (nid in bound_loaders and name == "image"):
+                if value in options or (nid in bound_loaders and name == LOADER_WIDGETS.get(cls)):
                     continue
                 inherited = isinstance(base, dict) and base.get("inputs", {}).get(name) == value
                 out.append(
@@ -969,16 +1022,16 @@ def _controls(
                         paths=[a[0], b[0]],
                     )
                 )
-    images = controls.get("images", {})
+    try:
+        check_declarations(graph, controls)
+    except ValueError as exc:
+        diags.append(_diag("candidate", str(exc)))
+    images = binding_map(controls)
     if images:
         checked.append("image bindings")
         for loader, binding in sorted(images.items()):
             node = graph.get(str(loader))
-            if (
-                node is None
-                or node["class_type"] not in IMAGE_LOADERS
-                or "image" not in node["inputs"]
-            ):
+            if node is None or not _loads_media(graph, loader):
                 diags.append(
                     _diag(
                         "candidate",
@@ -988,6 +1041,13 @@ def _controls(
                 )
                 continue
             bound = ctx.inputs.get(binding)
+            if "slots" in controls and isinstance(bound, list):
+                diags.append(
+                    _diag(
+                        "candidate", f"inputs.{binding}: assign one shared original.", node=loader
+                    )
+                )
+                continue
             if bound is None:
                 deferred.append(f"image binding {binding}: no input supplied for node {loader}")
                 continue
@@ -1002,8 +1062,10 @@ def _controls(
                     _diag("candidate", f"Binding conflicts with frozen {path}", node=loader)
                 )
     for key, row in graph.items():
-        if row["class_type"] in IMAGE_LOADERS and key not in images:
-            diags.append(_diag("candidate", f"Bind LoadImage node {key} to an input.", node=key))
+        if row["class_type"] in LOADER_WIDGETS and key not in images:
+            diags.append(
+                _diag("candidate", f"Bind {row['class_type']} node {key} to an input.", node=key)
+            )
     return diags, checked, deferred
 
 
@@ -1071,12 +1133,17 @@ async def validate(
 
     if info is not None:
         bound = (
-            {str(n) for n, b in controls.get("images", {}).items() if b in ctx.inputs}
-            if isinstance(controls.get("images"), dict)
-            else set()
+            set()
+            if _controls_shape(controls)
+            else {str(n) for n, b in binding_map(controls).items() if b in ctx.inputs}
         )
         result.checked += ["installed nodes", "installed resources", "input bounds"]
         result.diagnostics += resources(ctx, graph, info, basis_graph, bound)
 
+    if "slots" in controls and not control_diags and not deferred and not ctx.stop.is_set():
+        try:
+            await verify_bindings(graph, controls, ctx.inputs, ctx.stop, full=False)
+        except ValueError as exc:
+            result.diagnostics.append(_diag("dependency", str(exc)))
     result.checked = _unique(result.checked)
     return result
