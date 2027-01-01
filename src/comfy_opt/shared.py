@@ -108,10 +108,10 @@ class BindingProblem(ValueError):
 
     @property
     def category(self) -> str:
-        return media_category(self.issue)
+        return media_category(self.issue, invalid="candidate")
 
 
-def media_category(issue: MediaIssue) -> str:
+def media_category(issue: MediaIssue, *, invalid: Literal["candidate", "other"]) -> str:
     if issue == "cancelled":
         return "stop"
     if issue in ("decoder", "unavailable"):
@@ -120,7 +120,7 @@ def media_category(issue: MediaIssue) -> str:
         return "infrastructure"
     if issue == "limit":
         return "limit"
-    return "candidate"
+    return invalid
 
 
 async def verify_bindings(

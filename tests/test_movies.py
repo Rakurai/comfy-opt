@@ -214,7 +214,7 @@ def test_only_managed_originals_satisfy_savers(
         item = poster | {"filename": "3_00001_.mp4"}
         folder = tmp_path / "output" / item["subfolder"]
         (folder / item["filename"]).write_bytes(
-            b"invalid" if scenario in ("bad", "poster") else movie.read_bytes()
+            movie.read_bytes()[:-60] if scenario in ("bad", "poster") else movie.read_bytes()
         )
         outputs: Object = {"3": {"images": [item, poster], "gifs": [item]}}
         if scenario == "ambiguous":
@@ -284,6 +284,12 @@ def test_only_managed_originals_satisfy_savers(
         assert report.facts[0]["media"]["output/Loam/managed/scope/3_00001_.mp4"]["codec"] == "h264"
     elif scenario != "cached":
         assert report.facts[0]["missing_savers"] == ["3"]
+    if scenario in ("ambiguous", "bad"):
+        issue = "unsupported" if scenario == "ambiguous" else "corrupt"
+        assert any(
+            d.category == "other" and d.details.get("issue") == issue for d in report.diagnostics
+        )
+        assert all(d.category != "candidate" for d in report.diagnostics)
 
 
 def test_sound_is_preserved_for_inspection_and_refused_for_processing(tmp_path: Path) -> None:
@@ -470,7 +476,7 @@ def test_unavailable_decoder_stops_further_movie_draws(
     monkeypatch.setattr("comfy_opt.progress.connect", offline)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     result = asyncio.run(ComfyOpt().execute(ctx, job, report))
-    assert result.diagnostic and result.diagnostic.details["issue"] == "decoder"
+    assert result.diagnostic is None
     assert prompts == ([1, 2] if prior_success else [1])
     assert report.completed == (["completed", "failed"] if prior_success else ["failed"])
     assert any(

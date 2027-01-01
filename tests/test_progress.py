@@ -120,10 +120,10 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
             activity.append((draw, stage, None, None, None))
         elif stage in ("node", "step"):
             assert label
-            node = re.search(r"\bnode (\d+)\b", label)
-            assert node
-            assert ("CheckpointLoaderSimple" if node[1] == "1" else "KSampler") in label
-            activity.append((draw, stage, node[1], value, maximum))
+            without_sizes = re.sub(r"\b\d+\s*[xX×]\s*\d+\b", "", label)
+            (node,) = re.findall(r"\b\d+\b", without_sizes)
+            assert ("CheckpointLoaderSimple" if node == "1" else "KSampler") in label
+            activity.append((draw, stage, node, value, maximum))
     assert activity == [
         (3, "node", "1", None, None),
         (3, "node", "5", None, None),

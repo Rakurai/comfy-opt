@@ -103,6 +103,7 @@ class RenderRun:
 class RenderDraw:
     outcome: str  # completed | failed | cached | halted
     blocking: bool = False
+    stop_remaining: bool = False
     halt: Diagnostic | None = None
 
 
@@ -466,7 +467,6 @@ class Collection:
     rejected: list[Diagnostic] = field(default_factory=list)
     cached: bool = False
     media: Object = field(default_factory=dict)
-    halt: Diagnostic | None = None
 
     def record(self, run: RenderRun, node: str, path: Path, facts: MediaFacts) -> None:
         relative = path.relative_to(run.media.root).as_posix()
@@ -523,15 +523,13 @@ async def _collect(run: RenderRun, draw: int, entry: Object, result: Collection)
                 issue = facts.issue or "unsupported"
                 problem = facts.reason or "Expected a movie"
             diagnostic = _diag(
-                media_category(issue),
+                media_category(issue, invalid="other"),
                 f"Output {name} rejected: {problem}",
                 node,
                 file=name,
                 issue=issue,
             )
             result.rejected.append(diagnostic)
-            if diagnostic.category in ("dependency", "infrastructure", "limit", "stop"):
-                result.halt = diagnostic
 
 
 async def _late(run: RenderRun, draw: int, files: Collection) -> None:
@@ -698,7 +696,14 @@ async def _draw(run: RenderRun, draw: int) -> RenderDraw:
         await run.report.output(draw, path, media)
     outcome = "completed" if collected.files and not missing else "failed"
     await run.report.finished(draw, outcome, facts, diagnostics)
-    return RenderDraw(outcome, outcome == "failed" and _blocks(diagnostics), halt=collected.halt)
+    return RenderDraw(
+        outcome,
+        blocking=outcome == "failed" and _blocks(diagnostics),
+        stop_remaining=any(
+            d.category in ("dependency", "infrastructure", "limit", "stop")
+            for d in collected.rejected
+        ),
+    )
 
 
 async def _halt(run: RenderRun, draw: int, pid: str) -> RenderDraw:
@@ -838,7 +843,7 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
             if outcome.halt:
                 result.diagnostic = outcome.halt
                 break
-            if outcome.blocking and not completed:
+            if outcome.stop_remaining or (outcome.blocking and not completed):
                 break
             if outcome.outcome == "completed":
                 completed = True
