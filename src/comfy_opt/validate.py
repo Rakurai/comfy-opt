@@ -20,6 +20,7 @@ from loam.models import Diagnostic
 from comfy_opt.shared import (
     LOADER_WIDGETS,
     SAVER_KINDS,
+    VIDEO_FORMAT,
     BindingProblem,
     SharedMedia,
     binding_map,
@@ -389,6 +390,20 @@ def must_keep(requested: Object, basis: Basis | None) -> Object:
     return locks
 
 
+def _loader_problem(graph: dict[str, Any], node: str) -> str | None:
+    """Why a node cannot carry a media binding: absent, wrong class or no media widget."""
+    found = graph.get(node)
+    if found is None:
+        return f"Media loader {node} does not exist in the edited workflow"
+    kind = found["class_type"]
+    widget = LOADER_WIDGETS.get(kind)
+    if widget is None:
+        return f"Node {node} is {kind}, not a LoadImage or LoadVideo node"
+    if not loads_media(graph, node):
+        return f"Media loader {node} ({kind}) lacks its {widget} widget"
+    return None
+
+
 def _reconcile(
     ctx: Context,
     before: Any,
@@ -466,14 +481,8 @@ def _reconcile(
     }
     for node, name in changes.get("images", {}).items():
         node = str(node)
-        if not loads_media(after, node):
-            diags.append(
-                _diag(
-                    "candidate",
-                    f"Media loader {node} is not a LoadImage or LoadVideo node",
-                    node=node,
-                )
-            )
+        if problem := _loader_problem(after, node):
+            diags.append(_diag("candidate", problem, node=node))
         elif name not in ctx.inputs:
             hint = (
                 f"Supplied input names: {json.dumps(list(ctx.inputs))}."
@@ -697,12 +706,8 @@ def writer_problem(node: Object, definition: Object) -> str | None:
         if kind == "SaveVideo":
             inputs = node["inputs"]
             schema = definition.get("input", {}).get("required", {})
-            for key, expected in (("format", "mp4"), ("codec", "h264"), ("encoding", "auto")):
-                widget = {
-                    "format": "format",
-                    "codec": "format.codec",
-                    "encoding": "format.codec.encoding",
-                }[key]
+            for widget, expected in VIDEO_FORMAT.items():
+                key = widget.split(".")[-1]
                 if key == "encoding" and widget not in inputs:
                     break
                 if inputs.get(widget) != expected:

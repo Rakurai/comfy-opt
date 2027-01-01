@@ -9,6 +9,7 @@ from loam.adapter import Object
 
 from comfy_opt import __version__
 from comfy_opt.editor import inspect_workflow, lock_controls, scalar_fields
+from comfy_opt.gallery import resource_env
 from comfy_opt.movies import inspect_media, media_frame
 from comfy_opt.observe import MEASUREMENTS, METHODS, observe
 from comfy_opt.prepare import editable_copy, prepare
@@ -42,7 +43,7 @@ def _changes_schema() -> Object:
             "frozen": {"type": "array", "items": pointer},
             "images": {
                 "type": "object",
-                "description": "Map LoadImage node IDs to supplied image labels.",
+                "description": "Map LoadImage or LoadVideo IDs to supplied media labels.",
                 "additionalProperties": {"type": "string", "minLength": 1},
             },
         },
@@ -84,12 +85,20 @@ class ComfyOpt:
             policies=list(POLICIES),
             methods=METHODS,
             measurements=MEASUREMENTS,
-            inputs="Bind LoadImage nodes by node ID to supplied image names.",
+            inputs="Bind LoadImage or LoadVideo nodes by ID to supplied media names.",
             constraints="One prompt per draw. Shared or frozen inputs cannot vary independently.",
             limits={},
         )
 
     def equipment(self, settings: Object) -> list[Object]:
+        env = resource_env(settings.get("comfyui_url", "http://127.0.0.1:8188"))
+        guidance = _BUILDER
+        if "COMFY_OPT_TEMPLATES" in env:
+            guidance += (
+                "\nIf you lack a pattern, search_templates by operation and inspect_template "
+                "on one relevant hit. Use it as evidence only. Only listed starters work with "
+                "start_from."
+            )
         new = _PLUGIN / "skills" / "new-workflow"
         start = (new / "SKILL.md").read_text().partition("\n---\n")[2].strip()
         if checkpoint := os.environ.get("COMFY_OPT_TXT2IMG_CHECKPOINT", "").strip():
@@ -103,7 +112,7 @@ class ComfyOpt:
                 name="workflow",
                 purpose="Edit ComfyUI API graphs",
                 effect="edit",
-                guidance=_BUILDER,
+                guidance=guidance,
                 controls_schema=_changes_schema(),
             ),
             dict(
@@ -123,12 +132,12 @@ class ComfyOpt:
             ),
             dict(
                 name="comfyui",
-                purpose="Look up installed nodes and models",
+                purpose="Check local resources and workflow references",
                 effect="read",
                 server=dict(
                     command=sys.executable,
                     args=["-m", "comfy_opt.lookups"],
-                    env={"COMFYUI_URL": settings.get("comfyui_url", "http://127.0.0.1:8188")},
+                    env=env,
                 ),
             ),
             dict(

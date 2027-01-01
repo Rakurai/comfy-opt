@@ -10,10 +10,12 @@ Use the identified family’s ranges below to fill in omitted size, steps and CF
 
 A filename change alone is safe only within one model family.
 
-1. Use current resource evidence for inherited models. For new or unknown files, check list_local_models on supported folders. For IP-Adapter or CLIP Vision use node_info(verbose=true) on the loader, such as IPAdapterModelLoader or CLIPVisionLoader. A partial or failed listing leaves availability unknown.
+Preserve the operator’s direct edits. Look up only facts still unresolved.
+
+1. Use current resource evidence for inherited models. To confirm new or unknown names, use list_local_models on supported folders. For IP-Adapter or CLIP Vision use node_info(verbose=true) on the loader, such as IPAdapterModelLoader or CLIPVisionLoader. A partial or failed listing leaves availability unknown.
    If a required model is missing, name it in the summary. Preserve requested and inherited choices unless authorized to replace them.
-2. Identify the family from the filename or the operator's words. If neither settles it, say so in the summary.
-3. For the same family, a filename change suffices. LoRAs, ControlNets and VAEs must match the family.
+2. Check the family against the operator’s requirements and loader. A filename alone cannot establish compatibility or trigger words. Use read_guide for unclear companion requirements. If the guide does not settle it either, say so in the summary.
+3. Keep compatible wiring for a same-family swap. LoRAs, ControlNets and VAEs must match the family.
 4. For a different family, also change the loader, encoder and latent nodes that the new model cannot run without. Check unfamiliar nodes with node_info.
 5. Change size, steps or CFG only when requested. If the current settings do not suit the model, mention that in the summary.
 

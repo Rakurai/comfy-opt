@@ -2,7 +2,7 @@
 name: image-inputs
 description: Use supplied images in a workflow, for example as an img2img source, a mask, or a pose or style reference.
 ---
-A photo for inspection alone needs no loader or binding. For each image the workflow consumes, find or add a LoadImage node and bind its node ID in controls to an exact name from “Supplied input names”. Different inputs need different loaders even when their filenames match.
+A photo for inspection alone needs no loader or binding. For each image the workflow consumes, find or add a LoadImage node and bind its node ID in controls to an exact name from “Supplied input names”. For a video, use LoadVideo the same way. Keep managed LoadImage and LoadVideo nodes and preserve the operator’s direct edits. Different inputs need different loaders even when their filenames match.
 
 Trace loader outputs to the consuming fields to distinguish roles such as style and composition. A supplied name without a binding does not feed a loader. For a bound loader, the effective file replaces the graph placeholder at execution.
 
@@ -11,7 +11,7 @@ To replace a photo, bind its existing loader to the new name. Change only the bi
 Example replacement for loader 12
 {"controls":{"images":{"12":"sky"}},"summary":"Use sky as the input photo."}
 
-Only a bound loader can use a placeholder such as "input.png". The adapter supplies the exact shared filename at execution. Ask for an explicit import if a needed photo is outside project inputs and outputs. Use SaveImage with a literal filename prefix for managed results.
+Only a bound loader can use a placeholder such as "input.png". The adapter supplies the exact shared filename at execution. Ask for an explicit import if a needed photo is outside project inputs and outputs. Use SaveImage with a literal filename prefix for managed still results. For a movie, connect a VIDEO output such as CreateVideo to SaveVideo with a literal filename prefix, and set format to mp4, format.codec to h264 and optional format.codec.encoding to auto. A movie workflow needs no still saver. Call node_info with selection {"format":"mp4","format.codec":"h264"} for that branch.
 LoadImage output 0 is RGB. Output 1 is inverse alpha for an RGBA file (opaque 0, transparent 1). Without alpha the mask is empty.
 
 Choose the path to SaveImage according to the request.

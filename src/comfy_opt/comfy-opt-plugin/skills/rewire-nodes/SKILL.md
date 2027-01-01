@@ -2,9 +2,11 @@
 name: rewire-nodes
 description: Add, remove or reconnect nodes, for example a LoRA, upscaler, ControlNet or second sampler.
 ---
-1. Skip node_info for classes already in the workflow. For each new class, call node_info to check required inputs and output order.
-2. Submit one patch that adds the node with all its required inputs, then points consumers at it.
-3. Use a new numeric ID above the highest one. A link is ["<source id>", <output index>], counting outputs from 0.
+1. Preserve the operator’s direct edits to the workflow. Look up only facts still unresolved. Skip node_info for classes already in the workflow and for inputs you can read there. For each new class, call node_info to check required inputs and output order. For dynamic choices use selection, for example {"format":"mp4"}. Wire only the literal active keys.
+2. If you are unsure of the technique, call read_guide before building.
+3. Submit one patch that adds the node with all its required inputs, then points consumers at it.
+4. Use a new numeric ID above the highest one. A link is ["<source id>", <output index>], counting outputs from 0.
+5. When a node names a model file, confirm the name with list_local_models or node_info(verbose=true) on the loader.
 
 For a conditioning change, check the path to the sampler. ConditioningZeroOut zeros incoming text embeddings. At CFG 1 a standard sampler usually ignores negative conditioning. Adding a negative encoder alone may have no effect. Preserve unrelated model settings.
 
@@ -18,4 +20,4 @@ Adding a second sampler: its seed gets a fixed policy unless you set one. To set
 "controls":{"randomness":[{"path":"/8/inputs/seed","policy":"increment","start":1}]}
 
 Removing a node: repoint every consumer first, then remove it in the same patch.
-Keep at least one SaveImage. Escape "/" in a key as "~1".
+Keep the workflow’s managed saver. An image workflow keeps a SaveImage. A video workflow routes a VIDEO output to SaveVideo and needs no still saver. Escape "/" in a key as "~1".

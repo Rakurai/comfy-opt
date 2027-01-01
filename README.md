@@ -18,6 +18,9 @@ project's own ComfyUI instance and verifies still and movie originals. Read the
 - For UI conversion and [agent lookups](docs/primer-comfyui-mcp.md), Node.js with
   `comfyui-mcp@1.3.0` in the npm cache. The adapter uses offline npx.
 
+For dynamic inputs and installed template examples, see the optional
+[official MCP setup](docs/primer-comfyui-mcp.md#official-comfy-mcp).
+
 ## Starting checkpoint
 
 Optionally set `COMFY_OPT_TXT2IMG_CHECKPOINT` in the Loam service environment

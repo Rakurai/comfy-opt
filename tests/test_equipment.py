@@ -13,7 +13,16 @@ from comfy_opt import lookups
 from comfy_opt.adapter import ComfyOpt
 
 
-def test_lookups_are_only_named_tools_and_templates_are_available_offline() -> None:
+@pytest.mark.parametrize("gallery", [True, False])
+def test_lookups_are_only_named_tools_and_templates_are_available_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gallery: bool
+) -> None:
+    for name in ("comfy", "comfy-mcp"):
+        (tmp_path / name).touch(mode=0o700)
+    monkeypatch.setenv("COMFY_OPT_COMFY_MCP", str(tmp_path / "comfy-mcp"))
+    monkeypatch.setenv("COMFY_OPT_TEMPLATES", str(tmp_path))
+    if gallery:
+        (tmp_path / "index.json").write_text("[{}]")
     entries = ComfyOpt().equipment({"comfyui_url": "http://127.0.0.1:1"})
     (templates,) = [row for row in entries if row["effect"] == "edit" and "templates" in row]
     assert {"txt2img", "img2img", "inpaint", "upscale"} <= set(templates["templates"])
@@ -31,7 +40,12 @@ def test_lookups_are_only_named_tools_and_templates_are_available_offline() -> N
             await session.initialize()
             return {entry.name for entry in (await session.list_tools()).tools}
 
-    assert asyncio.run(catalog()) == {"node_info", "list_local_models"}
+    expected = {"node_info", "list_local_models", "read_guide"}
+    if gallery:
+        expected.update({"search_templates", "inspect_template"})
+    assert asyncio.run(catalog()) == expected
+    assert set(server["env"]["COMFY_OPT_RESOURCE_TOOLS"].split(",")) == expected
+    assert ("search_templates" in entries[0]["guidance"]) == gallery
 
 
 async def _node_info(node_type: str, verbose: bool = False) -> CallToolResult:

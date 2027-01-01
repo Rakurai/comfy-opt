@@ -18,6 +18,7 @@ LOADER_KINDS: dict[str, Literal["image", "video"]] = {
 _WIDGETS = {"image": "image", "video": "file"}
 LOADER_WIDGETS = {node: _WIDGETS[kind] for node, kind in LOADER_KINDS.items()}
 SAVER_KINDS: dict[str, Literal["image", "video"]] = {"SaveImage": "image", "SaveVideo": "video"}
+VIDEO_FORMAT = {"format": "mp4", "format.codec": "h264", "format.codec.encoding": "auto"}
 _SLOTS = TypeAdapter(list[MediaSlot])
 _SAVERS = TypeAdapter(list[MediaSaver])
 
