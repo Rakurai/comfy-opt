@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -51,6 +52,7 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
     job = Assignment(source, {}, {}, 1, 3, tmp_path / "submitted", tmp_path / "outputs", "scope")
     report = Readings()
     client_ids: list[str] = []
+    prompts: list[str] = []
     image = io.BytesIO()
     Image.new("RGB", (2, 2)).save(image, format="PNG")
 
@@ -90,7 +92,7 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
         if req.url.path == "/object_info":
             return catalog(req)
         if req.url.path == "/prompt":
-            assert client_ids == [json.loads(req.content)["client_id"]]
+            prompts.append(json.loads(req.content)["client_id"])
             return httpx.Response(200, json={"prompt_id": "assigned"})
         if req.url.path == "/history/assigned":
             await asyncio.wait_for(report.observed.wait(), 2)
@@ -102,28 +104,34 @@ def test_assigned_nodes_before_prompt_reply_and_history_after_socket_loss(
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     ctx = project(tmp_path)
     asyncio.run(execute(ctx, job, report))
+    assert prompts == client_ids and len(prompts) == 1
     assert report.completed == ["completed"]
     assert report.files[0].read_bytes() == image.getvalue()
     stages: list[str] = [stage for _, stage, *_ in report.events]
     assert stages.index("accepted") < stages.index("executing") < stages.index("cache")
-    assert stages.index("unavailable" if terminal == "fault" else terminal) < stages.index(
-        "retrieving"
-    )
+    end = "unavailable" if terminal == "fault" else terminal
+    assert stages.index(end) < stages.index("retrieving")
     if terminal == "fault":
         assert "socket" in caplog.text and "RuntimeError" in caplog.text
     assert "private" not in str(report.events) + caplog.text
-    steps = [
-        (draw, label, value, maximum)
-        for draw, stage, label, value, maximum in report.events
-        if stage == "step"
+    activity: list[tuple[int, str, str | None, int | None, int | None]] = []
+    for draw, stage, label, value, maximum in report.events:
+        if stage == end:
+            activity.append((draw, stage, None, None, None))
+        elif stage in ("node", "step"):
+            assert label
+            node = re.search(r"\bnode (\d+)\b", label)
+            assert node
+            assert ("CheckpointLoaderSimple" if node[1] == "1" else "KSampler") in label
+            activity.append((draw, stage, node[1], value, maximum))
+    assert activity == [
+        (3, "node", "1", None, None),
+        (3, "node", "5", None, None),
+        (3, "step", "5", 1, 10),
+        (3, "node", "6", None, None),
+        (3, "step", "6", 2, 10),
+        (3, end, None, None, None),
     ]
-    assert [(draw, value, maximum) for draw, _, value, maximum in steps] == [(3, 1, 10), (3, 2, 10)]
-    for (_, label, _, _), node in zip(steps, ("5", "6"), strict=True):
-        assert label and "KSampler" in label and node in label
-    assert any(
-        stage == "node" and label and "CheckpointLoaderSimple" in label
-        for _, stage, label, *_ in report.events
-    )
 
 
 def test_stalled_handshake_and_broken_callback_leave_the_draw_usable(

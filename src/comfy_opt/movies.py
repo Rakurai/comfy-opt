@@ -81,6 +81,14 @@ def _sample(frame: VideoFrame, origin: int, base: float, time_base: str) -> Medi
     )
 
 
+def _interrupted(facts: MediaFacts, exc: DecodeLimit | InspectionCancelled | OSError) -> MediaFacts:
+    if isinstance(exc, DecodeLimit):
+        return replace(facts, issue="limit", reason=str(exc))
+    if isinstance(exc, InspectionCancelled):
+        return replace(facts, issue="cancelled", reason="Inspection cancelled.")
+    return replace(facts, issue="unavailable", reason="Original unavailable.")
+
+
 def _read(
     path: Path,
     requested: float | None,
@@ -129,12 +137,8 @@ def _read(
             if header[8:12] == b"qt  ":
                 return replace(facts, issue="unsupported", reason="Unsupported container.")
             return _movie(source, requested, full, budget, check)
-    except DecodeLimit as exc:
-        return replace(facts, issue="limit", reason=str(exc))
-    except InspectionCancelled:
-        return replace(facts, issue="cancelled", reason="Inspection cancelled.")
-    except OSError:
-        return replace(facts, issue="unavailable", reason="Original unavailable.")
+    except (DecodeLimit, InspectionCancelled, OSError) as exc:
+        return _interrupted(facts, exc)
 
 
 def _movie(
@@ -247,6 +251,8 @@ def _movie(
         return replace(facts, issue="corrupt", reason="Movie unreadable or incomplete.")
     except av.error.FFmpegError:
         return replace(facts, issue="decoder", reason="The decoder could not process the movie.")
+    except (DecodeLimit, InspectionCancelled, OSError) as exc:
+        return _interrupted(facts, exc)
 
 
 async def _inspect(
@@ -259,17 +265,22 @@ async def _inspect(
     cancel = threading.Event()
 
     def run() -> MediaFacts | MediaFrame:
-        if stop and stop.is_set():
-            return MediaFacts(
-                "unknown",
-                "application/octet-stream",
-                issue="cancelled",
-                reason="Inspection cancelled.",
-            )
-        if not _CAPACITY.acquire(timeout=2):
-            return MediaFacts(
-                "unknown", "application/octet-stream", issue="busy", reason="Decoder busy."
-            )
+        deadline = time.monotonic() + 2
+        while True:
+            if cancel.is_set() or (stop and stop.is_set()):
+                return MediaFacts(
+                    "unknown",
+                    "application/octet-stream",
+                    issue="cancelled",
+                    reason="Inspection cancelled.",
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return MediaFacts(
+                    "unknown", "application/octet-stream", issue="busy", reason="Decoder busy."
+                )
+            if _CAPACITY.acquire(timeout=min(remaining, 0.05)):
+                break
         try:
             return _read(path, requested, full, stop, cancel, budget or DecodeBudget())
         finally:

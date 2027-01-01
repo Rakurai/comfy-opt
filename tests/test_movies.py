@@ -19,10 +19,12 @@ from .shared import project, saved
 from .test_cache import Results
 
 
-def _movie(path: Path, codec: str = "libx264", *, sound: bool = False) -> Path:
+def _movie(
+    path: Path, codec: str = "libx264", *, sound: bool = False, rate: int = 12, frames: int = 24
+) -> Path:
     av = pytest.importorskip("av")
     with av.open(str(path), "w", format="mp4", options={"movflags": "faststart"}) as out:
-        stream = out.add_stream(codec, rate=12)
+        stream = out.add_stream(codec, rate=rate)
         stream.codec_context.width = 64
         stream.codec_context.height = 48
         if sound:
@@ -34,8 +36,8 @@ def _movie(path: Path, codec: str = "libx264", *, sound: bool = False) -> Path:
             silence.pts = 0
             out.mux(audio.encode(silence))
             out.mux(audio.encode())
-        for i in range(24):
-            frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), (i * 10, 50, 100)))
+        for i in range(frames):
+            frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), (i * 10 % 256, 50, 100)))
             out.mux(stream.encode(frame))
         out.mux(stream.encode())
     return path
@@ -366,3 +368,112 @@ def test_original_unavailable_and_decoder_faults_are_not_corruption(
     monkeypatch.setattr(av, "open", broken)
     with pytest.raises(TypeError):
         asyncio.run(inspect_media(clip))
+
+
+def test_overlong_movie_keeps_measured_metadata(tmp_path: Path) -> None:
+    facts = asyncio.run(inspect_media(_movie(tmp_path / "long.mp4", rate=1, frames=31)))
+    assert facts.issue == "limit"
+    assert (facts.width, facts.height, facts.duration_seconds, facts.codec, facts.has_audio) == (
+        64,
+        48,
+        31,
+        "h264",
+        False,
+    )
+
+
+def test_stop_while_waiting_for_decoder_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    av = pytest.importorskip("av")
+    clip = _movie(tmp_path / "clip.mp4")
+    original = av.open
+
+    async def scenario() -> None:
+        loop = asyncio.get_running_loop()
+        opened: asyncio.Queue[None] = asyncio.Queue()
+        release = threading.Event()
+        waiting = asyncio.Event()
+
+        def hold(*args: object, **kwargs: object) -> object:
+            loop.call_soon_threadsafe(opened.put_nowait, None)
+            assert release.wait(5)
+            return original(*args, **kwargs)
+
+        class StopSignal(asyncio.Event):
+            def is_set(self) -> bool:
+                stopped = super().is_set()
+                loop.call_soon_threadsafe(waiting.set)
+                return stopped
+
+        monkeypatch.setattr(av, "open", hold)
+        active = [asyncio.create_task(inspect_media(clip)) for _ in range(2)]
+        try:
+            for _ in active:
+                await opened.get()
+            stop = StopSignal()
+            pending = asyncio.create_task(validate_movie(clip, stop))
+            await waiting.wait()
+            stop.set()
+            assert (await pending).issue == "cancelled"
+        finally:
+            release.set()
+            await asyncio.gather(*active)
+
+    asyncio.run(asyncio.wait_for(scenario(), 4))
+
+
+@pytest.mark.parametrize("prior_success", [False, True])
+def test_unavailable_decoder_stops_further_movie_draws(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior_success: bool
+) -> None:
+    import sys
+
+    ctx = project(tmp_path)
+    movie = _movie(tmp_path / "clip.mp4")
+    graph = {
+        "1": {"class_type": "KSampler", "inputs": {"seed": 1}},
+        "2": {"class_type": "CreateVideo", "inputs": {"images": ["1", 0]}},
+        "3": _graph()["3"],
+    }
+    source = tmp_path / "graph.json"
+    source.write_text(json.dumps(graph))
+    controls = media_controls(graph, {})
+    controls["randomness"] = [{"path": "/1/inputs/seed", "policy": "increment", "start": 1}]
+    job = Assignment(source, controls, {}, 3, 1, tmp_path / "s", tmp_path / "o", "scope")
+    report = Results()
+    prompts: list[int] = []
+
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        if req.url.path == "/object_info":
+            return httpx.Response(
+                200, request=req, json=_schema() | {"CreateVideo": {}, "KSampler": {}}
+            )
+        if req.url.path == "/prompt":
+            prompts.append(json.loads(req.content)["prompt"]["1"]["inputs"]["seed"])
+            return httpx.Response(200, json={"prompt_id": "job"})
+        assert req.url.path == "/history/job"
+        if not prior_success or len(prompts) > 1:
+            monkeypatch.setitem(sys.modules, "av", None)
+        folder = "Loam/managed/scope"
+        path = tmp_path / "output" / folder / f"3_{len(prompts):05d}_.mp4"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(movie.read_bytes())
+        item = {"filename": path.name, "subfolder": folder, "type": "output"}
+        return httpx.Response(200, json={"job": {"outputs": {"3": {"images": [item]}}}})
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("offline")
+
+    monkeypatch.setattr("comfy_opt.progress.connect", offline)
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    result = asyncio.run(ComfyOpt().execute(ctx, job, report))
+    assert result.diagnostic and result.diagnostic.details["issue"] == "decoder"
+    assert prompts == ([1, 2] if prior_success else [1])
+    assert report.completed == (["completed", "failed"] if prior_success else ["failed"])
+    assert any(
+        d.category == "dependency" and d.details.get("issue") == "decoder"
+        for d in report.diagnostics
+    )
