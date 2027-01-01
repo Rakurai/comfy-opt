@@ -21,7 +21,7 @@ from mcp.types import CallToolResult, TextContent
 
 from comfy_opt.gallery import official, seed
 from comfy_opt.node_details import active_inputs, managed
-from comfy_opt.shared import VIDEO_FORMAT
+from comfy_opt.shared import SAVER_KINDS, VIDEO_FORMAT
 
 TIMEOUT = 45
 
@@ -61,6 +61,7 @@ class Session:
         self.clients: dict[bool, Client] = {}
         self.guides: dict[str, str] = {}
         self.details: dict[str, Object] = {}
+        self.outputs: dict[str, bool] = {}
 
     async def connect(self, comfy: bool = False) -> Client:
         async with self.lock:
@@ -132,6 +133,7 @@ async def node_info(
     session = ctx.request_context.lifespan_context
     if refresh or verbose:
         session.details.clear()
+        session.outputs.clear()
     reply = await _lookup(
         "create_workflow",
         "node_info",
@@ -173,13 +175,39 @@ async def node_info(
     if exact:
         name = next(iter(exact)) if verbose else exact["name"]
         definition = exact[name] if verbose else exact
-        rules = managed(name, definition)
+        # Artokun omits output_node from its compact response. Reuse its memoized
+        # schema and retain only the flag, never the full loader dropdowns.
+        if verbose:
+            session.outputs[name] = bool(definition.get("output_node"))
+        elif (
+            "output_node" not in definition
+            and name not in session.outputs
+            and name not in SAVER_KINDS
+        ):
+            try:
+                full = _object(
+                    await _lookup(
+                        "create_workflow",
+                        "node_info",
+                        ctx=ctx,
+                        node_type=name,
+                        verbose=True,
+                        refresh=False,
+                    )
+                )
+                if name in full:
+                    session.outputs[name] = bool(full[name].get("output_node"))
+            except ToolError:
+                pass  # The structural result is still usable with unknown output status.
+        evidence = {"output_node": session.outputs[name]} if name in session.outputs else {}
+        rules = managed(name, evidence | definition)
         if rules:
             if verbose:
                 definition["managed"] = rules
             else:
                 exact = definition = {"name": name, "managed": rules, **definition}
         if any(token in str(definition) for token in ("COMFY_DYNAMICCOMBO", "COMFY_AUTOGROW")):
+            schema = definition.get("input")
             for key in ("input", "input_order", "input_required", "input_optional"):
                 definition.pop(key, None)
             try:
@@ -191,7 +219,11 @@ async def node_info(
                 if info["id"] != name or not info["inputs"]:
                     raise ValueError
                 defaults = VIDEO_FORMAT if name == "SaveVideo" and not selection else {}
-                definition.update(active_inputs(info, defaults | (selection or {})))
+                definition.update(
+                    active_inputs(
+                        info, defaults | (selection or {}), verbose=verbose, schema=schema
+                    )
+                )
             except (ToolError, KeyError, TypeError, ValueError):
                 definition["unresolved"] = (
                     "Dynamic input detail unavailable. Do not infer socket names."
@@ -360,7 +392,14 @@ async def search_templates(ctx: Context[Session, object], query: str) -> str:
         for row in result["rows"]
         if not row.get("api") and not row["name"].startswith("api_")
     ]
-    return json.dumps({"gallery_examples": rows[:3], "availability": "unchecked"})
+    explanation = {
+        key: result[key]
+        for key in ("unmatched_query_words", "excluded_api_matches", "hint", "match")
+        if key in result
+    }
+    if not rows and result["rows"]:
+        explanation["hint"] = "The returned matches were API examples and were filtered out."
+    return json.dumps({"gallery_examples": rows[:3], "availability": "unchecked", **explanation})
 
 
 async def inspect_template(ctx: Context[Session, object], name: str) -> str:

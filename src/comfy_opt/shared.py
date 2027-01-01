@@ -23,6 +23,11 @@ _SLOTS = TypeAdapter(list[MediaSlot])
 _SAVERS = TypeAdapter(list[MediaSaver])
 
 
+def unsupported_writer(kind: str, output_node: bool, has_prefix: bool) -> bool:
+    """The managed output restriction shared by validation and class inspection."""
+    return kind not in SAVER_KINDS and kind != "PreviewImage" and (output_node or has_prefix)
+
+
 def binding_map(controls: Object) -> dict[str, str]:
     if "slots" not in controls and "savers" not in controls:
         images = controls.get("images", {})

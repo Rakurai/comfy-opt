@@ -13,7 +13,7 @@ and its action. A tool name alone can include actions that change the installati
 
 ## Official Comfy MCP
 
-Set `COMFY_OPT_COMFY_MCP` to the absolute path of comfy-mcp 0.14.0 next to comfy-cli 1.33.0 for loopback projects. For dynamic classes, `node_info` uses the provider’s `nodes` get action to expand active keys and slot bounds. SaveVideo defaults to the managed branch. An unresolved branch needs a selection or fresh evidence. The adapter still validates the complete candidate.
+Set `COMFY_OPT_COMFY_MCP` to the absolute path of comfy-mcp 0.14.0 next to comfy-cli 1.33.0 for loopback projects. For dynamic classes, `node_info` uses the provider’s `nodes` get action to expand active keys and slot bounds. SaveVideo defaults to the managed branch. An unresolved branch needs a selection or fresh evidence. Compact lookups reuse the installed output flag for the session. A managed output warning applies even if the class feeds another saver. For truncated choices, request verbose detail. If the providers disagree on a capped list, the result remains marked incomplete. The adapter still validates the complete candidate.
 
 Set `COMFY_OPT_TEMPLATES` to the installed directory containing index.json and the named graphs to enable `search_templates` and `inspect_template`. The adapter seeds a private CLI cache from the installed snapshot before each gallery operation. Missing files stop the read. Search runs upstream. Inspection checks one example's metadata, declared weights and notes. A weight match alone establishes neither compatibility nor readiness. Gallery entries cannot be passed to start_from.
 

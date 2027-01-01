@@ -28,6 +28,7 @@ from comfy_opt.shared import (
     frozen_loader_conflict,
     loads_media,
     media_controls,
+    unsupported_writer,
     verify_bindings,
 )
 from comfy_opt.sources import eligible_sources
@@ -730,8 +731,8 @@ def writer_problem(node: Object, definition: Object) -> str | None:
                 "video",
             }:
                 return "Unsupported additional SaveVideo fields."
-    elif kind != "PreviewImage" and (
-        definition.get("output_node") or "filename_prefix" in node["inputs"]
+    elif unsupported_writer(
+        kind, bool(definition.get("output_node")), "filename_prefix" in node["inputs"]
     ):
         return f"{kind} cannot guarantee stable managed outputs. Use SaveImage or SaveVideo."
     return None

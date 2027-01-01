@@ -55,6 +55,10 @@ async def _node_info(node_type: str, verbose: bool = False) -> CallToolResult:
 
 def test_exact_lookup_drops_partial_matches(monkeypatch: pytest.MonkeyPatch) -> None:
     async def partial(tool: str, action: str, **options: object) -> CallToolResult:
+        if options.get("verbose"):
+            return CallToolResult(
+                content=[TextContent(type="text", text='{"KSampler":{"output_node":false}}')]
+            )
         return CallToolResult(
             content=[
                 TextContent(

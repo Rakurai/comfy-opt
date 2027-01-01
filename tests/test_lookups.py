@@ -310,3 +310,100 @@ def test_guides_read_only_listed_references_and_reuse_directory(
 
     asyncio.run(scenario())
     assert actions == ["skill_list", "list", "skill_read", "read_manifest"]
+
+
+def test_compact_output_status_matches_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from comfy_opt.validate import writer_problem
+
+    definitions = {
+        name: {"output_node": True}
+        for name in ("VideoTrim", "VideoCrop", "PreviewAny", "PreviewImage")
+    }
+    definitions["SaveSettings"] = {"output_node": False}
+    reads: list[str] = []
+
+    async def lookup(tool: str, action: str, **options: object) -> CallToolResult:
+        name = str(options["node_type"])
+        if options["verbose"]:
+            assert options["refresh"] is False
+            reads.append(name)
+            payload: dict[str, object] = {name: definitions[name]}
+        else:
+            payload = {"nodes": [{"name": name}]}
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload))])
+
+    monkeypatch.setattr(lookups, "_lookup", lookup)
+
+    async def scenario() -> None:
+        async with Client(lookups.server) as client:
+            for name, definition in definitions.items():
+                problem = writer_problem({"class_type": name, "inputs": {}}, definition)
+                for _ in range(2):
+                    result = await client.call_tool("node_info", {"node_type": name})
+                    assert ("Managed validation rejects this node" in _text(result)) == bool(
+                        problem
+                    )
+
+    asyncio.run(scenario())
+    assert reads == list(definitions)
+
+
+def test_dynamic_choices_report_partial_results_and_expand_verbose() -> None:
+    from comfy_opt.node_details import active_inputs
+
+    values = [str(i) for i in range(40)]
+    child = {
+        "name": "mode.color",
+        "type": "COMBO",
+        "choices": values[:20],
+        "choices_total": 40,
+        "choices_truncated": True,
+    }
+    mode = {
+        "name": "mode",
+        "type": "COMFY_DYNAMICCOMBO_V3",
+        "selection_keys": values,
+        "dynamic_options": [{"key": "39", "inputs": [child]}],
+    }
+    node = {"id": "Custom", "inputs": [mode, {"name": "other", "type": "COMBO", "choices": values}]}
+    selection = {"mode": "39"}
+    compact = active_inputs(node, selection)["inputs"]
+    for key in ("mode", "mode.color", "other"):
+        assert compact[key]["total"] == 40 and compact[key]["truncated"]
+        assert "verbose" in compact[key]["hint"]
+    options = [{"key": "39", "inputs": {"optional": {"color": [values]}}}]
+    raw = {"required": {"mode": ["COMFY_DYNAMICCOMBO_V3", {"options": options}]}}
+    expanded = active_inputs(node, selection, verbose=True, schema=raw)["inputs"]
+    for field in expanded.values():
+        assert field["choices"] == values and "truncated" not in field
+    partial = active_inputs(node, selection, verbose=True)["inputs"]["mode.color"]
+    assert partial["truncated"] and "unavailable" in partial["hint"]
+
+
+def test_template_search_preserves_provider_explanations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COMFY_OPT_TEMPLATES", str(tmp_path))
+    (tmp_path / "index.json").write_text("[{}]")
+    cases: dict[str, dict[str, object]] = {
+        "miss": {"unmatched_query_words": ["miss"], "hint": "Reword miss."},
+        "filtered": {"excluded_api_matches": 2, "hint": "Only API matches."},
+    }
+
+    async def search(session: lookups.Session, tool: str, **options: object) -> dict[str, object]:
+        return {"rows": [], **cases[str(options["query"])]}
+
+    monkeypatch.setattr(lookups, "_official", search)
+    server = MCPServer("gallery", lifespan=lookups._lifespan)
+    server.tool()(lookups.search_templates)
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            for query, expected in cases.items():
+                answer = json.loads(
+                    _text(await client.call_tool("search_templates", {"query": query}))
+                )
+                assert answer["gallery_examples"] == []
+                assert all(answer[k] == v for k, v in expected.items())
+
+    asyncio.run(scenario())
