@@ -4,6 +4,8 @@ description: Use supplied images in a workflow, for example as an img2img source
 ---
 A photo for inspection alone needs no loader or binding. For each image the workflow consumes, find or add a LoadImage node and bind its node ID in controls to an exact name from “Supplied input names”. Different inputs need different loaders even when their filenames match.
 
+Trace loader outputs to the consuming fields to distinguish roles such as style and composition. A supplied name without a binding does not feed a loader. For a bound loader, the effective file replaces the graph placeholder at execution.
+
 To replace a photo, bind its existing loader to the new name. Change only the binding. Keep the loader and its placeholder unchanged.
 
 Example replacement for loader 12

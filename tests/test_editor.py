@@ -240,3 +240,62 @@ def test_lock_never_infers_a_seed_from_a_name() -> None:
     submitted = {"draw": 1, "overrides": [row]}
     with pytest.raises(ValueError, match="not a literal seed"):
         lock(controls, submitted, graph)
+
+
+def test_inspection_uses_effective_files_and_choices(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": "example.jpg"}},
+        "2": {"class_type": "LoadImage", "inputs": {"image": "example.jpg"}},
+        "3": {
+            "class_type": "Combine",
+            "inputs": {"image_style": ["2", 0], "image_composition": ["1", 0]},
+        },
+        "4": {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "vision.pt"}},
+        "5": {"class_type": "IPAdapterModelLoader", "inputs": {"ipadapter_file": "plus.bin"}},
+    }
+    original = copy.deepcopy(graph)
+
+    async def catalog(url: str) -> tuple[dict[str, Any], str]:
+        assert url == "http://project.test"
+        return {
+            "LoadImage": DEFINITIONS["LoadImage"],
+            "Combine": {},
+            "CLIPVisionLoader": {"input": {"required": {"clip_name": [["vision.pt"]]}}},
+            "IPAdapterModelLoader": {
+                "input": {"optional": {"ipadapter_file": ["COMBO", {"options": ["other.bin"]}]}}
+            },
+        }, ""
+
+    monkeypatch.setattr(editor, "object_info", catalog)
+    result = asyncio.run(
+        ComfyOpt().inspect_workflow(
+            {"comfyui_url": "http://project.test"},
+            graph,
+            {"images": {"1": "pose", "2": "style"}},
+            {"pose": "a.png", "style": ["b.png", "c.png"], "unused": "d.png"},
+        )
+    )
+    assert graph == original
+    assert "example.jpg" not in result
+    lines = result.splitlines()
+    assert any("a.png" in line and "image_composition" in line for line in lines)
+    assert any("b.png" in line and "c.png" in line and "image_style" in line for line in lines)
+    assert "unused" in result and "not bound" in result
+    assert "vision.pt' (listed)" in result and "plus.bin' (not listed)" in result
+    assert "other.bin" not in result
+
+
+def test_inspection_keeps_unresolved_bindings_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def unavailable(url: str) -> tuple[None, str]:
+        raise TimeoutError
+
+    monkeypatch.setattr(editor, "object_info", unavailable)
+    graph = GRAPH | {"9": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "a.pt"}}}
+    result = asyncio.run(
+        ComfyOpt().inspect_workflow(
+            {"comfyui_url": "http://project.test"}, graph, {"images": {"5": "portrait"}}, {}
+        )
+    )
+    assert "portrait" in result and "not supplied" in result and "no consumers" in result
+    assert "a.pt' (unknown)" in result
+    assert "a cat" not in result

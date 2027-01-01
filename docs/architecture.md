@@ -71,6 +71,12 @@ a literal filename prefix may not support scoped routing.
 
 ## Authoring
 
+Workflow inspection joins effective filenames supplied by the caller to
+image bindings and direct consumer ports. The caller identifies overrides.
+The snapshot checks literal resource choices against the same project node
+definitions used for validation. A listing cannot prove a file will load.
+Missing definitions leave availability unknown without hiding bindings.
+
 For new workflows, [starting guidance](../src/comfy_opt/comfy-opt-plugin/skills/new-workflow/SKILL.md)
 directs the builder to check filenames on the project server. A configured
 [checkpoint](../README.md#starting-checkpoint) is advice for a compatible

@@ -102,7 +102,8 @@ async def node_info(
 ) -> CallToolResult:
     """Inspect a node class such as KSampler. Use verbose for choices.
 
-    For model filenames use list_local_models.
+    For filenames in a supported folder use list_local_models. For ipadapter or clip_vision
+    files, request the loader itself (IPAdapterModelLoader, CLIPVisionLoader) with verbose.
     """
     reply = await _lookup(
         "create_workflow", "node_info", ctx=ctx, node_type=node_type, verbose=verbose, refresh=True
@@ -111,7 +112,10 @@ async def node_info(
         return reply
     block = reply.content[0]
     if not reply.is_error and block.text.startswith("No nodes found matching"):
-        hint = "Try another class or a shorter search. For filenames use list_local_models."
+        hint = (
+            "Try another class or a shorter search. For filenames use list_local_models "
+            "on supported folders or node_info(verbose=true) on the loader."
+        )
         return CallToolResult(content=[TextContent(type="text", text=f"{block.text}. {hint}")])
     if not block.text.startswith("{"):
         return reply
@@ -152,7 +156,9 @@ async def list_local_models(
 ) -> CallToolResult:
     """List installed model filenames in one folder. Omitting folder lists checkpoints only.
 
-    Use node_info for node classes.
+    The folders are fixed. ipadapter and clip_vision are not supported. For those files call
+    node_info with verbose on the actual loader, such as IPAdapterModelLoader or
+    CLIPVisionLoader, and read its choices. Use node_info for node classes.
     """
     reply = await _lookup("list_local_models", "list", ctx=ctx, model_type=folder)
     if not reply.content or not isinstance(reply.content[0], TextContent):

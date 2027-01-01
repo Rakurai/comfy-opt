@@ -10,7 +10,7 @@ Use the identified family’s ranges below to fill in omitted size, steps and CF
 
 A filename change alone is safe only within one model family.
 
-1. Find the installed filename with list_local_models. Check any base model the change depends on, including an inherited checkpoint. A partial or failed listing leaves availability unknown.
+1. Use current resource evidence for inherited models. For new or unknown files, check list_local_models on supported folders. For IP-Adapter or CLIP Vision use node_info(verbose=true) on the loader, such as IPAdapterModelLoader or CLIPVisionLoader. A partial or failed listing leaves availability unknown.
    If a required model is missing, name it in the summary. Preserve requested and inherited choices unless authorized to replace them.
 2. Identify the family from the filename or the operator's words. If neither settles it, say so in the summary.
 3. For the same family, a filename change suffices. LoRAs, ControlNets and VAEs must match the family.

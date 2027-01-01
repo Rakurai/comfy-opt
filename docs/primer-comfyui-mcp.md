@@ -31,6 +31,8 @@ call.
 
 The agent sees the requested folder’s coverage and guidance for the exposed
 actions. For an unlisted model category, inspect the relevant loader’s choices
-with verbose node lookup.
+with verbose node lookup. The pinned package does not support `ipadapter` or
+`clip_vision` folders. Use `IPAdapterModelLoader` or `CLIPVisionLoader`. The
+adapter removes upstream suggestions for tools and folders it does not expose.
 
 [Historical upstream investigation](history/artokun-1.3.0.md)

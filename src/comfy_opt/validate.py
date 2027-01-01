@@ -24,6 +24,7 @@ POLICIES = ("fixed", "increment", "random")
 _UNKNOWN_SECTION = "Unknown control section. Use only randomness, frozen and images."
 PATCH_OPS = ("add", "remove", "replace", "move", "copy", "test")
 OBJECT_INFO_TIMEOUT = 20.0
+MODEL_EXTENSIONS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf")
 
 # ---------------------------------------------------------------- helpers
 
@@ -657,7 +658,7 @@ def _named(instruction: str, value: object) -> bool:
         return False
     names = [value]
     file = Path(value.replace("\\", "/"))
-    if file.suffix.lower() in {".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"}:
+    if file.suffix.lower() in MODEL_EXTENSIONS:
         names.extend([file.name, file.stem])
         family = re.split(r"[-_. ]+v?\d", file.stem, maxsplit=1, flags=re.IGNORECASE)[0]
         if family and family != file.stem:

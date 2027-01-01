@@ -1,5 +1,6 @@
-"""Optional workflow editor: literal fields for exact edits and sample locks."""
+"""Read-only workflow inspection, literal fields for exact edits and sample locks."""
 
+import asyncio
 import copy
 import math
 from typing import Any
@@ -7,9 +8,11 @@ from typing import Any
 from jsonpointer import JsonPointer
 from loam.adapter import Object
 
+from comfy_opt.render import RENDER_RESOURCE_INPUTS
 from comfy_opt.sources import _SEEDS, eligible_sources
 from comfy_opt.validate import (
     _MISSING,
+    MODEL_EXTENSIONS,
     _combo_options,
     _controls_shape,
     _input_spec,
@@ -27,6 +30,86 @@ _UNAVAILABLE = (
     "Installed node definitions are unavailable. Start this project's ComfyUI to list "
     "editable fields, or edit the workflow with JSON Patch."
 )
+
+
+async def inspect_workflow(
+    settings: Object, graph: Object, controls: Object, inputs: dict[str, str | list[str]]
+) -> str:
+    """Describe effective inputs and literal resource choices without validating a request."""
+    if not _is_graph(graph):
+        return "Unknown workflow structure. Bindings and resources unavailable."
+    images = controls.get("images", {})
+    if not isinstance(images, dict) or not all(isinstance(v, str) for v in images.values()):
+        return "Invalid image bindings. Workflow inspection incomplete."
+
+    info: Object | None = None
+    url = settings.get("comfyui_url")
+    if isinstance(url, str) and url:
+        # Keep time to report bindings inside the caller's inspection deadline.
+        try:
+            async with asyncio.timeout(3):
+                info, _ = await object_info(url)
+        except TimeoutError:
+            pass
+
+    loaders: dict[str, list[str]] = {nid: [] for nid in graph if _loads_image(graph, nid)}
+    resources: list[str] = []
+    conditioning: list[str] = []
+    for nid, node in graph.items():
+        cls = node["class_type"]
+        if cls == "ConditioningZeroOut":
+            conditioning.append(f"{nid} {cls} zeros incoming text embeddings.")
+        if cls in {"KSampler", "KSamplerAdvanced"} and node["inputs"].get("cfg") == 1:
+            conditioning.append(f"{nid} {cls} at CFG 1 normally ignores negative conditioning.")
+        definition = info.get(cls) if info else None
+        if info and cls not in info:
+            resources.append(f"{nid} {cls} (node not listed)")
+        for name, value in node["inputs"].items():
+            if _is_link(value) and str(value[0]) in loaders:
+                loaders[str(value[0])].append(f"out{value[1]} → {nid} {cls}.{name}")
+            if not isinstance(value, str) or (nid in images and name == "image"):
+                continue
+            if name not in RENDER_RESOURCE_INPUTS and not (
+                "load" in cls.lower() and value.lower().endswith(MODEL_EXTENSIONS)
+            ):
+                continue
+            spec = _input_spec(definition, name) if isinstance(definition, dict) else None
+            options = _combo_options(spec) if spec else None
+            status = "unknown"
+            if options is not None:
+                status = "listed" if value in options else "not listed"
+            resources.append(f"{nid} {cls}.{name} = {value!r} ({status})")
+
+    lines = _image_bindings(images, loaders, inputs)
+    lines.extend(conditioning)
+    if not info:
+        lines.append("Project catalog unavailable. Resource availability unknown.")
+    lines.append("Recognized resources (listing does not guarantee loading)")
+    lines.extend(resources or ["None identified"])
+    summary = "\n".join(lines)
+    if len(summary) > 2000:
+        return summary[:1950].rsplit("\n", 1)[0] + "\n… partial inspection"
+    return summary
+
+
+def _image_bindings(
+    images: Object, loaders: dict[str, list[str]], inputs: dict[str, str | list[str]]
+) -> list[str]:
+    lines = ["Effective image bindings (file labels only)"] if loaders or inputs or images else []
+    used: set[str] = set()
+    for nid, consumers in loaders.items():
+        binding = images.get(nid)
+        source = "unbound"
+        if binding:
+            used.add(binding)
+            files = repr(inputs[binding]) if inputs.get(binding) else "not supplied"
+            source = f"{binding!r} = {files}"
+        lines.append(f"Loader {nid}: {source}, {', '.join(consumers) or 'no consumers'}")
+    for nid in sorted(images.keys() - loaders.keys()):
+        lines.append(f"{nid}: binding {images[nid]!r} has no image loader")
+    for key in sorted(inputs.keys() - used):
+        lines.append(f"{key!r} supplied but not bound")
+    return lines
 
 
 def _bound(opts: Object, key: str) -> int | float | None:
