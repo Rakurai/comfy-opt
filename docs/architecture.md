@@ -107,11 +107,14 @@ and time base. Processing requires a silent constant-rate H.264 MP4 up to
 64 MiB, 30 seconds, 1080p and 30 fps. Before submission, check decoder
 availability even for generated frames and fully decode movie inputs.
 Verify saved movies by decoding through the final frame. Constant rate is
-judged on the decoded timestamps. Each must lie within 5% of a frame period of
+judged on the decoded timestamps. Each must lie within the tolerance of
 the line through the first and last frame, and the final frame plus one period
-must end within the same tolerance of the stream duration. Muxers quantize
-timestamps, so a 16 fps clip at 16,000 ticks per second can alternate 1,008 and
-992 tick steps. A dropped or repeated frame, a gradual rate change and true variable
+must end within the same tolerance of the stream duration. The tolerance is
+timestamp quantization: about 1 ms or one stream tick, whichever is larger,
+capped at 5% of a frame period so it stays small against gross jitter at high
+rates. It is never a fraction of the period alone, which would accept tens of
+milliseconds at low rates. A 16 fps clip at 16,000 ticks per second can
+alternate 1,008 and 992 tick steps. A dropped or repeated frame, a gradual rate change and true variable
 rate exceed the tolerance. Declared average rates are not used, because they
 inherit the same quantization. Two inspections
 can run concurrently. Each gets 15 seconds with cooperative cancellation.
@@ -134,7 +137,8 @@ A lookup that finds nothing says what it covered. A missing node class reports
 that only installed classes were searched and where files and techniques live. Guide
 matching ranks by the share of terms found, ignores filler words and reports the
 unmatched terms. An empty gallery result is scoped as examples only and drops
-the provider's retry advice, keeping its unmatched words. Compact node answers add
+the provider's generic retry advice, keeping its other explanations such as
+unmatched words. Compact node answers add
 numeric bounds and match-type rules from the memoized full definition, because
 the compact provider form reports only type names.
 The snapshot checks literal resource choices against the same project node
@@ -142,13 +146,15 @@ definitions used for validation. A listing cannot prove a file will load.
 Missing definitions leave availability unknown without hiding bindings.
 
 For new workflows, [starting guidance](../src/comfy_opt/comfy-opt-plugin/skills/new-workflow/SKILL.md)
-directs the builder to check filenames on the project server. It describes each
-starter's purpose and marks its checkpoint, size, steps and sampler as replaceable
-defaults. A split-loader family such as separate diffusion model, text encoder
-and VAE loaders uses a reviewed starter named in the assignment, prepared through
-the same `start_from` path. The adapter ships no such starter by default.
-Savers need no registration, only a literal prefix. Starter names come only from
-the assignment, never from guide or gallery searches. A configured
+directs the builder to check filenames on the project server. It describes what
+each starter contains: txt2img, img2img and inpaint load one checkpoint, while
+upscale loads an upscale model and has no checkpoint or sampler. Model files and
+sampler settings are replaceable defaults, and txt2img also has a replaceable size.
+Starters come only from the assignment, and guides and gallery examples cannot
+create a graph. The builder prefers a listed starter or reference that fits. Otherwise it
+starts from the closest listed one and replaces its loaders and wiring by edits,
+following a guide for the pattern.
+Savers need no registration, only a literal prefix. A configured
 [checkpoint](../README.md#starting-checkpoint) is advice for a compatible
 txt2img start. Existing graphs and corrections receive no such default.
 Resource checks still apply to the selected filename.

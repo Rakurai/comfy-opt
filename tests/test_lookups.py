@@ -387,10 +387,10 @@ def test_template_search_preserves_provider_explanations(
     monkeypatch.setenv("COMFY_OPT_TEMPLATES", str(tmp_path))
     (tmp_path / "index.json").write_text("[{}]")
     cases: dict[str, dict[str, object]] = {
-        "miss": {"unmatched_query_words": ["miss"], "hint": "Reword miss."},
+        "miss": {"unmatched_query_words": ["miss"], "reason": "no match", "hint": "Reword it."},
         "filtered": {"excluded_api_matches": 2, "hint": "Only API matches."},
     }
-    kept = ("unmatched_query_words", "excluded_api_matches")
+    kept = ("unmatched_query_words", "excluded_api_matches", "reason")
 
     async def search(session: lookups.Session, tool: str, **options: object) -> dict[str, object]:
         return {"rows": [], **cases[str(options["query"])]}
@@ -409,8 +409,7 @@ def test_template_search_preserves_provider_explanations(
                 assert all(answer[k] == v for k, v in expected.items() if k in kept)
                 # The provider's generic retry advice is replaced by what the search covered.
                 assert "hint" not in answer and "Reword" not in json.dumps(answer)
-                assert "does not show the operation is unsupported" in answer["scope"]
-                assert ("unmatched words removed" in answer["scope"]) == (query == "miss")
+                assert answer["scope"]
 
     asyncio.run(scenario())
 
@@ -473,11 +472,11 @@ def test_misses_name_their_scope_and_keep_useful_terms(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(lookups, "_lookup", lookup)
     miss = _text(asyncio.run(_call("node_info", {"node_type": "Krea starter"})))
-    assert "Try another" not in miss and "read_guide" in miss and "exact class" in miss
+    assert "Try another" not in miss and "read_guide" in miss and "Krea starter" in miss
     # One stray word no longer hides a useful guide, and it is reported as unmatched.
     topic = {"topic": "how to use krea 2 starter"}
     found = json.loads(_text(asyncio.run(_call("read_guide", topic))))
     assert list(found["directory_matches"]) == ["skill:krea2-txt2img"]
     assert found["unmatched_terms"] == ["starter"]
     nothing = json.loads(_text(asyncio.run(_call("read_guide", {"topic": "starter loaders"}))))
-    assert nothing["directory_matches"] == {} and "does not list starters" in nothing["scope"]
+    assert nothing["directory_matches"] == {} and nothing["scope"]

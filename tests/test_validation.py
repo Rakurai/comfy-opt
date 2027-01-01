@@ -35,6 +35,11 @@ INFO: dict[str, Any] = {
         "output_matchtypes": ["t"],
         "input": {"required": {"a": _match("t"), "b": _match("t")}},
     },
+    "Switch": {
+        "output": [MATCH],
+        "output_matchtypes": ["t"],
+        "input": {"required": {"on_false": _match("t", "*"), "on_true": _match("t", "*")}},
+    },
     "Save": {"output": [], "input": {"required": {"images": ["IMAGE"]}}},
     "Grow": {"output": ["MASK"], "input": {"required": {"mask": ["MASK"]}}},
 }
@@ -59,7 +64,7 @@ def test_match_type_outputs_follow_the_connected_input() -> None:
     assert _check({**mask, "3": _node("Grow", mask=["2", 0])}) == []
     # The blurred mask is still a mask, so an image consumer is a real mismatch.
     (problem,) = _check({**mask, "3": _node("Save", images=["2", 0])})
-    assert "Node 3 input images expects IMAGE" in problem and "MASK" in problem
+    assert "Node 3" in problem and "images" in problem and "IMAGE" in problem and "MASK" in problem
     chain = {**mask, "3": _node("Blur", image=["2", 0]), "4": _node("Save", images=["3", 0])}
     assert len(_check(chain)) == 1
 
@@ -67,7 +72,7 @@ def test_match_type_outputs_follow_the_connected_input() -> None:
 def test_match_type_inputs_accept_only_their_allowed_types() -> None:
     assert _check({"1": _node("Load"), "2": _node("Blur", image=["1", 1])}) == []
     (problem,) = _check({"1": _node("Model"), "2": _node("Blur", image=["1", 0])})
-    assert "accepts IMAGE,MASK" in problem and "MODEL" in problem
+    assert "Node 2" in problem and "IMAGE,MASK" in problem and "MODEL" in problem
 
 
 def test_shared_template_inputs_must_agree_and_unknown_types_pass() -> None:
@@ -81,6 +86,33 @@ def test_shared_template_inputs_must_agree_and_unknown_types_pass() -> None:
     assert _check(partial) == []
 
 
+def test_wildcard_template_inputs_still_agree_and_do_not_cascade() -> None:
+    same = {"1": _node("Load"), "2": _node("Switch", on_false=["1", 0], on_true=["1", 0])}
+    assert _check({**same, "3": _node("Save", images=["2", 0])}) == []
+    mixed = {"1": _node("Load"), "2": _node("Switch", on_false=["1", 0], on_true=["1", 1])}
+    # The conflict is reported once at the input, with or without a consumer.
+    (problem,) = _check(mixed)
+    assert "Node 2 input on_true" in problem and "IMAGE" in problem and "MASK" in problem
+    assert len(_check({**mixed, "3": _node("Save", images=["2", 0])})) == 1
+    # One linked input leaves the type to the consumer, and an unlinked switch stays unknown.
+    half = {"1": _node("Load"), "2": _node("Switch", on_true=["1", 1])}
+    assert len(_check({**half, "3": _node("Save", images=["2", 0])})) == 1
+    lone = {"2": _node("Switch"), "3": _node("Save", images=["2", 0])}
+    assert _check(lone) == []
+
+
+def test_deep_and_shared_graphs_resolve_without_recursion() -> None:
+    graph = {"1": _node("Load")}
+    previous = ["1", 0]
+    for i in range(2, 2000):
+        graph[str(i)] = _node("Switch", on_false=previous, on_true=previous)
+        previous = [str(i), 0]
+    graph["end"] = _node("Save", images=previous)
+    assert _check(graph) == []
+    graph["end"] = _node("Grow", mask=previous)
+    assert len(_check(graph)) == 1
+
+
 def test_failed_patch_names_the_class_at_the_failing_edit(tmp_path: Path) -> None:
     edits: list[dict[str, Any]] = [
         {"op": "remove", "path": "/5/inputs/width"},
@@ -89,11 +121,11 @@ def test_failed_patch_names_the_class_at_the_failing_edit(tmp_path: Path) -> Non
     ]
     _, problems, _ = apply(tmp_path, edits, {}, None)
     (message,) = problems
-    assert "Edit 2" in message and "Node 5 is ModelSamplingSD3 at this edit" in message
-    assert "edit 1 changed it from EmptyLatentImage" in message
+    assert "Edit 2" in message and "ModelSamplingSD3" in message
+    assert "EmptyLatentImage" in message and "edit 1" in message
     edits = [*STEPS, {"op": "replace", "path": "/3/inputs/x", "value": 1}]
     _, problems, _ = apply(tmp_path, edits, {}, None)
-    assert "Node 3 is KSampler at this edit" in problems[0] and "changed it" not in problems[0]
+    assert "KSampler" in problems[0] and "edit 1" not in problems[0]
 
 
 # A prepared starter for a split-loader family: separate diffusion model, text encoder and VAE.

@@ -605,8 +605,10 @@ def links(
     graph: dict[str, Any], info: dict[str, Any] | None
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Returns (link diagnostics, cycle diagnostics)."""
+    info = info or {}
     diags: list[Diagnostic] = []
     edges: dict[str, set[str]] = {n: set() for n in graph}
+    typed: list[tuple[str, str, list[Any]]] = []
     for nid, node in graph.items():
         for name, value in node["inputs"].items():
             if not _is_link(value):
@@ -623,7 +625,7 @@ def links(
                 )
                 continue
             edges[nid].add(src)
-            outputs = (info or {}).get(graph[src]["class_type"], {}).get("output")
+            outputs = info.get(graph[src]["class_type"], {}).get("output")
             if isinstance(outputs, list):
                 if value[1] < 0 or value[1] >= len(outputs):
                     diags.append(
@@ -636,8 +638,15 @@ def links(
                         )
                     )
                 else:
-                    diags += _link_type(graph, info or {}, nid, name, value)
-    return diags, _cycles(edges)
+                    typed.append((nid, name, value))
+    cycles, order = _cycles(edges)
+    # Sources resolve before their consumers, so each output is computed once.
+    known: dict[tuple[str, int], set[str] | None] = {}
+    for nid in order:
+        _carry(graph, info, known, nid)
+    for nid, name, value in typed:
+        diags += _link_type(graph, info, known, nid, name, value)
+    return diags, cycles
 
 
 _MATCH = "COMFY_MATCHTYPE_V3"
@@ -658,41 +667,56 @@ def _template(spec: list[Any] | None) -> tuple[str, set[str]] | None:
     return template["template_id"], _types(allowed) if isinstance(allowed, str) else {"*"}
 
 
-def _produced(
-    graph: dict[str, Any], info: dict[str, Any], src: str, index: int, seen: frozenset[str]
-) -> set[str] | None:
-    """Types an output can carry, or None when unknown. Match types follow their inputs."""
-    definition = info.get(graph[src]["class_type"], {})
+_Known = dict[tuple[str, int], set[str] | None]
+
+
+def _peers(
+    graph: dict[str, Any], info: dict[str, Any], known: _Known, nid: str, template: str
+) -> list[tuple[str, set[str]]]:
+    """Linked inputs of a node on one template, in input order, with the types they carry."""
+    definition = info.get(graph[nid]["class_type"], {})
+    found = []
+    for name, value in graph[nid]["inputs"].items():
+        spec = _template(_input_spec(definition, name))
+        if spec and spec[0] == template and _is_link(value):
+            carried = known.get((str(value[0]), value[1]))
+            if carried is not None:
+                found.append((name, carried))
+    return found
+
+
+def _carry(graph: dict[str, Any], info: dict[str, Any], known: _Known, nid: str) -> None:
+    """Record the types each output of a node can carry. None means unknown.
+
+    A match-type output carries what its linked inputs share. Inputs that share
+    nothing are reported at the input, so the output stays unknown.
+    """
+    definition = info.get(graph[nid]["class_type"], {})
     outputs = definition.get("output")
-    if not isinstance(outputs, list) or not 0 <= index < len(outputs):
-        return None
-    if not isinstance(outputs[index], str):
-        return None
-    if outputs[index] != _MATCH:
-        declared = _types(outputs[index])
-        return None if "*" in declared else declared
     templates = definition.get("output_matchtypes")
-    if not isinstance(templates, list) or index >= len(templates) or src in seen:
-        return None
-    result: set[str] | None = None
-    for name, value in graph[src]["inputs"].items():
-        found = _template(_input_spec(definition, name))
-        if not _is_link(value) or found is None or found[0] != templates[index]:
-            continue
-        if str(value[0]) not in graph:
-            continue
-        carried = _produced(graph, info, str(value[0]), value[1], seen | {src})
-        if carried is not None:
-            result = carried if result is None else result & carried
-    return result
+    for index, out in enumerate(outputs if isinstance(outputs, list) else []):
+        result: set[str] | None = None
+        if isinstance(out, str) and out != _MATCH:
+            declared = _types(out)
+            result = None if "*" in declared else declared
+        elif out == _MATCH and isinstance(templates, list) and index < len(templates):
+            for _, carried in _peers(graph, info, known, nid, templates[index]):
+                result = carried if result is None else result & carried
+            result = result or None
+        known[(nid, index)] = result
 
 
 def _link_type(
-    graph: dict[str, Any], info: dict[str, Any], nid: str, name: str, source: list[Any]
+    graph: dict[str, Any],
+    info: dict[str, Any],
+    known: _Known,
+    nid: str,
+    name: str,
+    source: list[Any],
 ) -> list[Diagnostic]:
     definition = info.get(graph[nid]["class_type"], {})
     spec = _input_spec(definition, name)
-    have = _produced(graph, info, str(source[0]), source[1], frozenset())
+    have = known.get((str(source[0]), source[1]))
     if spec is None or have is None or not isinstance(spec[0], str):
         return []
     match = _template(spec)
@@ -702,17 +726,13 @@ def _link_type(
     else:
         wanted = match[1]
         message = f"accepts {','.join(sorted(wanted))}"
-        # Other linked inputs on the same template fix the type for this one.
-        for other, value in graph[nid]["inputs"].items():
-            peer = _template(_input_spec(definition, other))
-            if other == name or peer is None or peer[0] != match[0] or not _is_link(value):
-                continue
-            if str(value[0]) not in graph:
-                continue
-            fixed = _produced(graph, info, str(value[0]), value[1], frozenset({nid}))
-            if fixed is not None and "*" not in wanted:
-                wanted = wanted & fixed
-                message = f"needs {','.join(sorted(wanted)) or 'a type matching input ' + other}"
+        # An earlier linked input on the same template fixes the type for this one, even
+        # when the template allows any type. Reporting only the later input names a conflict once.
+        first = next(iter(_peers(graph, info, known, nid, match[0])), None)
+        if first and first[0] != name:
+            other, fixed = first
+            wanted = fixed if "*" in wanted else wanted & fixed
+            message = f"needs {','.join(sorted(wanted)) or 'a type matching input ' + other}"
     if "*" in wanted or have & wanted:
         return []
     return [
@@ -726,9 +746,11 @@ def _link_type(
     ]
 
 
-def _cycles(edges: dict[str, set[str]]) -> list[Diagnostic]:
+def _cycles(edges: dict[str, set[str]]) -> tuple[list[Diagnostic], list[str]]:
+    """Cycle diagnostics and the nodes with every source before its consumers."""
     state: dict[str, int] = {}
     found: list[str] = []
+    order: list[str] = []
 
     def visit(n: str) -> None:
         stack = [(n, iter(sorted(edges[n])))]
@@ -744,6 +766,7 @@ def _cycles(edges: dict[str, set[str]]) -> list[Diagnostic]:
                     break
             else:
                 state[node] = 2
+                order.append(node)
                 stack.pop()
 
     for n in sorted(edges):
@@ -752,7 +775,7 @@ def _cycles(edges: dict[str, set[str]]) -> list[Diagnostic]:
     return [
         _diag("candidate", f"Graph has a cycle through node {n}", node=n)
         for n in sorted(set(found))
-    ]
+    ], order
 
 
 def _input_spec(node_info: dict[str, Any], name: str) -> list[Any] | None:

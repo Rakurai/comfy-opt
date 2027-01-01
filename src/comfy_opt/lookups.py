@@ -449,12 +449,8 @@ async def search_templates(ctx: Context[Session, object], query: str) -> str:
         for row in result["rows"]
         if not row.get("api") and not row["name"].startswith("api_")
     ]
-    # The provider's hint invites another search whatever the miss. Keep its facts instead.
-    explanation: Object = {
-        key: result[key]
-        for key in ("unmatched_query_words", "excluded_api_matches", "match")
-        if key in result
-    }
+    # The provider's hint invites another search whatever the miss. Keep its other facts.
+    explanation: Object = {k: v for k, v in result.items() if k not in ("rows", "hint")}
     if not rows:
         explanation["scope"] = (
             "Gallery examples only. No example matched, which does not show the operation is "

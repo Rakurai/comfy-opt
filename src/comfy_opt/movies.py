@@ -20,9 +20,11 @@ if TYPE_CHECKING:
 
 _CAPACITY = threading.BoundedSemaphore(2)
 _MAX_BYTES = 64 * 1024 * 1024
-# Muxers quantize timestamps to the time base, so steps of 1,008 and 992 ticks around
-# 1,000 are one constant rate. Whole frames, drift and variable rates are far larger.
-_JITTER = 0.05
+# Muxers quantize timestamps to about a millisecond or one stream tick, so steps of 1,008
+# and 992 ticks around 1,000 are one constant rate. The frame-relative ceiling keeps the
+# allowance small at high rates. Whole frames, drift and variable rates are far larger.
+_QUANTUM = 0.001
+_CEILING = 0.05
 
 
 class InvalidMovie(ValueError):
@@ -246,7 +248,7 @@ def _movie(
             period = 1 / rate
             if full and len(stamps) > 1:
                 period = (stamps[-1] - stamps[0]) / (len(stamps) - 1)
-            tolerance = _JITTER * period
+            tolerance = min(_CEILING * period, max(_QUANTUM, base)) + 1e-6
             if full and (
                 abs(stamps[0]) > tolerance
                 or any(abs(t - stamps[0] - i * period) > tolerance for i, t in enumerate(stamps))

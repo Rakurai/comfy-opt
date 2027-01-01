@@ -123,7 +123,7 @@ class ComfyOpt:
             ),
             dict(
                 name="templates",
-                purpose="Checkpoint starters with replaceable model, size and sampler defaults",
+                purpose="Starter graphs with replaceable model, size and sampler defaults",
                 effect="edit",
                 templates={
                     file.stem: str(file) for file in sorted((new / "templates").glob("*.json"))

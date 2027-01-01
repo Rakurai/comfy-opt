@@ -559,6 +559,7 @@ def _stamped(path: Path, steps: list[int]) -> Path:
         ([1000] * 15 + [1100] * 17, "unsupported"),  # the rate changes part way
         ([1000] * 16 + [2000] + [1000] * 15, "unsupported"),  # a dropped frame
         ([500, 1500] * 16, "unsupported"),  # variable rate
+        ([1040, 960] * 16, "unsupported"),  # 2.5 ms jitter, under 5% of a 62.5 ms period
         ([1000 + 200 * (i % 2) for i in range(32)], "unsupported"),  # beyond quantization
     ],
 )
