@@ -62,6 +62,7 @@ class Session:
         self.guides: dict[str, str] = {}
         self.details: dict[str, Object] = {}
         self.outputs: dict[str, bool] = {}
+        self.limits: dict[str, Object] = {}
 
     async def connect(self, comfy: bool = False) -> Client:
         async with self.lock:
@@ -134,6 +135,7 @@ async def node_info(
     if refresh or verbose:
         session.details.clear()
         session.outputs.clear()
+        session.limits.clear()
     reply = await _lookup(
         "create_workflow",
         "node_info",
@@ -147,8 +149,9 @@ async def node_info(
     block = reply.content[0]
     if not reply.is_error and block.text.startswith("No nodes found matching"):
         hint = (
-            "Try another class or a shorter search. For filenames use list_local_models "
-            "on supported folders or node_info(verbose=true) on the loader."
+            "Only installed node classes were searched, by name. Use an exact class from the "
+            "graph or an assignment. Filenames are in list_local_models on supported folders "
+            "or node_info(verbose=true) on the loader. Techniques are in read_guide."
         )
         return CallToolResult(content=[TextContent(type="text", text=f"{block.text}. {hint}")])
     if not block.text.startswith("{"):
@@ -175,15 +178,11 @@ async def node_info(
     if exact:
         name = next(iter(exact)) if verbose else exact["name"]
         definition = exact[name] if verbose else exact
-        # Artokun omits output_node from its compact response. Reuse its memoized
-        # schema and retain only the flag, never the full loader dropdowns.
+        # Artokun omits output_node and numeric bounds from its compact response. Reuse
+        # its memoized schema and retain only those facts, never the full loader dropdowns.
         if verbose:
             session.outputs[name] = bool(definition.get("output_node"))
-        elif (
-            "output_node" not in definition
-            and name not in session.outputs
-            and name not in SAVER_KINDS
-        ):
+        elif name not in session.limits and name not in SAVER_KINDS:
             try:
                 full = _object(
                     await _lookup(
@@ -196,9 +195,13 @@ async def node_info(
                     )
                 )
                 if name in full:
-                    session.outputs[name] = bool(full[name].get("output_node"))
+                    session.outputs.setdefault(name, bool(full[name].get("output_node")))
+                    session.limits[name] = _limits(full[name])
             except ToolError:
                 pass  # The structural result is still usable with unknown output status.
+        if not verbose:
+            for key, value in session.limits.get(name, {}).items():
+                definition.setdefault(key, value)
         evidence = {"output_node": session.outputs[name]} if name in session.outputs else {}
         rules = managed(name, evidence | definition)
         if rules:
@@ -281,6 +284,42 @@ async def list_local_models(
     return CallToolResult(content=[TextContent(type="text", text=note)], is_error=reply.is_error)
 
 
+def _limits(definition: Object) -> Object:
+    """Numeric bounds, short literal choices and match-type rules of a full definition."""
+    groups = definition.get("input")
+    found: Object = {}
+    rules: Object = {}
+    for group in ("required", "optional"):
+        for key, spec in (groups.get(group) or {}).items() if isinstance(groups, dict) else ():
+            if not isinstance(spec, list) or not spec:
+                continue
+            extra = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
+            if spec[0] in ("INT", "FLOAT"):
+                row = {k: extra[k] for k in ("min", "max", "default") if k in extra}
+                if row:
+                    found[key] = row
+            elif spec[0] == "COMFY_MATCHTYPE_V3" and isinstance(extra.get("template"), dict):
+                template = extra["template"]
+                rule = rules.setdefault(
+                    template.get("template_id"),
+                    {"allowed": template.get("allowed_types"), "inputs": [], "outputs": []},
+                )
+                rule["inputs"].append(key)
+            else:
+                options = spec[0] if isinstance(spec[0], list) else extra.get("options")
+                if isinstance(options, list) and 0 < len(options) <= 12:
+                    found[key] = {"choices": options}
+    matches = definition.get("output_matchtypes")
+    for index, template_id in enumerate(matches if isinstance(matches, list) else []):
+        if template_id in rules:
+            rules[template_id]["outputs"].append(index)
+    return {
+        key: value
+        for key, value in (("limits", found), ("match_types", list(rules.values())))
+        if value
+    }
+
+
 def _body(reply: CallToolResult) -> str:
     if reply.is_error or not reply.content or not isinstance(reply.content[0], TextContent):
         raise ToolError("Resource unavailable. Availability is unknown.")
@@ -305,6 +344,10 @@ async def _official(session: Session, tool: str, **options: str | bool | int) ->
     except (OSError, ConnectionClosedError, anyio.ClosedResourceError) as exc:
         raise ToolError("Local Comfy MCP unavailable. Availability is unknown.") from exc
 
+
+_FILLER = frozenset(
+    {"a", "an", "the", "and", "or", "of", "to", "for", "in", "on", "with", "how", "use", "using"}
+)
 
 _GUIDES = frozenset(
     [
@@ -355,14 +398,28 @@ async def read_guide(ctx: Context[Session, object], topic: str, offset: int = 0)
     if not session.guides:
         raise ToolError("Guide directory unavailable.")
     if topic not in session.guides:
-        terms = re.findall(r"\w+", topic)
-        matches = [
-            ref
-            for ref, desc in session.guides.items()
-            if terms and all(term in (ref + " " + desc).lower() for term in terms)
-        ]
-        matches.sort(key=lambda ref: sum(term not in ref for term in terms))
-        return json.dumps({"directory_matches": {k: session.guides[k][:180] for k in matches[:4]}})
+        terms = [t for t in dict.fromkeys(re.findall(r"\w+", topic)) if t not in _FILLER]
+        text = {ref: (ref + " " + desc).lower() for ref, desc in session.guides.items()}
+        score = {ref: sum(term in words for term in terms) for ref, words in text.items()}
+        # A long question needs only most of its terms, so one stray word cannot hide a guide.
+        needed = max(1, (len(terms) + 1) // 2)
+        matches = sorted(
+            (ref for ref, hits in score.items() if hits >= needed),
+            key=lambda ref: (-score[ref], sum(term not in ref for term in terms)),
+        )
+        answer: dict[str, object] = {
+            "directory_matches": {k: session.guides[k][:180] for k in matches[:4]}
+        }
+        if matches:
+            missed = [term for term in terms if term not in text[matches[0]]]
+            if missed:
+                answer["unmatched_terms"] = missed
+        else:
+            answer["scope"] = (
+                "The guide directory covers model families and techniques. It does not list "
+                "starters, node classes, inputs or files."
+            )
+        return json.dumps(answer)
     kind, name = topic.split(":")
     action = "skill_read" if kind == "skill" else "read_manifest"
     body = _body(await _lookup("list_packs", action, ctx=ctx, name=name))
@@ -392,13 +449,22 @@ async def search_templates(ctx: Context[Session, object], query: str) -> str:
         for row in result["rows"]
         if not row.get("api") and not row["name"].startswith("api_")
     ]
-    explanation = {
+    # The provider's hint invites another search whatever the miss. Keep its facts instead.
+    explanation: Object = {
         key: result[key]
-        for key in ("unmatched_query_words", "excluded_api_matches", "hint", "match")
+        for key in ("unmatched_query_words", "excluded_api_matches", "match")
         if key in result
     }
-    if not rows and result["rows"]:
-        explanation["hint"] = "The returned matches were API examples and were filtered out."
+    if not rows:
+        explanation["scope"] = (
+            "Gallery examples only. No example matched, which does not show the operation is "
+            "unsupported. Node classes, files and techniques come from node_info, "
+            "list_local_models and read_guide."
+        )
+        if result["rows"]:
+            explanation["scope"] += " The returned matches were API examples and were filtered out."
+        elif explanation.get("unmatched_query_words"):
+            explanation["scope"] += " Repeat only with the unmatched words removed or replaced."
     return json.dumps({"gallery_examples": rows[:3], "availability": "unchecked", **explanation})
 
 

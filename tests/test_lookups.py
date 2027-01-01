@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mcp import Client, StdioServerParameters
@@ -389,6 +390,7 @@ def test_template_search_preserves_provider_explanations(
         "miss": {"unmatched_query_words": ["miss"], "hint": "Reword miss."},
         "filtered": {"excluded_api_matches": 2, "hint": "Only API matches."},
     }
+    kept = ("unmatched_query_words", "excluded_api_matches")
 
     async def search(session: lookups.Session, tool: str, **options: object) -> dict[str, object]:
         return {"rows": [], **cases[str(options["query"])]}
@@ -404,6 +406,78 @@ def test_template_search_preserves_provider_explanations(
                     _text(await client.call_tool("search_templates", {"query": query}))
                 )
                 assert answer["gallery_examples"] == []
-                assert all(answer[k] == v for k, v in expected.items())
+                assert all(answer[k] == v for k, v in expected.items() if k in kept)
+                # The provider's generic retry advice is replaced by what the search covered.
+                assert "hint" not in answer and "Reword" not in json.dumps(answer)
+                assert "does not show the operation is unsupported" in answer["scope"]
+                assert ("unmatched words removed" in answer["scope"]) == (query == "miss")
 
     asyncio.run(scenario())
+
+
+async def _call(tool: str, arguments: dict[str, Any]) -> CallToolResult:
+    async with Client(lookups.server) as client:
+        return await client.call_tool(tool, arguments)
+
+
+def test_compact_answers_add_bounds_choices_and_match_types(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = {
+        "output_node": False,
+        "output_matchtypes": ["input_type"],
+        "input": {
+            "required": {
+                "image": [
+                    "COMFY_MATCHTYPE_V3",
+                    {"template": {"template_id": "input_type", "allowed_types": "IMAGE,MASK"}},
+                ],
+                "sigma": ["FLOAT", {"default": 1.0, "min": 0.1, "max": 10.0, "step": 0.1}],
+                "mode": [["a", "b"]],
+                "text": ["STRING", {"multiline": True}],
+            }
+        },
+    }
+
+    async def lookup(tool: str, action: str, **options: object) -> CallToolResult:
+        payload = {"ImageBlur": full} if options["verbose"] else {"nodes": [{"name": "ImageBlur"}]}
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload))])
+
+    monkeypatch.setattr(lookups, "_lookup", lookup)
+    answer = json.loads(_text(asyncio.run(_call("node_info", {"node_type": "ImageBlur"}))))
+    assert answer["limits"] == {
+        "sigma": {"min": 0.1, "max": 10.0, "default": 1.0},
+        "mode": {"choices": ["a", "b"]},
+    }
+    assert answer["match_types"] == [
+        {"allowed": "IMAGE,MASK", "inputs": ["image"], "outputs": [0]}
+    ]
+
+
+def test_misses_name_their_scope_and_keep_useful_terms(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def lookup(tool: str, action: str, **options: object) -> CallToolResult:
+        if tool == "create_workflow":
+            text = 'No nodes found matching "Krea starter"'
+        elif action == "skill_list":
+            text = json.dumps(
+                {
+                    "skills": [
+                        {"name": "krea2-txt2img", "description": "Krea 2 Turbo text to image"},
+                        {"name": "flux-txt2img", "description": "Flux text to image"},
+                    ]
+                }
+            )
+        else:
+            text = json.dumps({"packs": []})
+        return CallToolResult(content=[TextContent(type="text", text=text)])
+
+    monkeypatch.setattr(lookups, "_lookup", lookup)
+    miss = _text(asyncio.run(_call("node_info", {"node_type": "Krea starter"})))
+    assert "Try another" not in miss and "read_guide" in miss and "exact class" in miss
+    # One stray word no longer hides a useful guide, and it is reported as unmatched.
+    topic = {"topic": "how to use krea 2 starter"}
+    found = json.loads(_text(asyncio.run(_call("read_guide", topic))))
+    assert list(found["directory_matches"]) == ["skill:krea2-txt2img"]
+    assert found["unmatched_terms"] == ["starter"]
+    nothing = json.loads(_text(asyncio.run(_call("read_guide", {"topic": "starter loaders"}))))
+    assert nothing["directory_matches"] == {} and "does not list starters" in nothing["scope"]

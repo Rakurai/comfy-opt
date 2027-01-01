@@ -46,6 +46,11 @@ JavaScript safe range with unique strings before conversion. It restores
 those exact integers in the converted graph before review. The stored layout
 keeps the original numbers. Precision already lost in a canvas before saving
 cannot be recovered.
+Link types compare the producing output with the consuming input. A
+`COMFY_MATCHTYPE_V3` input accepts its template's allowed types and any other linked
+input sharing the template must agree with it. Its output takes the concrete type of
+the linked inputs that share the template. An unlinked or unresolved template stays
+unknown and is not an objection. A true mismatch still names both types.
 Validation also needs to work without a live target and distinguish missing
 resources from graph defects. An unavailable target defers installed-resource
 checks. Invalid graph structure can still be reported offline.
@@ -101,7 +106,14 @@ clips with audio. Frame results include the decoded presentation timestamp
 and time base. Processing requires a silent constant-rate H.264 MP4 up to
 64 MiB, 30 seconds, 1080p and 30 fps. Before submission, check decoder
 availability even for generated frames and fully decode movie inputs.
-Verify saved movies by decoding through the final frame. Two inspections
+Verify saved movies by decoding through the final frame. Constant rate is
+judged on the decoded timestamps. Each must lie within 5% of a frame period of
+the line through the first and last frame, and the final frame plus one period
+must end within the same tolerance of the stream duration. Muxers quantize
+timestamps, so a 16 fps clip at 16,000 ticks per second can alternate 1,008 and
+992 tick steps. A dropped or repeated frame, a gradual rate change and true variable
+rate exceed the tolerance. Declared average rates are not used, because they
+inherit the same quantization. Two inspections
 can run concurrently. Each gets 15 seconds with cooperative cancellation.
 A group shares 30 seconds, 128 MiB and 1,800 frames at 1080p.
 
@@ -118,12 +130,25 @@ path. Still measurements and image judging are unavailable for movie samples.
 
 Workflow inspection joins effective filenames supplied by the caller to
 image bindings and direct consumer ports. The caller identifies overrides.
+A lookup that finds nothing says what it covered. A missing node class reports
+that only installed classes were searched and where files and techniques live. Guide
+matching ranks by the share of terms found, ignores filler words and reports the
+unmatched terms. An empty gallery result is scoped as examples only and drops
+the provider's retry advice, keeping its unmatched words. Compact node answers add
+numeric bounds and match-type rules from the memoized full definition, because
+the compact provider form reports only type names.
 The snapshot checks literal resource choices against the same project node
 definitions used for validation. A listing cannot prove a file will load.
 Missing definitions leave availability unknown without hiding bindings.
 
 For new workflows, [starting guidance](../src/comfy_opt/comfy-opt-plugin/skills/new-workflow/SKILL.md)
-directs the builder to check filenames on the project server. A configured
+directs the builder to check filenames on the project server. It describes each
+starter's purpose and marks its checkpoint, size, steps and sampler as replaceable
+defaults. A split-loader family such as separate diffusion model, text encoder
+and VAE loaders uses a reviewed starter named in the assignment, prepared through
+the same `start_from` path. The adapter ships no such starter by default.
+Savers need no registration, only a literal prefix. Starter names come only from
+the assignment, never from guide or gallery searches. A configured
 [checkpoint](../README.md#starting-checkpoint) is advice for a compatible
 txt2img start. Existing graphs and corrections receive no such default.
 Resource checks still apply to the selected filename.
@@ -139,7 +164,9 @@ The [workflow editor](../../loam/docs/contracts/loam-adapter.md#optional-workflo
 projects supported literal fields from the project's installed node definitions.
 It excludes links, frozen inputs, randomness sources, loader bindings and managed
 output prefixes. If definitions are unavailable, expert JSON Patch remains
-available. Apply changes through the ordinary edit and validation path.
+available. Apply changes through the ordinary edit and validation path. An operation that
+cannot apply reports its index, the node's class at that point in the sequence
+and whether an earlier operation in the batch changed that class.
 
 A sample lock reads the submitted graph with exact integer values. Its
 `overrides` record identifies submitted paths, policies and values for each

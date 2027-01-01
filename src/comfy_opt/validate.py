@@ -290,20 +290,45 @@ def _settings_shape(values: Object, existing: Object) -> list[Object]:
 # ---------------------------------------------------------------- apply_edits
 
 
+def _class_at(doc: Any, pointer: Any) -> tuple[str, str] | None:
+    """The node ID and class named by the first segment of an edit path, if any."""
+    if not isinstance(pointer, str) or not isinstance(doc, dict):
+        return None
+    node = pointer.lstrip("/").split("/", 1)[0].replace("~1", "/").replace("~0", "~")
+    entry = doc.get(node)
+    kind = entry.get("class_type") if isinstance(entry, dict) else None
+    return (node, kind) if isinstance(kind, str) else None
+
+
 def _patched(doc: Any, edits: list[Object]) -> tuple[Any, list[Diagnostic]]:
+    changed: dict[str, tuple[int, str | None]] = {}
     for i, edit in enumerate(edits):
+        prior = _class_at(doc, edit.get("path"))
         try:
             doc = jsonpatch.apply_patch(doc, [edit], in_place=False)
         except (jsonpatch.JsonPatchException, JsonPointerException) as exc:
+            message = f"Edit {i} ({edit['op']} {edit.get('path')}) cannot be applied: {exc}"
+            details: Object = {}
+            if prior:
+                node, kind = prior
+                details = {"node": node, "class_type": kind}
+                message += f". Node {node} is {kind} at this edit"
+                if node in changed:
+                    j, was = changed[node]
+                    message += f" (edit {j} " + (f"changed it from {was})" if was else "added it)")
             return doc, [
                 _diag(
                     "candidate",
-                    f"Edit {i} ({edit['op']} {edit.get('path')}) cannot be applied: {exc}",
+                    message,
                     edit=i,
                     op=edit["op"],
                     path=edit.get("path"),
+                    **details,
                 )
             ]
+        after = _class_at(doc, edit.get("path"))
+        if after and after != prior:
+            changed[after[0]] = (i, prior[1] if prior else None)
     return doc, []
 
 
@@ -611,24 +636,90 @@ def links(
                         )
                     )
                 else:
-                    diags += _link_type(graph, info or {}, nid, name, outputs[value[1]])
+                    diags += _link_type(graph, info or {}, nid, name, value)
     return diags, _cycles(edges)
 
 
+_MATCH = "COMFY_MATCHTYPE_V3"
+
+
+def _types(text: str) -> set[str]:
+    return {t.strip() for t in text.split(",")}
+
+
+def _template(spec: list[Any] | None) -> tuple[str, set[str]] | None:
+    """The template ID and allowed types of a match-type input."""
+    if not spec or spec[0] != _MATCH or len(spec) < 2 or not isinstance(spec[1], dict):
+        return None
+    template = spec[1].get("template")
+    if not isinstance(template, dict) or not isinstance(template.get("template_id"), str):
+        return None
+    allowed = template.get("allowed_types")
+    return template["template_id"], _types(allowed) if isinstance(allowed, str) else {"*"}
+
+
+def _produced(
+    graph: dict[str, Any], info: dict[str, Any], src: str, index: int, seen: frozenset[str]
+) -> set[str] | None:
+    """Types an output can carry, or None when unknown. Match types follow their inputs."""
+    definition = info.get(graph[src]["class_type"], {})
+    outputs = definition.get("output")
+    if not isinstance(outputs, list) or not 0 <= index < len(outputs):
+        return None
+    if not isinstance(outputs[index], str):
+        return None
+    if outputs[index] != _MATCH:
+        declared = _types(outputs[index])
+        return None if "*" in declared else declared
+    templates = definition.get("output_matchtypes")
+    if not isinstance(templates, list) or index >= len(templates) or src in seen:
+        return None
+    result: set[str] | None = None
+    for name, value in graph[src]["inputs"].items():
+        found = _template(_input_spec(definition, name))
+        if not _is_link(value) or found is None or found[0] != templates[index]:
+            continue
+        if str(value[0]) not in graph:
+            continue
+        carried = _produced(graph, info, str(value[0]), value[1], seen | {src})
+        if carried is not None:
+            result = carried if result is None else result & carried
+    return result
+
+
 def _link_type(
-    graph: dict[str, Any], info: dict[str, Any], nid: str, name: str, out_type: Any
+    graph: dict[str, Any], info: dict[str, Any], nid: str, name: str, source: list[Any]
 ) -> list[Diagnostic]:
-    spec = _input_spec(info.get(graph[nid]["class_type"], {}), name)
-    if spec is None or not isinstance(out_type, str) or not isinstance(spec[0], str):
+    definition = info.get(graph[nid]["class_type"], {})
+    spec = _input_spec(definition, name)
+    have = _produced(graph, info, str(source[0]), source[1], frozenset())
+    if spec is None or have is None or not isinstance(spec[0], str):
         return []
-    wanted = {t.strip() for t in spec[0].split(",")}
-    have = {t.strip() for t in out_type.split(",")}
-    if "*" in wanted or "*" in have or wanted & have:
+    match = _template(spec)
+    if match is None:
+        wanted = _types(spec[0])
+        message = f"expects {spec[0]}"
+    else:
+        wanted = match[1]
+        message = f"accepts {','.join(sorted(wanted))}"
+        # Other linked inputs on the same template fix the type for this one.
+        for other, value in graph[nid]["inputs"].items():
+            peer = _template(_input_spec(definition, other))
+            if other == name or peer is None or peer[0] != match[0] or not _is_link(value):
+                continue
+            if str(value[0]) not in graph:
+                continue
+            fixed = _produced(graph, info, str(value[0]), value[1], frozenset({nid}))
+            if fixed is not None and "*" not in wanted:
+                wanted = wanted & fixed
+                message = f"needs {','.join(sorted(wanted)) or 'a type matching input ' + other}"
+    if "*" in wanted or have & wanted:
         return []
     return [
         _diag(
             "candidate",
-            f"Node {nid} input {name} expects {spec[0]} but is linked to {out_type}",
+            f"Node {nid} input {name} {message} but is linked to "
+            f"{','.join(sorted(have))} from node {source[0]}",
             node=nid,
             input=name,
         )

@@ -528,3 +528,52 @@ def test_unavailable_decoder_stops_further_movie_draws(
         d.category == "dependency" and d.details.get("issue") == "decoder"
         for d in report.diagnostics
     )
+
+
+def _stamped(path: Path, steps: list[int]) -> Path:
+    """A 16 fps clip whose presentation steps are given in 1/16000 ticks."""
+    from fractions import Fraction
+
+    av = pytest.importorskip("av")
+    with av.open(str(path), "w", format="mp4", options={"movflags": "faststart"}) as out:
+        stream = out.add_stream("libx264", rate=16, options={"bf": "0"})
+        stream.codec_context.width = 64
+        stream.codec_context.height = 48
+        stream.codec_context.time_base = Fraction(1, 16000)
+        stream.time_base = Fraction(1, 16000)
+        pts = 0
+        for i, step in enumerate([0, *steps]):
+            pts += step
+            frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), (i * 7 % 256, 50, 100)))
+            frame.pts = pts
+            frame.time_base = Fraction(1, 16000)
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode())
+    return path
+
+
+@pytest.mark.parametrize(
+    ("steps", "issue"),
+    [
+        ([1008, 992] * 16, None),  # muxer quantization of 16 fps
+        ([1000] * 15 + [1100] * 17, "unsupported"),  # the rate changes part way
+        ([1000] * 16 + [2000] + [1000] * 15, "unsupported"),  # a dropped frame
+        ([500, 1500] * 16, "unsupported"),  # variable rate
+        ([1000 + 200 * (i % 2) for i in range(32)], "unsupported"),  # beyond quantization
+    ],
+)
+def test_constant_rate_tolerates_timestamp_quantization_only(
+    tmp_path: Path, steps: list[int], issue: str | None
+) -> None:
+    path = _stamped(tmp_path / "clip.mp4", steps)
+    facts = asyncio.run(validate_movie(path, asyncio.Event()))
+    assert facts.issue == issue
+    if issue is None:
+        assert asyncio.run(inspect_media(path)).issue is None
+        assert asyncio.run(media_frame(path, 1.0)).time_seconds == pytest.approx(1.0, abs=0.001)
+
+
+def test_quantized_movie_is_still_checked_for_corruption(tmp_path: Path) -> None:
+    path = _stamped(tmp_path / "clip.mp4", [1008, 992] * 16)
+    path.write_bytes(path.read_bytes()[:-60])
+    assert asyncio.run(validate_movie(path, asyncio.Event())).issue == "corrupt"

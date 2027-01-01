@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 
 _CAPACITY = threading.BoundedSemaphore(2)
 _MAX_BYTES = 64 * 1024 * 1024
+# Muxers quantize timestamps to the time base, so steps of 1,008 and 992 ticks around
+# 1,000 are one constant rate. Whole frames, drift and variable rates are far larger.
+_JITTER = 0.05
 
 
 class InvalidMovie(ValueError):
@@ -217,6 +220,7 @@ def _movie(
             stream.codec_context.thread_count = 1
             previous = None
             previous_time = -math.inf
+            stamps: list[float] = []
             count = 0
             check()
             for frame in container.decode(stream):
@@ -234,13 +238,21 @@ def _movie(
                     if previous is None:
                         raise InvalidMovie("Cannot identify the requested frame.")
                     return _sample(previous, origin, base, str(stream.time_base))
-                if full and abs(actual - (count - 1) / rate) > base + 1e-6:
-                    return replace(
-                        facts, issue="unsupported", reason="Expected constant frame rate."
-                    )
+                stamps.append(actual)
                 previous_time = actual
                 previous = frame
-            if previous is None or abs(previous_time + 1 / rate - duration) > base + 1e-6:
+            if previous is None:
+                raise InvalidMovie("Incomplete movie or inconsistent duration.")
+            period = 1 / rate
+            if full and len(stamps) > 1:
+                period = (stamps[-1] - stamps[0]) / (len(stamps) - 1)
+            tolerance = _JITTER * period
+            if full and (
+                abs(stamps[0]) > tolerance
+                or any(abs(t - stamps[0] - i * period) > tolerance for i, t in enumerate(stamps))
+            ):
+                return replace(facts, issue="unsupported", reason="Expected constant frame rate.")
+            if abs(previous_time + period - duration) > tolerance:
                 raise InvalidMovie("Incomplete movie or inconsistent duration.")
             if requested is not None:
                 return _sample(previous, origin, base, str(stream.time_base))
