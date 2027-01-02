@@ -1,5 +1,5 @@
 name: Set up comfy-opt
-description: Install uv and the project.
+description: Install locked development tools without the sibling checkout.
 
 runs:
   using: composite
@@ -8,4 +8,4 @@ runs:
       with:
         python-version: "3.12"
     - shell: bash
-      run: uv sync
+      run: uv sync --frozen --only-group dev

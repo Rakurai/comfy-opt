@@ -31,7 +31,10 @@ custom nodes may also access the network. An unavailable catalog defers the chec
 
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
-seed inputs. An ambiguous link blocks preparation. Each LoadImage or LoadVideo needs a
+seed inputs. Fixed and varying policies target the literal, never a wire.
+Freezing a JSON path covers all fields under that path. A frozen seed socket
+also protects its upstream constant. An ambiguous link blocks preparation.
+Each LoadImage or LoadVideo needs a
 stable input binding. Review uses the prior binding for a retained loader and
 its node ID otherwise. A missing input identifies that binding separately from
 the filename in the example.
@@ -45,6 +48,8 @@ node definitions, Artokun reproduced the ordinary seed and links, but JavaScript
 rounded 9007199254740993 to 9007199254740992 and its validator accepted strength
 3 against a maximum of 1. The save tool accepts library-relative destinations.
 Local writing preserves exact integers and targets the assigned workspace file.
+Editable copies require canonical nonnegative decimal node IDs below 2^53
+so browser conversion preserves the original IDs used for bindings and links.
 For saves with only named widget values, the adapter passes the map to
 Artokun in its supported `widgets_values` field without altering the stored canvas.
 For UI saves, the adapter temporarily replaces widget integers outside the
@@ -191,7 +196,9 @@ controls, leaves the original change untouched and provides no guarantee of
 pixel-identical rendering.
 
 When every source is fixed, the adapter submits at most one draw. Increment
-uses the change's draw sequence across runs. Random draws can repeat a value.
+uses the change's draw sequence across runs. Before an increment would exceed
+the unsigned 64-bit range, execution reports the limitation and retains earlier
+draws. Random draws can repeat a value.
 Pending queue time suspends the active deadline. Each poll uses the deadline
 Loam supplies after the last queue transition. Stop interrupts pending history
 and queue reads. A pending submission gets the same grace period as cancellation.

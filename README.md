@@ -52,7 +52,11 @@ this project's environment.
 make check-fast
 ```
 
-This runs Ruff and mypy. Run it before merging locally. Check that the
+This runs Ruff and mypy with the sibling Loam checkout. Run it before merging
+locally. Run the offline suite with `uv run pytest`. Pull request CI runs
+Ruff alone using locked development tools without access to Loam.
+
+Check that the
 cached MCP executable resolves without starting a server.
 
 ```sh

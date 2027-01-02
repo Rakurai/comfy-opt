@@ -407,3 +407,38 @@ def test_builder_sees_only_explicit_rows_and_all_freezes_as_locks(tmp_path: Path
     assert adapter.must_keep(requested, parent) == seed("increment") | {
         "frozen": ["/5/inputs/width", "/5/inputs/height"]
     }
+
+
+def test_seed_controls_target_literals_even_when_fixed(tmp_path: Path) -> None:
+    graph = GRAPH | {
+        "8": {"class_type": "SaveImage", "inputs": {"images": ["3", 0], "filename_prefix": "p"}}
+    }
+    controls = seed() | {"frozen": ["/3/inputs/steps"]}
+    assert not run(tmp_path, graph, controls)
+    for policy in ("fixed", "random"):
+        wire: dict[str, Any] = {"path": "/8/inputs/images", "start": 99, "policy": policy}
+        assert any(
+            wire["path"] in message
+            for _, message in run(tmp_path, graph, {"randomness": [*seed()["randomness"], wire]})
+        )
+    for policy, start in (("fixed", 99), ("increment", 5)):
+        assert run(tmp_path, graph, seed(policy, start) | {"frozen": ["/3/inputs"]})
+
+
+def test_frozen_seed_socket_protects_shared_constant_across_edits(tmp_path: Path) -> None:
+    graph = {
+        "1": {"class_type": "PrimitiveInt", "inputs": {"value": 5}},
+        "3": {"class_type": "KSampler", "inputs": {"seed": ["1", 0]}},
+        "4": {"class_type": "RandomNoise", "inputs": {"noise_seed": ["1", 0]}},
+    }
+    path = "/1/inputs/value"
+    row = {"path": path, "policy": "increment", "start": 5}
+    assert not run(tmp_path, graph, {"randomness": [row]})
+    frozen = {"frozen": [SEED]}
+    assert not run(tmp_path, graph, frozen)
+    assert run(tmp_path, graph, frozen | {"randomness": [row]})
+    changed = graph | {"1": {"class_type": "PrimitiveInt", "inputs": {"value": 6}}}
+    assert run(tmp_path, changed, frozen, basis=(graph, frozen))
+    assert ComfyOpt().lock_controls(graph, frozen, {"overrides": []}) == frozen | {
+        "randomness": [row | {"policy": "fixed"}]
+    }

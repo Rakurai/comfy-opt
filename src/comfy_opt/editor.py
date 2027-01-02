@@ -16,7 +16,7 @@ from comfy_opt.shared import (
     check_declarations,
     loads_media,
 )
-from comfy_opt.sources import _SEEDS, eligible_sources
+from comfy_opt.sources import _SEEDS, MAX_SEED, covered, eligible_sources, frozen_sources
 from comfy_opt.validate import (
     _MISSING,
     MODEL_EXTENSIONS,
@@ -182,7 +182,7 @@ async def scalar_fields(
                 spec is None
                 or _is_link(value)
                 or path in hidden
-                or any(path == ptr or path.startswith(ptr + "/") for ptr in frozen)
+                or covered(path, frozen)
                 or (name == LOADER_WIDGETS.get(node["class_type"]))
                 or (node["class_type"] in SAVER_KINDS and name == "filename_prefix")
             ):
@@ -253,6 +253,7 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
         if _resolve(graph, path) is _MISSING:
             raise _fail(f"frozen input {path} is not in the submitted graph")
 
+    frozen = frozen_sources(graph, frozen)
     rows: list[Object] = []
     for row in controls.get("randomness", []):
         path = row["path"]
@@ -274,7 +275,7 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
             raise _fail(f"source {path} has no policy in the controls")
         rows.append({"path": path, "policy": "fixed", "start": value})
     for row in rows:
-        if not 0 <= row["start"] < 2**64:
+        if not 0 <= row["start"] <= MAX_SEED:
             raise _fail(f"{row['path']} is outside the unsigned 64-bit range")
 
     check_declarations(graph, controls)

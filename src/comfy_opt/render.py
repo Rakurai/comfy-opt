@@ -37,7 +37,8 @@ from .shared import (
     media_category,
     verify_bindings,
 )
-from .validate import _is_graph, _is_link, object_info, writer_problem
+from .sources import MAX_SEED
+from .validate import _controls_shape, _is_graph, _is_link, object_info, seed_checks, writer_problem
 
 type Object = dict[str, Any]
 
@@ -117,24 +118,6 @@ def _json(value: Object) -> str:
 
 def _expired(deadline: datetime | None) -> bool:
     return deadline is not None and datetime.now(deadline.tzinfo) >= deadline
-
-
-def _plan(controls: Object) -> tuple[list[RenderControl], list[str]]:
-    """Choose the randomness sources that may vary, honoring frozen values."""
-    frozen = {str(p) for p in controls.get("frozen") or []}
-    chosen: list[RenderControl] = []
-    notes: list[str] = []
-    for entry in controls.get("randomness") or []:
-        path = str(entry.get("path", ""))
-        policy = str(entry.get("policy", "fixed"))
-        if policy not in ("increment", "random", "fixed"):
-            continue
-        if path in frozen:
-            if policy != "fixed":
-                notes.append(f"{path} is frozen and kept fixed despite policy {policy}.")
-            continue
-        chosen.append(RenderControl(path, policy, entry["start"]))
-    return chosen, notes
 
 
 def _overrides(run: RenderRun, graph: Object, draw: int) -> list[Object]:
@@ -753,6 +736,14 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
 
     if ctx.stop.is_set():
         return ExecutionResult(diagnostic=_diag("stop", "Stop requested before submission."))
+    if issues := _controls_shape(assignment.controls):
+        issue = issues[0]
+        return ExecutionResult(
+            diagnostic=_diag("candidate", f"{issue['field']}: {issue['message']}")
+        )
+    problems, frozen = seed_checks(graph, assignment.controls)
+    if problems:
+        return ExecutionResult(diagnostic=problems[0])
     base = str(ctx.settings.get("comfyui_url") or RENDER_DEFAULT_URL)
     try:
         media = SharedMedia(ctx.project_root, ctx.settings)
@@ -806,7 +797,12 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
                     diagnostic=_diag("candidate", f"Binding conflicts with frozen {path}.")
                 )
 
-    controls, notes = _plan(assignment.controls)
+    controls = [
+        RenderControl(row["path"], row["policy"], row["start"])
+        for row in assignment.controls.get("randomness", [])
+        if row["path"] not in frozen
+    ]
+    notes: list[str] = []
     draws = list(range(assignment.first_number, assignment.first_number + assignment.count))
     if len(draws) > 1 and all(c.policy == "fixed" for c in controls):
         notes.append(
@@ -837,6 +833,16 @@ async def execute(ctx: Context, assignment: Assignment, report: ExecuteReport) -
         for draw in draws:
             result.diagnostic = _halt_reason(run)
             if result.diagnostic:
+                break
+            exhausted = next(
+                (c for c in controls if c.policy == "increment" and c.start + draw - 1 > MAX_SEED),
+                None,
+            )
+            if exhausted:
+                run.notes.append(
+                    f"Draw {draw} would increment {exhausted.path} beyond the unsigned "
+                    "64-bit seed range."
+                )
                 break
             index += 1
             outcome = await _draw(run, draw)

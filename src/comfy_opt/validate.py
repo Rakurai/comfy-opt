@@ -31,7 +31,7 @@ from comfy_opt.shared import (
     unsupported_writer,
     verify_bindings,
 )
-from comfy_opt.sources import eligible_sources
+from comfy_opt.sources import MAX_SEED, covered, eligible_sources, frozen_sources
 
 DEFAULT_URL = "http://127.0.0.1:8188"
 POLICIES = ("fixed", "increment", "random")
@@ -70,10 +70,6 @@ def _pointer_ok(pointer: Any) -> bool:
     except JsonPointerException:
         return False
     return True
-
-
-def _tokens(pointer: str) -> list[str]:
-    return list(JsonPointer(pointer).parts)
 
 
 _MISSING = object()
@@ -126,7 +122,7 @@ def _controls_shape(controls: Any, prefix: str = "controls") -> list[Object]:
                 seen.add(path)
             if item.get("policy") not in POLICIES:
                 bad(f"{at}.policy", f"must be one of {', '.join(POLICIES)}")
-            if not _is_int(item.get("start")) or not 0 <= item["start"] < 2**64:
+            if not _is_int(item.get("start")) or not 0 <= item["start"] <= MAX_SEED:
                 bad(f"{at}.start", "must be an unsigned 64-bit integer")
     frozen = controls.get("frozen", [])
     if not isinstance(frozen, list):
@@ -191,7 +187,7 @@ def check_request(kind: str, request: Object, settings: Object) -> list[Object]:
             if not out:
                 for idx, item in enumerate(request["controls"].get("randomness", [])):
                     if (
-                        item["path"] in request["controls"].get("frozen", [])
+                        covered(item["path"], request["controls"].get("frozen", []))
                         and item["policy"] != "fixed"
                     ):
                         out.append(
@@ -371,7 +367,7 @@ def _changes_shape(changes: Any) -> list[Object]:
             continue
         if "policy" in row and row["policy"] not in POLICIES:
             bad(f"{at}.policy", f"must be one of {', '.join(POLICIES)}")
-        if "start" in row and (not _is_int(row["start"]) or not 0 <= row["start"] < 2**64):
+        if "start" in row and (not _is_int(row["start"]) or not 0 <= row["start"] <= MAX_SEED):
             bad(f"{at}.start", "must be an unsigned 64-bit integer")
     frozen = changes.get("frozen", [])
     if not isinstance(frozen, list) or not all(_pointer_ok(p) and p for p in frozen):
@@ -944,22 +940,6 @@ def _bounds(nid: str, name: str, value: Any, spec: list[Any]) -> list[Diagnostic
     return []
 
 
-def _source_keys(graph: dict[str, Any], pointer: str) -> set[tuple[Any, ...]]:
-    """Identities of the value source behind a pointer, for shared-source detection."""
-    value = _resolve(graph, pointer)
-    if _is_link(value):
-        return {("out", str(value[0]), value[1])}
-    keys: set[tuple[Any, ...]] = {("lit", pointer)}
-    tokens = _tokens(pointer)
-    if tokens:
-        nid = tokens[0]
-        for node in graph.values():
-            for v in node["inputs"].values():
-                if _is_link(v) and str(v[0]) == nid:
-                    keys.add(("out", nid, v[1]))
-    return keys
-
-
 def _is_graph(doc: Any) -> bool:
     return (
         isinstance(doc, dict)
@@ -1022,8 +1002,11 @@ def _locks(
     origins = {p: "final" for p in final}
     origins |= {p: "requested" for p in requested_frozen}
     origins |= {p: "inherited" for p in _pointer_list(basis_controls.get("frozen"))}
+    if basis_graph is not None:
+        for ptr in frozen_sources(basis_graph, origins):
+            origins.setdefault(ptr, "linked")
     for ptr, origin in origins.items():
-        if ptr not in final:
+        if ptr not in final and origin != "linked":
             out.append(_diag("candidate", f"Keep {origin} frozen input {ptr}", path=ptr))
         value = _resolve(graph, ptr)
         if value is _MISSING:
@@ -1044,24 +1027,53 @@ def _locks(
     return out
 
 
-def _missing_sources(
-    graph: dict[str, Any], basis_graph: dict[str, Any] | None, controls: Object
-) -> list[Diagnostic]:
-    """Every eligible stochastic source needs a policy or a freeze in the final controls."""
-    covered = {
-        item["path"]
-        for item in controls.get("randomness", [])
-        if isinstance(item, dict) and "path" in item
-    } | set(_pointer_list(controls.get("frozen")))
+def seed_checks(
+    graph: Object, controls: Object, basis_graph: Object | None = None
+) -> tuple[list[Diagnostic], set[str]]:
+    """Check control rows before validation or execution, returning protected literals."""
+    diags: list[Diagnostic] = []
+    blockers: list[str] = []
+    eligible = eligible_sources(graph, blockers)
+    diags.extend(_diag("candidate", problem) for problem in blockers)
+    frozen = controls.get("frozen", [])
+    locked = frozen_sources(graph, frozen)
+    for ptr in frozen:
+        if _resolve(graph, ptr) is _MISSING:
+            diags.append(_diag("candidate", f"Frozen input {ptr} does not exist", path=ptr))
     inherited = eligible_sources(basis_graph) if basis_graph is not None else {}
-    out: list[Diagnostic] = []
-    for ptr in sorted(set(eligible_sources(graph)) - covered):
+    declared = {item["path"] for item in controls.get("randomness", [])}
+    for ptr in sorted(eligible.keys() - declared - locked):
         if basis_graph is not None and ptr not in inherited:
             message = f"Source {ptr} was added by the edit. Update controls with its policy"
         else:
             message = f"Source {ptr} has no policy in controls"
-        out.append(_diag("candidate", message, path=ptr))
-    return out
+        diags.append(_diag("candidate", message, path=ptr))
+    for item in controls.get("randomness", []):
+        ptr = item["path"]
+        value = _resolve(graph, ptr)
+        if value is _MISSING:
+            diags.append(_diag("candidate", f"Randomness source {ptr} does not exist", path=ptr))
+            continue
+        if ptr not in eligible:
+            diags.append(
+                _diag(
+                    "candidate",
+                    f"{ptr} is not a seed input, so it cannot be a randomness source",
+                    path=ptr,
+                )
+            )
+            continue
+        before = _MISSING if basis_graph is None else _resolve(basis_graph, ptr)
+        if before is not _MISSING and before != value and item["start"] != value:
+            diags.append(
+                _diag("candidate", f"Edited seed {ptr} disagrees with the requested start value.")
+            )
+        if ptr in locked:
+            if item["policy"] != "fixed":
+                diags.append(_diag("candidate", f"Frozen source {ptr} cannot vary independently"))
+            elif item["start"] != value:
+                diags.append(_diag("candidate", f"Frozen value at {ptr} must remain unchanged"))
+    return diags, locked
 
 
 def _controls(
@@ -1082,67 +1094,12 @@ def _controls(
     if shape:
         return diags, ["controls"], deferred
     checked = ["controls", "frozen values", "shared sources"]
-    blockers: list[str] = []
-    eligible = eligible_sources(graph, blockers)
-    diags.extend(_diag("candidate", problem) for problem in blockers)
+    seed_issues, _ = seed_checks(graph, controls, basis_graph)
+    diags.extend(seed_issues)
     requested = ctx.requested_controls
     diags += _locks(graph, basis_graph, controls, basis_controls or {}, requested)
-    diags += _missing_sources(graph, basis_graph, controls)
     if ctx.source_kind == "instruction" and not applying:
         diags += _requested_choices(controls, requested, basis_controls or {})
-    members: list[tuple[str, str, str, int]] = []  # pointer, role, policy, start
-    for item in controls.get("randomness", []):
-        ptr = item["path"]
-        value = _resolve(graph, ptr)
-        if value is _MISSING:
-            diags.append(_diag("candidate", f"Randomness source {ptr} does not exist", path=ptr))
-            continue
-        if _is_link(value):
-            if item["policy"] != "fixed":
-                diags.append(_diag("candidate", f"{ptr} is linked. Vary its source instead."))
-        elif ptr not in eligible:
-            diags.append(
-                _diag(
-                    "candidate",
-                    f"{ptr} is not a seed input, so it cannot be a randomness source",
-                    path=ptr,
-                )
-            )
-            continue
-        before = _MISSING if basis_graph is None else _resolve(basis_graph, ptr)
-        if before is not _MISSING and before != value and item["start"] != value:
-            diags.append(
-                _diag("candidate", f"Edited seed {ptr} disagrees with the requested start value.")
-            )
-        if ptr in controls.get("frozen", []) and item["start"] != value:
-            diags.append(_diag("candidate", f"Frozen value at {ptr} must remain unchanged"))
-        members.append((ptr, "randomness", item["policy"], item.get("start", 0)))
-    for ptr in controls.get("frozen", []):
-        value = _resolve(graph, ptr)
-        if value is _MISSING:
-            diags.append(_diag("candidate", f"Frozen input {ptr} does not exist", path=ptr))
-            continue
-        members.append((ptr, "frozen", "fixed", 0))
-    keyed = [(m, _source_keys(graph, m[0])) for m in members]
-    reported: set[tuple[str, str]] = set()
-    for i, (a, ka) in enumerate(keyed):
-        for b, kb in keyed[i + 1 :]:
-            if not ka & kb or a[0] == b[0] and a[1] == b[1]:
-                continue
-            varies = {a[2] != "fixed", b[2] != "fixed"}
-            differs = (a[2], a[3]) != (b[2], b[3])
-            if "frozen" in (a[1], b[1]) and True in varies or differs and True in varies:
-                pair = (min(a[0], b[0]), max(a[0], b[0]))
-                if pair in reported:
-                    continue
-                reported.add(pair)
-                diags.append(
-                    _diag(
-                        "candidate",
-                        f"{a[0]} and {b[0]} share one source and cannot vary independently",
-                        paths=[a[0], b[0]],
-                    )
-                )
     try:
         check_declarations(graph, controls)
     except ValueError as exc:

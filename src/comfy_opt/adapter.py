@@ -14,6 +14,7 @@ from comfy_opt.movies import inspect_media, media_frame
 from comfy_opt.observe import MEASUREMENTS, METHODS, observe
 from comfy_opt.prepare import editable_copy, prepare
 from comfy_opt.render import execute
+from comfy_opt.sources import MAX_SEED
 from comfy_opt.validate import POLICIES, apply_edits, check_request, must_keep, validate
 
 _PLUGIN = Path(__file__).with_name("comfy-opt-plugin")
@@ -36,7 +37,7 @@ def _changes_schema() -> Object:
                     "properties": {
                         "path": pointer,
                         "policy": {"type": "string", "enum": list(POLICIES)},
-                        "start": {"type": "integer", "minimum": 0, "maximum": 2**64 - 1},
+                        "start": {"type": "integer", "minimum": 0, "maximum": MAX_SEED},
                     },
                 },
             },

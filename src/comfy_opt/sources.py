@@ -1,5 +1,7 @@
 """Randomness is a capability of a particular input, never of integers in general."""
 
+from collections.abc import Collection, Iterator
+
 from jsonpointer import JsonPointer
 from loam.adapter import Object
 
@@ -11,11 +13,15 @@ _SEEDS = {
     "ImageAddNoise": "seed",
 }
 _CONSTANTS = {"PrimitiveInt", "PrimitiveNode", "INTConstant"}
+MAX_SEED = 2**64 - 1
 
 
-def eligible_sources(graph: Object, blockers: list[str] | None = None) -> dict[str, int]:
-    """Return literal sources, resolving a shared constant only if all uses are seeds."""
-    sources: dict[str, int] = {}
+def covered(path: str, frozen: Collection[str]) -> bool:
+    return any(path == ptr or path.startswith(ptr + "/") for ptr in frozen)
+
+
+def _seed_inputs(graph: Object, blockers: list[str] | None) -> Iterator[tuple[str, str, int]]:
+    """Yield each seed socket, its writable literal path and the literal value."""
     unsafe = {
         str(value[0])
         for node in graph.values()
@@ -36,7 +42,21 @@ def eligible_sources(graph: Object, blockers: list[str] | None = None) -> dict[s
                 path = JsonPointer.from_parts([source, "inputs", "value"]).path
                 value = linked["inputs"].get("value")
         if type(value) is int:
-            sources[path] = value
+            yield target, path, value
         elif blockers is not None:
             blockers.append(f"{target} needs a literal seed or an independent integer source")
-    return sources
+
+
+def eligible_sources(graph: Object, blockers: list[str] | None = None) -> dict[str, int]:
+    return {path: value for _, path, value in _seed_inputs(graph, blockers)}
+
+
+def frozen_sources(graph: Object, frozen: Collection[str]) -> set[str]:
+    """A frozen consumer locks its shared integer even when the link itself stays put."""
+    if not frozen:
+        return set()
+    return {
+        path
+        for target, path, _ in _seed_inputs(graph, None)
+        if covered(path, frozen) or covered(target, frozen)
+    }

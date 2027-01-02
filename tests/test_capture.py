@@ -293,3 +293,43 @@ def test_directory_capture_cannot_follow_workflow_out_of_the_selected_folder(
     workflow.unlink()
     workflow.write_bytes(external.read_bytes())
     assert asyncio.run(adapter.prepare(project(root, root / "accepted"), folder)).artifact
+
+
+def _copy_graph(tmp_path: Path, graph: dict[str, Object]) -> Path:
+    artifact = tmp_path / "workflow.json"
+    artifact.write_text(json.dumps(graph))
+    dest = tmp_path / "Trellis" / "copy.json"
+    asyncio.run(ComfyOpt().editable_copy(project(tmp_path, dest), artifact, [], {"randomness": []}))
+    return dest
+
+
+def _loader(**inputs: object) -> Object:
+    return {"class_type": "LoadImage", "inputs": {"image": "x.png", **inputs}}
+
+
+@pytest.mark.parametrize("ids", [["01", "1"], ["7", "loader"], ["9007199254740993"]])
+def test_editable_copy_refuses_ids_it_cannot_keep_before_writing(
+    tmp_path: Path, ids: list[str]
+) -> None:
+    with pytest.raises(ValueError, match="Node ID"):
+        _copy_graph(tmp_path, {i: _loader() for i in ids})
+    assert not (tmp_path / "Trellis").exists()
+
+
+def test_editable_copy_keeps_canonical_ids(tmp_path: Path) -> None:
+    dest = _copy_graph(tmp_path, {"12": _loader(), "5": _loader()})
+    saved = json.loads(dest.read_text())
+    assert [n["id"] for n in saved["nodes"]] == [12, 5]
+    assert saved["last_node_id"] == 12
+
+
+@pytest.mark.parametrize(
+    ("link", "message"),
+    [(["9", 0], "missing node 9"), (["2", 5], "output 5.*has 2")],
+)
+def test_editable_copy_refuses_links_to_missing_nodes_or_outputs(
+    tmp_path: Path, link: list[object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _copy_graph(tmp_path, {"1": _loader(image=link), "2": _loader()})
+    assert not (tmp_path / "Trellis").exists()

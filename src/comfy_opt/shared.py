@@ -9,6 +9,8 @@ from jsonpointer import JsonPointer
 from loam.adapter import Bindings, MediaIssue, MediaSaver, MediaSlot, Object
 from pydantic import TypeAdapter
 
+from comfy_opt.sources import covered
+
 LOADER_KINDS: dict[str, Literal["image", "video"]] = {
     "LoadImage": "image",
     "LoadImageMask": "image",
@@ -172,7 +174,7 @@ async def verify_bindings(
 def frozen_loader_conflict(graph: Object, controls: Object, node: str, filename: str) -> str | None:
     """Return the frozen widget path if binding this original would change it."""
     widget = JsonPointer.from_parts([node, "inputs", LOADER_WIDGETS[graph[node]["class_type"]]])
-    if widget.path in controls.get("frozen", []) and widget.resolve(graph) != filename:
+    if covered(widget.path, controls.get("frozen", [])) and widget.resolve(graph) != filename:
         return widget.path
     return None
 

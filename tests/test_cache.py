@@ -18,6 +18,8 @@ from .shared import catalog, project, saved
 
 class Results:
     def __init__(self) -> None:
+        self.prompts: list[Object] = []
+        self.limitation: str | None = None
         self.late_files: list[Path] = []
         self.facts: list[Object] = []
         self.submissions: list[Object] = []
@@ -171,6 +173,7 @@ def _draw_with(
         if req.url.path == "/object_info":
             return catalog(req)
         if req.url.path == "/prompt":
+            results.prompts.append(json.loads(req.content)["prompt"])
             return httpx.Response(200, json={"prompt_id": "job"})
         if req.url.path == "/history/job":
             done = {"status": {"completed": True}, "outputs": outputs}
@@ -183,7 +186,7 @@ def _draw_with(
     monkeypatch.setattr("comfy_opt.progress.connect", offline)
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
     results = Results()
-    asyncio.run(execute(project(tmp_path), job, results))
+    results.limitation = asyncio.run(execute(project(tmp_path), job, results)).limitation
     return results
 
 
@@ -206,6 +209,9 @@ def test_submitted_links_distinguish_direct_copy_from_disconnected_loader(
         source, {"images": {"1": "art"}}, {"art": image}, 1, 1, tmp_path / "s", tmp_path / "o", "x"
     )
     outputs = dict.fromkeys(("a.png", "b.png"), image.read_bytes())
+    job.controls["frozen"] = ["/1/inputs"]
+    assert not _draw_with(tmp_path, monkeypatch, outputs, job).prompts
+    job.controls["frozen"] = []
     result = _draw_with(tmp_path, monkeypatch, outputs, job)
     assert result.completed == ["completed"]
     assert result.submissions[0]["uploads"] == {"1": "old.png [output]"}
@@ -480,3 +486,31 @@ def test_waiting_for_prompt_respects_stop_and_queue_budget(
         if scenario == "no_reply":
             assert report.submissions[0]["status"] == "unconfirmed"
             assert "unconfirmed" in result.diagnostic.message
+
+
+def test_last_increment_preserves_wires_and_retains_the_only_valid_draw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = {
+        "1": {"class_type": "KSampler", "inputs": {"seed": 5, "steps": 20}},
+        "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "p"}},
+    }
+    source = tmp_path / "workflow.json"
+    source.write_text(json.dumps(graph))
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(image, format="PNG")
+    maximum = 2**64 - 1
+    row = {"path": "/1/inputs/seed", "policy": "increment", "start": maximum}
+    controls: Object = {"randomness": [row], "frozen": ["/1/inputs/steps"]}
+    job = Assignment(source, controls, {}, 2, 1, tmp_path / "s", tmp_path / "o", "scope")
+    files = {"image.png": image.getvalue()}
+    wire = {"path": "/2/inputs/images", "policy": "fixed", "start": 99}
+    controls["randomness"] = [row, wire]
+    assert not _draw_with(tmp_path, monkeypatch, files, job).prompts
+    controls["randomness"] = [row]
+    result = _draw_with(tmp_path, monkeypatch, files, job)
+    (prompt,) = result.prompts
+    assert prompt["1"]["inputs"] == {"seed": maximum, "steps": 20}
+    assert prompt["2"]["inputs"]["images"] == ["1", 0]
+    assert result.completed == ["completed"] and len(result.files) == 1
+    assert result.limitation and "64-bit" in result.limitation

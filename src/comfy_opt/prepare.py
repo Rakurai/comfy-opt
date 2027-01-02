@@ -27,7 +27,8 @@ from comfy_opt.shared import (
     verify_bindings,
 )
 from comfy_opt.sources import eligible_sources
-from comfy_opt.validate import links, object_info, resources, writer_problem
+from comfy_opt.validate import _controls_shape, object_info, resources, seed_checks, writer_problem
+from comfy_opt.validate import links as check_links
 
 
 def write(path: Path, data: Object) -> None:
@@ -286,7 +287,7 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
             discover, graph, parent, basis.controls if basis else {}, result, media
         )
         info, reason = await object_info(ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"))
-        bad_links, cycles = links(graph, info)
+        bad_links, cycles = check_links(graph, info)
         result.warnings.extend(d.message for d in bad_links + cycles)
         if info is None:
             result.warnings.append(f"Installed node checks deferred: {reason}")
@@ -322,11 +323,36 @@ def _external_service_warning(graph: Object, info: Object) -> str | None:
     )
 
 
+def _canonical_ids(graph: Object) -> dict[str, int]:
+    """Map each node ID to the same integer ID in the editable copy, or refuse."""
+    positions: dict[str, int] = {}
+    for key in graph:
+        if (
+            not key.isascii()
+            or not key.isdecimal()
+            or len(key) > 16
+            or str(int(key)) != key
+            or int(key) >= 2**53
+        ):
+            raise SourceProblem(
+                f"Node ID {key!r} cannot be preserved in the editable copy. "
+                "Use unique nonnegative integers below 2^53 without leading zeros."
+            )
+        positions[key] = int(key)
+    return positions
+
+
 async def editable_copy(
     ctx: Context, artifact: Path, companions: list[Companion], controls: Object
 ) -> list[str]:
     dest = ctx.write_paths[0]
     graph = json.loads(artifact.read_text())
+    positions = _canonical_ids(graph)
+    if issues := _controls_shape(controls):
+        raise SourceProblem(f"{issues[0]['field']}: {issues[0]['message']}")
+    problems, frozen = seed_checks(graph, controls)
+    if problems:
+        raise SourceProblem(problems[0].message)
     saved: Object = next(
         (json.loads(c.path.read_text()) for c in companions if c.role == "layout"), {}
     )
@@ -346,19 +372,16 @@ async def editable_copy(
                 )
             graph[node]["inputs"][LOADER_WIDGETS[graph[node]["class_type"]]] = filename
         defs = (await client.get("/object_info")).raise_for_status().json()
+    bad_links, cycles = check_links(graph, defs)
+    if bad_links or cycles:
+        raise SourceProblem((bad_links or cycles)[0].message)
     nodes: dict[str, Object] = {}
     links: list[list[Any]] = []
-    positions = {key: i + 1 for i, key in enumerate(graph)}
-    if all(key.isdecimal() for key in graph):
-        positions = {key: int(key) for key in graph}
     routed = False
     # Keep the proposed draw start when it differs from the graph's original literal.
     for control in controls.get("randomness", []):
-        parts = JsonPointer(control["path"]).parts
-        if len(parts) == 3 and parts[0] in graph:
-            args = graph[parts[0]]["inputs"]
-            if type(args.get(parts[2])) is int:
-                args[parts[2]] = control["start"]
+        if control["path"] not in frozen:
+            JsonPointer(control["path"]).set(graph, control["start"], inplace=True)
     for i, (key, row) in enumerate(graph.items()):
         kind = row["class_type"]
         if kind not in defs:
