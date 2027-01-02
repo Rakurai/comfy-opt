@@ -61,12 +61,11 @@ async def _convert_saved(layout: Object, url: str, warnings: list[str]) -> Objec
     """Keep large widget integers exact through Artokun's JavaScript number boundary."""
     integers: dict[str, int] = {}
 
+    widget_fields = {"widgets_values", "widgets_values_named", "capturedWidgetValues"}
+
     def protect(value: Any, widget: bool = False) -> Any:
         if isinstance(value, dict):
-            return {
-                k: protect(v, widget or k in ("widgets_values", "capturedWidgetValues"))
-                for k, v in value.items()
-            }
+            return {k: protect(v, widget or k in widget_fields) for k, v in value.items()}
         if isinstance(value, list):
             return [protect(v, widget) for v in value]
         if widget and type(value) is int and abs(value) >= 2**53:
@@ -82,7 +81,14 @@ async def _convert_saved(layout: Object, url: str, warnings: list[str]) -> Objec
             return [restore(v) for v in value]
         return integers.get(value, value) if isinstance(value, str) else value
 
-    graph = await convert(protect(layout), url, warnings)
+    converted_layout = protect(layout)
+    for index, row in enumerate(converted_layout["nodes"]):
+        if not isinstance(row, dict):
+            raise SourceProblem(f"Expected a node object at nodes[{index}].")
+        # Artokun accepts a name-keyed widgets_values but ignores widgets_values_named.
+        if not row.get("widgets_values") and isinstance(row.get("widgets_values_named"), dict):
+            row["widgets_values"] = row["widgets_values_named"]
+    graph = await convert(converted_layout, url, warnings)
     if integers:
         graph = restore(graph)
     _check_movie_conversion(layout, graph)
@@ -289,11 +295,31 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
                 d.message
                 for d in resources(ctx, graph, info, parent, set(binding_map(result.controls)))
             )
+            if external := _external_service_warning(graph, info):
+                result.warnings.append(external)
         write(folder / "workflow.json", graph)
         result.artifact = folder / "workflow.json"
     except (ValueError, OSError) as error:
         result.unresolved.append(dict(field="source.path", message=str(error)))
     return result
+
+
+def _external_service_warning(graph: Object, info: Object) -> str | None:
+    """Name installed API nodes once, because they can send workflow data off this machine."""
+    kinds = sorted(
+        {
+            node["class_type"]
+            for node in graph.values()
+            if isinstance(info.get(node["class_type"]), dict)
+            and info[node["class_type"]].get("api_node") is True
+        }
+    )
+    if not kinds:
+        return None
+    return (
+        f"These nodes may send prompts or media to an external service ({', '.join(kinds)}). "
+        "Check what they share before approving."
+    )
 
 
 async def editable_copy(

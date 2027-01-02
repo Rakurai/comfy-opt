@@ -83,7 +83,12 @@ def offline_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
             "output": ["IMAGE", "MASK"],
             "output_name": ["IMAGE", "MASK"],
         }
-        return httpx.Response(200, json={"LoadImage": load}, request=req)
+        catalog = {
+            "LoadImage": load,
+            "RemoteImage": {"api_node": True, "input": {"required": {}}, "output": []},
+            "LocalNode": {"api_node": False, "input": {"required": {}}, "output": []},
+        }
+        return httpx.Response(200, json=catalog, request=req)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", reply)
 
@@ -164,6 +169,7 @@ def test_saved_widgets_keep_exact_integers_across_javascript_conversion(
             {"id": 1, "type": "KSampler", "widgets_values": [seed, "fixed", 3]},
             {"id": 2, "type": "KSampler", "widgets_values": [2**64 - 1, "fixed", 4]},
             {"id": 3, "type": "CLIPTextEncode", "widgets_values": [str(seed)]},
+            {"id": 4, "type": "KSampler", "widgets_values_named": {"seed": 2**63 + 1}},
         ],
         "links": [],
     }
@@ -174,7 +180,9 @@ def test_saved_widgets_keep_exact_integers_across_javascript_conversion(
         return {
             str(n["id"]): {
                 "class_type": n["type"],
-                "inputs": {"seed" if n["type"] == "KSampler" else "text": n["widgets_values"][0]},
+                "inputs": n["widgets_values"]
+                if isinstance(n["widgets_values"], dict)
+                else {"seed" if n["type"] == "KSampler" else "text": n["widgets_values"][0]},
             }
             for n in nodes
         }
@@ -188,8 +196,30 @@ def test_saved_widgets_keep_exact_integers_across_javascript_conversion(
     assert graph["1"]["inputs"]["seed"] == seed
     assert graph["2"]["inputs"]["seed"] == 2**64 - 1
     assert graph["3"]["inputs"]["text"] == str(seed)
-    assert [r["start"] for r in result.controls["randomness"]] == [seed, 2**64 - 1]
+    assert graph["4"]["inputs"]["seed"] == 2**63 + 1
+    assert [r["start"] for r in result.controls["randomness"]] == [seed, 2**64 - 1, 2**63 + 1]
     assert json.loads((capture / "layout.json").read_text()) == layout
+
+
+def test_review_reports_malformed_canvas_node(tmp_path: Path) -> None:
+    path = tmp_path / "canvas.json"
+    path.write_text('{"nodes": [null], "links": []}')
+    result = asyncio.run(ComfyOpt().prepare(project(tmp_path, tmp_path / "capture"), path))
+    assert result.artifact is None
+    assert "nodes[0]" in result.unresolved[0]["message"]
+
+
+def test_review_warns_once_about_installed_api_nodes(tmp_path: Path) -> None:
+    path = tmp_path / "graph.json"
+    kinds = ["RemoteImage", "RemoteImage", "LocalNode", "NotInstalled"]
+    graph = {str(i): {"class_type": kind, "inputs": {}} for i, kind in enumerate(kinds)}
+    path.write_text(json.dumps(graph))
+    result = asyncio.run(ComfyOpt().prepare(project(tmp_path, tmp_path / "capture"), path, None))
+    assert result.artifact
+    external = [w for w in result.warnings if "external service" in w]
+    assert len(external) == 1
+    assert external[0].count("RemoteImage") == 1
+    assert "LocalNode" not in external[0] and "NotInstalled" not in external[0]
 
 
 def test_loader_boundary_rejects_ambiguous_paths_and_escaping_links(tmp_path: Path) -> None:

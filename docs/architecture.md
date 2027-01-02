@@ -25,6 +25,10 @@ blocks a missing file paired with a resolved file under one binding. A directory
 import requires the resolved `workflow.json` to stay inside the selected directory,
 including when the directory is inside the project.
 
+Preparation reports the classes used by the executable graph that the installed
+ComfyUI catalog marks with `api_node`. This is an advisory check. Unmarked
+custom nodes may also access the network. An unavailable catalog defers the check.
+
 The adapter discovers stochastic inputs by node class and input role in
 `sources.py`. A shared integer constant can vary only when its consumers are
 seed inputs. An ambiguous link blocks preparation. Each LoadImage or LoadVideo needs a
@@ -41,6 +45,8 @@ node definitions, Artokun reproduced the ordinary seed and links, but JavaScript
 rounded 9007199254740993 to 9007199254740992 and its validator accepted strength
 3 against a maximum of 1. The save tool accepts library-relative destinations.
 Local writing preserves exact integers and targets the assigned workspace file.
+For saves with only named widget values, the adapter passes the map to
+Artokun in its supported `widgets_values` field without altering the stored canvas.
 For UI saves, the adapter temporarily replaces widget integers outside the
 JavaScript safe range with unique strings before conversion. It restores
 those exact integers in the converted graph before review. The stored layout
