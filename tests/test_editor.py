@@ -190,6 +190,23 @@ def test_lock_fixes_varied_and_frozen_sources_at_submitted_values() -> None:
     assert before == LOCK_CONTROLS
 
 
+def test_lock_checks_earlier_fixed_overrides_under_a_frozen_parent() -> None:
+    graph = {"1": LOCK_GRAPH["1"]}
+    path = "/1/inputs/seed"
+    controls = {
+        "randomness": [{"path": path, "policy": "fixed", "start": BIG}],
+        "frozen": ["/1/inputs"],
+    }
+    fixed = {"path": path, "policy": "fixed", "value": BIG}
+    assert lock(controls, {"overrides": [fixed]}, graph) == controls
+    assert lock(controls, {"overrides": []}, graph) == controls
+    for invalid in (fixed | {"value": BIG + 1}, fixed | {"policy": "random"}):
+        with pytest.raises(ValueError, match=path):
+            lock(controls, {"overrides": [invalid]}, graph)
+    with pytest.raises(ValueError, match=path):
+        lock(controls | {"frozen": [path]}, {"overrides": [fixed]}, graph)
+
+
 def test_lock_accepts_fixed_policy_and_frozen_row_without_override() -> None:
     controls = {
         "randomness": [

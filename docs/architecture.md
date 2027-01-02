@@ -189,7 +189,10 @@ and whether an earlier operation in the batch changed that class.
 A sample lock reads the submitted graph with exact integer values. Its
 `overrides` record identifies submitted paths, policies and values for each
 non-frozen randomness control, including fixed controls. Frozen sources are
-resolved from the graph. Loader widgets must agree with the recorded loader values.
+resolved from the graph. Earlier submissions may record a fixed override for
+a source frozen through a parent path or a linked consumer. Its value must
+agree with both the fixed control and the submitted graph. Directly frozen
+paths never accept overrides. Loader widgets must agree with the recorded loader values.
 Missing or contradictory evidence prevents a complete lock. The caller supplies
 the sample's effective input bindings separately. A lock returns new fixed
 controls, leaves the original change untouched and provides no guarantee of

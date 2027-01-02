@@ -248,25 +248,27 @@ def lock_controls(graph: Object, controls: Object, submitted: Object) -> Object:
     recorded = {o["path"]: o for o in overrides}
     if len(recorded) != len(overrides):
         raise _fail("the sample records one path more than once")
-    frozen = set(_pointer_list(controls.get("frozen")))
-    for path in sorted(frozen):
+    frozen_paths = set(_pointer_list(controls.get("frozen")))
+    for path in sorted(frozen_paths):
         if _resolve(graph, path) is _MISSING:
             raise _fail(f"frozen input {path} is not in the submitted graph")
 
-    frozen = frozen_sources(graph, frozen)
+    frozen = frozen_sources(graph, frozen_paths)
     rows: list[Object] = []
     for row in controls.get("randomness", []):
         path = row["path"]
         if path not in sources:
             raise _fail(f"{path} is not a literal seed in the submitted graph")
-        if path in frozen:
-            if row["policy"] != "fixed" or row["start"] != sources[path] or path in recorded:
-                raise _fail(f"frozen source {path} must stay fixed and unchanged")
-        elif problem := _check_row(row, recorded.get(path), submitted.get("draw"), sources[path]):
-            raise _fail(problem)
+        if path in frozen and (row["policy"] != "fixed" or row["start"] != sources[path]):
+            raise _fail(f"frozen source {path} must stay fixed and unchanged")
+        # Older draws omitted overrides only for explicitly frozen paths.
+        if path not in frozen or path in recorded:
+            problem = _check_row(row, recorded.get(path), submitted.get("draw"), sources[path])
+            if problem:
+                raise _fail(problem)
         rows.append({"path": path, "policy": "fixed", "start": sources[path]})
     known = {row["path"] for row in rows}
-    if extra := sorted(str(p) for p in recorded if p not in known or p in frozen):
+    if extra := sorted(str(p) for p in recorded if p not in known or p in frozen_paths):
         raise _fail(f"the sample records overrides the controls do not allow: {', '.join(extra)}")
     for path, value in sources.items():
         if path in known:
