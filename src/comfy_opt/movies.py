@@ -263,7 +263,7 @@ def _movie(
                 return _sample(previous, origin, base, str(stream.time_base))
             if stream.frames and count != stream.frames:
                 raise InvalidMovie("Incomplete movie.")
-            return facts
+            return replace(facts, frame_count=count)
     except (av.error.InvalidDataError, av.error.EOFError, InvalidMovie):
         return replace(facts, issue="corrupt", reason="Movie unreadable or incomplete.")
     except av.error.FFmpegError:

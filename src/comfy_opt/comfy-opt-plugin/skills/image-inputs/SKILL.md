@@ -2,7 +2,7 @@
 name: image-inputs
 description: Bind supplied images or videos in a workflow, for example as an img2img source, a mask, or a pose or style reference.
 ---
-A photo for inspection alone needs no loader or binding. For each image the workflow consumes, find or add a LoadImage node and bind its node ID in controls to an exact name from “Supplied input names”. For a video, use LoadVideo the same way. Keep managed LoadImage and LoadVideo nodes and preserve the operator’s direct edits. Different inputs need different loaders even when their filenames match.
+A photo for inspection alone needs no loader or binding. For each image the workflow consumes, find or add a LoadImage node and map its node ID in `controls.images` to the exact key in Build inputs. For example, for `{"sky":"clouds.png"}` bind the key `sky`. For a video, use LoadVideo the same way. Keep managed LoadImage and LoadVideo nodes and preserve the operator’s direct edits. Different inputs need different loaders even when their filenames match.
 
 Trace loader outputs to the consuming fields to distinguish roles such as style and composition. A supplied name without a binding does not feed a loader. For a bound loader, the effective file replaces the graph placeholder at execution.
 
@@ -24,4 +24,4 @@ Choose the path to SaveImage according to the request.
 
 - For an img2img repaint, connect VAEEncode to the sampler's latent_image. A typical denoise is 0.4 to 0.8. At full denoise the source latent can lose its influence.
 
-Trace the links back from SaveImage. A connected path alone cannot establish visual fidelity.
+Trace the links back from SaveImage or SaveVideo. A connected path alone cannot establish visual fidelity.

@@ -44,7 +44,7 @@ def _changes_schema() -> Object:
             "frozen": {"type": "array", "items": pointer},
             "images": {
                 "type": "object",
-                "description": "Map LoadImage or LoadVideo IDs to supplied media labels.",
+                "description": "Map LoadImage or LoadVideo node IDs to Build input keys.",
                 "additionalProperties": {"type": "string", "minLength": 1},
             },
         },

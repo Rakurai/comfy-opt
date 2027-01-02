@@ -38,7 +38,14 @@ from .shared import (
     verify_bindings,
 )
 from .sources import MAX_SEED
-from .validate import _controls_shape, _is_graph, _is_link, object_info, seed_checks, writer_problem
+from .validate import (
+    _controls_shape,
+    _is_graph,
+    object_info,
+    saver_inputs,
+    seed_checks,
+    writer_problem,
+)
 
 type Object = dict[str, Any]
 
@@ -525,26 +532,6 @@ async def _late(run: RenderRun, draw: int, files: Collection) -> None:
 # --- one draw ---------------------------------------------------------------
 
 
-def _save_image_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, list[str]]:
-    """Trace submitted links only. A path does not establish visual influence."""
-    result: dict[str, list[str]] = {}
-    for node, definition in graph.items():
-        if definition["class_type"] not in SAVER_KINDS:
-            continue
-        seen: set[str] = set()
-        pending = [node]
-        while pending:
-            current = pending.pop()
-            if current in seen or current not in graph:
-                continue
-            seen.add(current)
-            pending.extend(
-                str(value[0]) for value in graph[current]["inputs"].values() if _is_link(value)
-            )
-        result[node] = sorted({bindings[key] for key in seen if key in bindings})
-    return result
-
-
 async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | RenderDraw:
     """Submit one draw. Returns its prompt id, or a failed draw already reported."""
     graph = copy.deepcopy(run.graph)
@@ -565,7 +552,7 @@ async def _launch(run: RenderRun, draw: int, progress: DrawProgress) -> str | Re
                 for row in run.assignment.controls["savers"]
             ]
         if values:
-            evidence["save_image_inputs"] = _save_image_inputs(
+            evidence["save_image_inputs"] = saver_inputs(
                 graph, binding_map(run.assignment.controls)
             )
         evidence["seeds"] = {item["path"]: item["value"] for item in overrides}

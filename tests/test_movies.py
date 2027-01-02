@@ -46,7 +46,7 @@ def _movie(
 def test_probe_seek_and_validate_use_content_and_presented_time(tmp_path: Path) -> None:
     path = _movie(tmp_path / "photo.jpg")
     facts = asyncio.run(inspect_media(path))
-    assert facts.kind == "video" and facts.duration_seconds == 2
+    assert facts.kind == "video" and facts.duration_seconds == 2 and facts.frame_count is None
     result = asyncio.run(media_frame(path, 1.04))
     assert result.time_seconds == 1 and result.pts > 0
     with Image.open(io.BytesIO(result.content)) as sample:
@@ -62,6 +62,13 @@ def test_probe_seek_and_validate_use_content_and_presented_time(tmp_path: Path) 
     assert asyncio.run(validate_movie(path, asyncio.Event())).issue == "corrupt"
     other = _movie(tmp_path / "other.mp4", "mpeg4")
     assert asyncio.run(inspect_media(other)).issue == "unsupported"
+
+
+def test_single_frame_movie_keeps_its_verified_count_and_duration(tmp_path: Path) -> None:
+    clip = _movie(tmp_path / "single.mp4", frames=1)
+    facts = asyncio.run(validate_movie(clip, asyncio.Event()))
+    assert facts.issue is None and facts.frame_count == 1
+    assert facts.duration_seconds == pytest.approx(1 / 12)
 
 
 def _combo(name: str, children: Object) -> list[object]:
@@ -326,7 +333,8 @@ def test_only_managed_originals_satisfy_savers(
         expected.append("3_00001_.mp4")
     assert sorted(path.name for path in report.files) == sorted(expected)
     if scenario == "mixed":
-        assert report.facts[0]["media"]["output/Loam/managed/scope/3_00001_.mp4"]["codec"] == "h264"
+        verified = report.facts[0]["media"]["output/Loam/managed/scope/3_00001_.mp4"]
+        assert verified["codec"] == "h264" and verified["frame_count"] == 24
     elif scenario != "cached":
         assert report.facts[0]["missing_savers"] == ["3"]
     if scenario in ("ambiguous", "bad"):
@@ -601,3 +609,40 @@ def test_quantized_movie_is_still_checked_for_corruption(tmp_path: Path) -> None
     path = _stamped(tmp_path / "clip.mp4", [1008, 992] * 16)
     path.write_bytes(path.read_bytes()[:-60])
     assert asyncio.run(validate_movie(path, asyncio.Event())).issue == "corrupt"
+
+
+def test_loader_with_consumers_but_no_path_to_a_saver_warns_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def reply(
+        client: httpx.AsyncClient, req: httpx.Request, **kwargs: object
+    ) -> httpx.Response:
+        return httpx.Response(200, request=req, json=_schema())
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", reply)
+    adapter = ComfyOpt()
+    ctx = project(tmp_path, tmp_path / "capture")
+    _movie(tmp_path / "output/clip.mp4")
+    _movie(tmp_path / "input/second.mp4")
+    graph = _graph()
+    graph["extra"] = {"class_type": "LoadVideo", "inputs": {"file": "second.mp4"}}
+    graph["slice"] = {
+        "class_type": "Video Slice",
+        "inputs": {**graph["2"]["inputs"], "video": ["extra", 0]},
+    }
+    source = tmp_path / "graph.json"
+    source.write_text(json.dumps(graph))
+    review = asyncio.run(adapter.prepare(ctx, source))
+    assert review.artifact and not review.unresolved
+    assert len(review.warnings) == 1 and "extra" in review.warnings[0]
+    ctx.inputs = review.inputs
+    result = asyncio.run(adapter.validate(ctx, review.artifact, None, review.controls))
+    assert not result.diagnostics and result.warnings == review.warnings
+
+    graph["second_saver"] = {
+        "class_type": "SaveVideo",
+        "inputs": {**graph["3"]["inputs"], "video": ["slice", 0]},
+    }
+    source.write_text(json.dumps(graph))
+    connected = asyncio.run(adapter.prepare(ctx, source))
+    assert connected.artifact and not connected.warnings

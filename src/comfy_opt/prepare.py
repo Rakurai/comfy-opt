@@ -27,7 +27,14 @@ from comfy_opt.shared import (
     verify_bindings,
 )
 from comfy_opt.sources import eligible_sources
-from comfy_opt.validate import _controls_shape, object_info, resources, seed_checks, writer_problem
+from comfy_opt.validate import (
+    _controls_shape,
+    disconnected_inputs,
+    object_info,
+    resources,
+    seed_checks,
+    writer_problem,
+)
 from comfy_opt.validate import links as check_links
 
 
@@ -289,6 +296,8 @@ async def prepare(ctx: Context, source: Path, basis: Basis | None = None) -> Pre
         info, reason = await object_info(ctx.settings.get("comfyui_url", "http://127.0.0.1:8188"))
         bad_links, cycles = check_links(graph, info)
         result.warnings.extend(d.message for d in bad_links + cycles)
+        if not (bad_links or cycles):
+            result.warnings.extend(disconnected_inputs(graph, result.controls, result.inputs))
         if info is None:
             result.warnings.append(f"Installed node checks deferred: {reason}")
         else:

@@ -277,6 +277,35 @@ def test_loader_keeps_its_binding_unless_rebound_to_a_supplied_image(tmp_path: P
     assert any("No files were supplied" in m for m in problems)
 
 
+def test_filename_given_as_binding_offers_the_unique_mapping_without_applying(
+    tmp_path: Path,
+) -> None:
+    loader = {"class_type": "LoadImage", "inputs": {"image": "a.png"}}
+    add = [{"op": "add", "path": "/7", "value": loader}]
+    inputs = {
+        "pose": tmp_path / "a" / "pose.png",
+        "alt": tmp_path / "b" / "same.png",
+        "twin": tmp_path / "c" / "same.png",
+    }
+    for path in inputs.values():
+        path.parent.mkdir()
+        path.write_bytes(b"x")
+    result, problems, written = apply(
+        tmp_path, add, seed(), {"images": {"7": "pose.png"}}, inputs=inputs
+    )
+    assert result == seed() and written == GRAPH
+    (message,) = problems
+    assert "pose.png" in message
+    correction, _ = json.JSONDecoder().raw_decode(message, message.index("{"))
+    result, problems, _ = apply(tmp_path, add, seed(), correction, inputs=inputs)
+    assert not problems and result["images"] == {"7": "pose"}
+
+    _, problems, _ = apply(tmp_path, add, seed(), {"images": {"7": "same.png"}}, inputs=inputs)
+    (message,) = problems
+    assert "b/same.png" in message and "c/same.png" in message
+    assert "alt" in message and "twin" in message and '"images"' not in message
+
+
 def test_review_requires_each_image_binding_input() -> None:
     review = {"images": {"7": "subject"}, "randomness": [], "frozen": []}
     request: dict[str, Any] = {"review_controls": review, "controls": review, "inputs": {}}

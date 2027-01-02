@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import jsonpatch
 from jsonpointer import EndOfList, JsonPointer, JsonPointerException
-from loam.adapter import Basis, Context, Object, Validation
+from loam.adapter import Basis, Bindings, Context, Object, Validation
 from loam.models import Diagnostic
 
 from comfy_opt.shared import (
@@ -26,8 +26,10 @@ from comfy_opt.shared import (
     binding_map,
     check_declarations,
     frozen_loader_conflict,
+    loader_file,
     loads_media,
     media_controls,
+    requires_slots,
     unsupported_writer,
     verify_bindings,
 )
@@ -426,6 +428,30 @@ def _loader_problem(graph: dict[str, Any], node: str) -> str | None:
     return None
 
 
+def _binding_objection(ctx: Context, graph: Object, node: str, name: str) -> Diagnostic:
+    message = f"Loader {node}: no input is supplied for binding {name}."
+    if not ctx.inputs:
+        message += " No files were supplied. Assign an original to this binding."
+    else:
+        files: dict[str, str] = {}
+        for binding, value in ctx.inputs.items():
+            if path := loader_file(value):
+                files[binding] = (
+                    str(path.relative_to(ctx.project_root))
+                    if path.is_relative_to(ctx.project_root)
+                    else path.name
+                )
+        pairs = ", ".join(f"{key!r} → {file!r}" for key, file in files.items())
+        message += f" Supplied bindings and files: {pairs}."
+        matches = [key for key, file in files.items() if name in (file, Path(file).name)]
+        if len(matches) == 1 and not (
+            isinstance(ctx.inputs[matches[0]], list) and requires_slots(graph)
+        ):
+            correction = {"images": {node: matches[0]}}
+            message += f" To use that file, include this in controls: {json.dumps(correction)}"
+    return _diag("candidate", message, node=node)
+
+
 def _reconcile(
     ctx: Context,
     before: Any,
@@ -506,14 +532,7 @@ def _reconcile(
         if problem := _loader_problem(after, node):
             diags.append(_diag("candidate", problem, node=node))
         elif name not in ctx.inputs:
-            hint = (
-                f"Supplied input names: {json.dumps(list(ctx.inputs))}."
-                if ctx.inputs
-                else "No files were supplied. Assign an original to this binding."
-            )
-            diags.append(
-                _diag("candidate", f"No input is supplied for binding {name}. {hint}", node=node)
-            )
+            diags.append(_binding_objection(ctx, after, node, name))
         else:
             images[node] = name
     if diags:
@@ -595,6 +614,42 @@ def _load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnostic]]:
         ):
             out.append(_diag("candidate", f"Node {nid} needs class_type and inputs", node=nid))
     return (None, out) if out else (doc, [])
+
+
+def saver_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, list[str]]:
+    """Trace declared links only. A path does not establish visual influence."""
+    result: dict[str, list[str]] = {}
+    for node, definition in graph.items():
+        if definition["class_type"] not in SAVER_KINDS:
+            continue
+        seen: set[str] = set()
+        pending = [node]
+        while pending:
+            current = pending.pop()
+            if current in seen or current not in graph:
+                continue
+            seen.add(current)
+            pending.extend(
+                str(value[0]) for value in graph[current]["inputs"].values() if _is_link(value)
+            )
+        result[node] = sorted({bindings[key] for key in seen if key in bindings})
+    return result
+
+
+def disconnected_inputs(graph: Object, controls: Object, inputs: Bindings) -> list[str]:
+    """Warn only about supplied sources absent from every managed saver's ancestry."""
+    bindings = {n: key for n, key in binding_map(controls).items() if key in inputs}
+    if not bindings:
+        return []
+    saved = saver_inputs(graph, bindings)
+    if not saved:
+        return []
+    connected = {key for sources in saved.values() for key in sources}
+    return [
+        f"Input {key!r} at loader {node} has no link path to any SaveImage or SaveVideo."
+        for node, key in bindings.items()
+        if key not in connected
+    ]
 
 
 def links(
@@ -1208,6 +1263,8 @@ async def validate(
     result.diagnostics += control_diags
     result.checked += checked
     result.deferred += deferred
+    if not (link_diags or cycle_diags or control_diags):
+        result.warnings.extend(disconnected_inputs(graph, controls, ctx.inputs))
 
     if info is not None:
         bound = (

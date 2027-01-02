@@ -60,11 +60,15 @@ def binding_map(controls: Object) -> dict[str, str]:
     return {slot.node: slot.binding for slot in slots}
 
 
-def media_controls(graph: Object, bindings: dict[str, str]) -> Object:
-    if not any(
+def requires_slots(graph: Object) -> bool:
+    return any(
         LOADER_KINDS.get(n["class_type"]) == "video" or SAVER_KINDS.get(n["class_type"]) == "video"
         for n in graph.values()
-    ):
+    )
+
+
+def media_controls(graph: Object, bindings: dict[str, str]) -> Object:
+    if not requires_slots(graph):
         return {"images": bindings}
     slots: list[MediaSlot] = []
     savers: list[MediaSaver] = []
@@ -131,6 +135,13 @@ def media_category(issue: MediaIssue, *, invalid: Literal["candidate", "other"])
     return invalid
 
 
+def loader_file(value: Path | list[Path] | None) -> Path | None:
+    """A legacy image binding consumes the first file in an ordered list."""
+    if isinstance(value, list):
+        return value[0] if value else None
+    return value
+
+
 async def verify_bindings(
     graph: Object, controls: Object, inputs: Bindings, stop: asyncio.Event, *, full: bool = True
 ) -> None:
@@ -152,8 +163,8 @@ async def verify_bindings(
             continue
         checked.add(binding)
         path = inputs.get(binding)
-        if "slots" not in controls and isinstance(path, list) and path:
-            path = path[0]
+        if "slots" not in controls:
+            path = loader_file(path)
         if not isinstance(path, Path):
             raise BindingProblem("unsupported", f"inputs.{binding}: assign one shared original.")
         expected = LOADER_KINDS.get(graph[node]["class_type"])
@@ -244,9 +255,8 @@ class SharedMedia:
             original = row.get("inputs", {}).get(key)
             if not key or not isinstance(original, str):
                 raise ValueError(f"Expected a native file loader with a filename at node {node}.")
-            bound = inputs.get(binding)
-            path = bound[0] if isinstance(bound, list) and bound else bound
-            if not isinstance(path, Path):
+            path = loader_file(inputs.get(binding))
+            if path is None:
                 raise ValueError(f"Assign a file to image binding {binding!r} for node {node}.")
             try:
                 value = self.loader(path)

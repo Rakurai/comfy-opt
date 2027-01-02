@@ -97,8 +97,10 @@ cached repeat retains submission evidence without a sample. A draw with no
 usable originals otherwise fails. Report valid siblings, including masks, together
 with any rejections. Sample facts map each project-relative path to its producer.
 The exact submitted graph stays under the run’s `submitted/` directory.
-`submitted.save_image_inputs` records upstream bindings when present. Wiring
-does not establish visual influence.
+`submitted.save_image_inputs` records upstream bindings when present.
+Preparation and validation use the same traversal to warn when a bound
+source has no path to any declared SaveImage or SaveVideo. This warning
+leaves execution available. Wiring does not establish visual influence.
 
 ## Movies
 
@@ -117,7 +119,9 @@ clips with audio. Frame results include the decoded presentation timestamp
 and time base. Processing requires a silent constant-rate H.264 MP4 up to
 64 MiB, 30 seconds, 1080p and 30 fps. Before submission, check decoder
 availability even for generated frames and fully decode movie inputs.
-Verify saved movies by decoding through the final frame. Constant rate is
+Verify saved movies by decoding through the final frame. Only a completed
+validation records the decoded frame count alongside the duration in sample
+media facts. A metadata probe leaves the count unknown. Constant rate is
 judged on the decoded timestamps. Each must lie within the tolerance of
 the line through the first and last frame, and the final frame plus one period
 must end within two such quanta of the stream duration, because the duration
