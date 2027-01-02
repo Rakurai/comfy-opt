@@ -616,9 +616,9 @@ def _load_graph(path: Path) -> tuple[dict[str, Any] | None, list[Diagnostic]]:
     return (None, out) if out else (doc, [])
 
 
-def saver_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, list[str]]:
+def _saver_ancestors(graph: Object) -> dict[str, set[str]]:
     """Trace declared links only. A path does not establish visual influence."""
-    result: dict[str, list[str]] = {}
+    result: dict[str, set[str]] = {}
     for node, definition in graph.items():
         if definition["class_type"] not in SAVER_KINDS:
             continue
@@ -632,23 +632,30 @@ def saver_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, list[str]
             pending.extend(
                 str(value[0]) for value in graph[current]["inputs"].values() if _is_link(value)
             )
-        result[node] = sorted({bindings[key] for key in seen if key in bindings})
+        result[node] = seen
     return result
 
 
+def saver_inputs(graph: Object, bindings: dict[str, str]) -> dict[str, list[str]]:
+    return {
+        saver: sorted({bindings[node] for node in ancestors if node in bindings})
+        for saver, ancestors in _saver_ancestors(graph).items()
+    }
+
+
 def disconnected_inputs(graph: Object, controls: Object, inputs: Bindings) -> list[str]:
-    """Warn only about supplied sources absent from every managed saver's ancestry."""
+    """Warn only about bound loaders absent from every managed saver's ancestry."""
     bindings = {n: key for n, key in binding_map(controls).items() if key in inputs}
     if not bindings:
         return []
-    saved = saver_inputs(graph, bindings)
+    saved = _saver_ancestors(graph)
     if not saved:
         return []
-    connected = {key for sources in saved.values() for key in sources}
+    connected = set().union(*saved.values())
     return [
         f"Input {key!r} at loader {node} has no link path to any SaveImage or SaveVideo."
         for node, key in bindings.items()
-        if key not in connected
+        if node not in connected
     ]
 
 

@@ -639,6 +639,15 @@ def test_loader_with_consumers_but_no_path_to_a_saver_warns_without_blocking(
     result = asyncio.run(adapter.validate(ctx, review.artifact, None, review.controls))
     assert not result.diagnostics and result.warnings == review.warnings
 
+    # Both loaders now use the same source, but only one route reaches a saver.
+    shared = {
+        **review.controls,
+        "slots": [dict(slot, binding="1") for slot in review.controls["slots"]],
+    }
+    result = asyncio.run(adapter.validate(ctx, review.artifact, None, shared))
+    assert not result.diagnostics
+    assert len(result.warnings) == 1 and "extra" in result.warnings[0]
+
     graph["second_saver"] = {
         "class_type": "SaveVideo",
         "inputs": {**graph["3"]["inputs"], "video": ["slice", 0]},
